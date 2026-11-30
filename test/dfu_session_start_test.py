@@ -25,13 +25,7 @@ class DfuSessionStartTest(unittest.TestCase):
 #define APP_ERROR_CHECK(result) assert((result) == NRF_SUCCESS)
 ''' + states + r'''
 static dfu_state_t m_dfu_state = DFU_STATE_WAIT_4_ACTIVATE;
-static unsigned stopped, activated;
-static unsigned m_dfu_timer_id;
-static uint32_t app_timer_stop(unsigned id) {
-  assert(id == m_dfu_timer_id);
-  ++stopped;
-  return NRF_SUCCESS;
-}
+static unsigned activated;
 static uint32_t activate(void) {
   ++activated;
   return NRF_SUCCESS;
@@ -42,7 +36,7 @@ static const struct { uint32_t (*activate)(void); } m_functions = {activate};
 int main(void) {
   assert(dfu_image_activate() == NRF_SUCCESS);
   assert(dfu_image_activate() == NRF_ERROR_INVALID_STATE);
-  assert(stopped == 1 && activated == 1);
+  assert(activated == 1);
 }
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-dfu-activate-") as directory:
@@ -74,7 +68,13 @@ int main(void) {
         harness += r'''
 static bootloader_status_t m_update_status = BOOTLOADER_APP_COMPLETE;
 static bool m_cancel_timeout_on_usb, m_usb_was_mounted;
+static bool configured;
+#ifdef NRF_USBD
+static bool tud_mounted(void) { return configured; }
+#endif
 static bool m_startup_dfu_has_activity;
+static uint32_t m_last_dfu_activity_ms;
+static uint32_t board_millis(void) { return 8200; }
 static int _dfu_startup_timer;
 static unsigned ble_starts, serial_starts, waits, timers, init_error;
 '''
@@ -82,7 +82,13 @@ static unsigned ble_starts, serial_starts, waits, timers, init_error;
         harness += r'''
 static uint32_t dfu_init(void) {
   assert(m_update_status == BOOTLOADER_UPDATING);
-  assert(!m_usb_was_mounted && !m_startup_dfu_has_activity && !bootloader_dfu_app_update_complete());
+  assert(m_last_dfu_activity_ms == 8200);
+#ifdef NRF_USBD
+  assert(m_usb_was_mounted == (configured && m_cancel_timeout_on_usb));
+#else
+  assert(!m_usb_was_mounted);
+#endif
+  assert(!m_startup_dfu_has_activity && !bootloader_dfu_app_update_complete());
   return init_error;
 }
 static uint32_t dfu_transport_ble_update_start(void) { ++ble_starts; return NRF_SUCCESS; }
@@ -109,6 +115,7 @@ int main(void) {
       for (unsigned timed = 0; timed < 2; ++timed) {
         for (unsigned cancel = 0; cancel < 2; ++cancel) {
           m_update_status = prior[previous];
+          configured = previous != 0;
           m_usb_was_mounted = m_startup_dfu_has_activity = true;
           unsigned before = waits;
           assert(bootloader_dfu_start(ota != 0, timed ? 100 : 0, cancel != 0) == NRF_SUCCESS);
@@ -127,10 +134,11 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-dfu-session-") as directory:
             binary = Path(directory) / ("session.exe" if os.name == "nt" else "session")
-            subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                            "-Werror", "-x", "c", "-", "-o", str(binary)],
-                           input=harness, text=True, check=True)
-            subprocess.run([str(binary)], check=True)
+            for flags in ([], ["-DNRF_USBD"]):
+                subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
+                                "-Werror", *flags, "-x", "c", "-", "-o", str(binary)],
+                               input=harness, text=True, check=True)
+                subprocess.run([str(binary)], check=True)
 
     def test_polling_and_normal_wait_service_retries_from_foreground(self):
         main = (ROOT / "src/main.c").read_text()
@@ -153,6 +161,10 @@ int main(void) {
 #include <stddef.h>
 #include <stdint.h>
 #define CFG_TUD_MSC 0
+#include "dfu_timeout.h"
+static uint32_t m_last_dfu_activity_ms;
+static uint32_t board_millis(void) { return 100; }
+static void bootloader_dfu_exit_if_idle(void) { assert(0); }
 '''
         harness += declaration(source, "bootloader_status_t;")
         harness += r'''
@@ -183,6 +195,7 @@ static struct { uint32_t USBREGSTATUS; } power = {1};
 #define NRF_POWER (&power)
 static bool m_cancel_timeout_on_usb = true, m_usb_was_mounted = true;
 static unsigned usb_tasks, usb_flushes;
+static void dfu_poll_usb_hotplug(void) { assert(m_update_status == BOOTLOADER_UPDATING); }
 static bool tusb_inited(void) { return true; }
 static void tud_task(void) { ++usb_tasks; }
 static void tud_cdc_write_flush(void) { ++usb_flushes; }
@@ -229,7 +242,7 @@ int main(void) {
                         binary = Path(directory) / ("wait.exe" if os.name == "nt" else "wait")
                         flags = (["-DSECURE_DFU_TEST"] if secure else []) + (["-DNRF_USBD"] if usb else [])
                         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                                        "-Werror", *flags, "-x", "c", "-", "-o", str(binary)],
+                                        "-Werror", *flags, "-I", str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
                                        input=harness, text=True, check=True)
                         subprocess.run([str(binary)], check=True, timeout=5)
 

@@ -1,6 +1,6 @@
-// Experimental Nordic Secure DFU wire protocol. Application-only, unsigned
-// packages with mandatory SHA-256. Resume is within the same powered DFU session.
-// This is NOT a signed-firmware trust policy or a persistent recovery journal.
+// Experimental Nordic Secure DFU wire protocol for application updates.
+// SIGNED_FW requires an authenticated init command. All profiles check the
+// whole-image SHA-256. Resume is within the same powered DFU session.
 #ifndef OTAFIX_SECURE_DFU_H
 #define OTAFIX_SECURE_DFU_H
 

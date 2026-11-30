@@ -85,6 +85,29 @@ __isr_vector:
 
 #define isr_vector otafix_unused_sdk_vectors
 #define __isr_vector __otafix_unused_sdk_vectors
+#ifdef OTAFIX_PACKED_CODE
+/* An application can hand off directly. Keep maskable IRQs from reaching
+ * bootloader callbacks until RAM code and ordinary C state are ready. */
+    .text
+    .thumb_func
+    .globl Reset_Handler
+Reset_Handler:
+    mrs r0, PRIMASK
+    cpsid i
+    push {r0, lr}
+    b packed_vendor_reset
+
+    .thumb_func
+packed_boot_main:
+    pop {r0, r1}
+    msr PRIMASK, r0
+    b main
+
+#define Reset_Handler packed_vendor_reset
+#define SystemInit packed_boot_init
+#undef __START
+#define __START packed_boot_main
+#endif
 #include "../lib/nrfx/mdk/gcc_startup_nrf52840.S"
 #undef __isr_vector
 #undef isr_vector

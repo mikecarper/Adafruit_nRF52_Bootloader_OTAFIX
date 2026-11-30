@@ -34,6 +34,15 @@
 #define PINNUM(port, pin) ((port) * 32 + (pin))
 #include "board.h"
 
+#if defined(DFU_HEADLESS)
+  #undef DISPLAY_PIN_SCK
+#elif defined(DFU_RAK_OLED)
+  #define DFU_WAIT_SCREEN 1
+#elif defined(DISPLAY_PIN_SCK) && defined(DISPLAY_PIN_BL) && \
+      (defined(DFU_COMPACT_UI) || (defined(SECURE_DFU_TEST) && defined(SIGNED_FW)))
+  #define DFU_WAIT_SCREEN 1
+#endif
+
 #ifndef UF2_VOLUME_LABEL
 #define UF2_VOLUME_LABEL   "NRF52BOOT  "
 #endif
@@ -110,12 +119,18 @@ bool is_ota(void);
 //--------------------------------------------------------------------+
 // Display
 //--------------------------------------------------------------------+
-#ifdef DISPLAY_PIN_SCK
+#if defined(DISPLAY_PIN_SCK) || defined(DFU_RAK_OLED)
+#define DFU_HAS_DISPLAY 1
 void board_display_init(void);
 void board_display_teardown(void);
+#ifdef DISPLAY_PIN_SCK
 void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes);
+#endif
 void screen_draw_drag(void);
 void screen_draw_ble(void);
+#ifdef DFU_WAIT_SCREEN
+void board_display_backlight(bool on);
+#endif
 #endif
 
 //--------------------------------------------------------------------+

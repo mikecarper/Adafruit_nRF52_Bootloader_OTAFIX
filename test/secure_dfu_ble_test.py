@@ -13,9 +13,14 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from generate_secure_dfu_test import init_packet
+from secure_dfu_target import hardware_version
 
 
-class SecureDfuBleTest(unittest.TestCase):
+class BleReceiver(unittest.TestCase):
+    board = 'wiscore_rak3401'
+    flash_bytes = 10000
+    signing_key = None
+
     @classmethod
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='otafix-secure-ble-')
@@ -30,14 +35,24 @@ class SecureDfuBleTest(unittest.TestCase):
                     'lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include/nrf52']
         sanitizers = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-O1', '-g'] \
             if os.environ.get('SECURE_DFU_TEST_SANITIZE') == '1' else []
+        flags = []
+        sources = ['test/secure_dfu_ble_host.c', 'src/secure_dfu.c', 'src/sha256.c']
+        if cls.signing_key is not None:
+            public = cls.signing_key.public_key().public_numbers()
+            flags.extend(('-DSIGNED_FW', '-Wno-implicit-function-declaration'))
+            for axis, value in [('X', public.x), ('Y', public.y)]:
+                flags.append(f'-DSIGNED_FW_Q{axis}=' + ','.join(map(str, value.to_bytes(32, 'big'))))
+            includes.extend(('lib/tinycrypt/lib/include', 'lib/sdk/components/libraries/crc16'))
+            sources.append('src/dfu_init.c')
+            sources.extend('lib/tinycrypt/lib/source/' + name for name in ('ecc.c', 'ecc_dsa.c', 'utils.c'))
         subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-Wno-pointer-to-int-cast', '-Wno-unused-variable',
                         '-DNRF52840_XXAA', '-DS140', '-DSVCALL_AS_NORMAL_FUNCTION',
-                        '-DSECURE_DFU_HW_VERSION=0x3401',
+                        f'-DSECURE_DFU_HW_VERSION={hardware_version(cls.board)}u',
+                        f'-DTEST_BLE_FLASH_BYTES={cls.flash_bytes}u', *flags,
                         '-DDFU_APP_DATA_RESERVED=0xA000', *sanitizers, '-shared', '-fPIC',
                         *['-I' + str(ROOT / path) for path in includes],
-                        str(ROOT / 'test/secure_dfu_ble_host.c'), str(ROOT / 'src/secure_dfu.c'),
-                        str(ROOT / 'src/sha256.c'), '-o', str(library)], check=True)
+                        *[str(ROOT / path) for path in sources], '-o', str(library)], check=True)
         cls.lib = ctypes.CDLL(str(library))
         if os.name == 'nt':
             import _ctypes
@@ -55,6 +70,18 @@ class SecureDfuBleTest(unittest.TestCase):
         cls.lib.test_ble_set_monotonic.argtypes = [ctypes.c_uint32]
         cls.lib.test_ble_flash_timing.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool]
 
+    def write(self, handle, data, deliver=True):
+        self.lib.test_ble_write(handle, data, len(data))
+        self.assertEqual(self.lib.test_ble_fault(), 0)
+        out = ctypes.create_string_buffer(15)
+        n = self.lib.test_ble_receipt(out)
+        if n and deliver:
+            self.lib.test_ble_tx_complete(self.lib.test_ble_tx_pending())
+        self.assertEqual(self.lib.test_ble_fault(), 0)
+        return out.raw[:n]
+
+
+class SecureDfuBleTest(BleReceiver):
     def setUp(self):
         self.lib.test_ble_reset()
         self.image = struct.pack('<II', 0x20030000, 0x26009) + bytes(i % 251 for i in range(8696))
@@ -66,16 +93,6 @@ class SecureDfuBleTest(unittest.TestCase):
         self.lib.test_ble_disconnect_on_flash(0)
         self.lib.test_ble_connection(True)
         self.write(3, b'\x01\x00')
-
-    def write(self, handle, data, deliver=True):
-        self.lib.test_ble_write(handle, data, len(data))
-        self.assertEqual(self.lib.test_ble_fault(), 0)
-        out = ctypes.create_string_buffer(15)
-        n = self.lib.test_ble_receipt(out)
-        if n and deliver:
-            self.lib.test_ble_tx_complete(self.lib.test_ble_tx_pending())
-        self.assertEqual(self.lib.test_ble_fault(), 0)
-        return out.raw[:n]
 
     def control(self, data, status=1, deliver=True):
         response = self.write(2, data, deliver)
@@ -438,7 +455,7 @@ class SecureDfuDisconnectTest(unittest.TestCase):
         poll = poll[:poll.index('void dfu_secure_connection_policy')]
         self.assertIn('IS_CONNECTED()', poll)
         self.assertIn('!m_tear_down_in_progress', poll)
-        self.assertIn('secure_dfu_ble_poll(&m_dfu)', poll)
+        self.assertIn('secure_dfu_ble_poll(&m_secure_dfu)', poll)
 
     def test_close_tolerates_already_disconnected_peer_in_both_profiles(self):
         # Execute the shared transport's actual close function and timeout case;

@@ -26,7 +26,6 @@
 #include "uf2/uf2.h"
 #include "uf2/uf2_transfer_state.h"
 #include "flash_nrf5x.h"
-#include "app_timer.h"
 #include "boards.h"
 #include "crc16.h"
 #include "watchdog.h"
@@ -47,15 +46,9 @@ static bool _first_write = true;
 static bool _app_completion_pending = false;
 static bool _app_completion_after_eject = false;
 static bool _app_msc_command_active = false;
-  #ifdef UF2_EXIT_ON_EJECT
-static bool _exit_after_eject = false;
-  #endif
 static uint32_t _app_completion_last_activity = 0;
 
 #define UF2_APP_COMPLETION_IDLE_MS 1000u
-#define UF2_APP_COMPLETION_IDLE_TICKS APP_TIMER_TICKS(UF2_APP_COMPLETION_IDLE_MS)
-
-APP_TIMER_DEF(_app_completion_timer);
 
 void read_block(uint32_t block_no, uint8_t *data);
 int  write_block(uint32_t block_no, uint8_t *data, WriteState *state);
@@ -101,64 +94,21 @@ static bool take_pending_app_completion(void)
   return can_complete;
 }
 
-static void app_completion_timer_handler(void *context)
+void uf2_poll_app_completion(void)
 {
-  (void) context;
-
-  if (!_app_completion_pending)
-  {
-    return;
-  }
-
-  uint32_t const now = app_timer_cnt_get();
-  if (_app_msc_command_active)
-  {
-    // The MSC lifecycle begins at acceptance of every valid CBW and ends only
-    // after its CSW reaches the host. This covers delayed WRITE10 data, READ10,
-    // built-in commands, and application-provided SCSI commands uniformly.
-    // Never let the idle fallback reset in the middle of any of them.
-    _app_completion_last_activity = now;
-    APP_ERROR_CHECK(app_timer_start(_app_completion_timer,
-                                    UF2_APP_COMPLETION_IDLE_TICKS,
-                                    NULL));
-    return;
-  }
-
-  uint32_t const idle_ticks =
-    app_timer_cnt_diff_compute(now, _app_completion_last_activity);
-  if (idle_ticks + APP_TIMER_MIN_TIMEOUT_TICKS < UF2_APP_COMPLETION_IDLE_TICKS)
-  {
-    APP_ERROR_CHECK(app_timer_start(_app_completion_timer,
-                                    UF2_APP_COMPLETION_IDLE_TICKS - idle_ticks,
-                                    NULL));
-    return;
-  }
-
-  if (take_pending_app_completion())
-  {
+  // After the accepted command's CSW, allow one quiet second for any trailing
+  // FAT writes before committing the application and disconnecting the drive.
+  if (_app_completion_pending && !_app_msc_command_active &&
+      board_millis() - _app_completion_last_activity >= UF2_APP_COMPLETION_IDLE_MS &&
+      take_pending_app_completion()) {
     complete_app_update();
   }
 }
 
 static void defer_app_completion(void)
 {
-  _app_completion_last_activity = app_timer_cnt_get();
-  if (_app_completion_pending)
-  {
-    return;
-  }
-
   _app_completion_pending = true;
-  APP_ERROR_CHECK(app_timer_start(_app_completion_timer,
-                                  UF2_APP_COMPLETION_IDLE_TICKS,
-                                  NULL));
-}
-
-void uf2_write_session_init(void)
-{
-  APP_ERROR_CHECK(app_timer_create(&_app_completion_timer, APP_TIMER_MODE_SINGLE_SHOT,
-                                   app_completion_timer_handler));
-  uf2_write_session_reset();
+  _app_completion_last_activity = board_millis();
 }
 
 void uf2_write_session_reset(void)
@@ -174,9 +124,11 @@ void uf2_write_session_reset(void)
   _app_completion_pending = false;
   _app_completion_after_eject = false;
   _app_msc_command_active = false;
-  #ifdef UF2_EXIT_ON_EJECT
-  _exit_after_eject = false;
-  #endif
+}
+
+bool uf2_write_session_busy(void)
+{
+  return _app_msc_command_active || _wr_state.updateKind || _wr_state.aborted;
 }
 
 void uf2_write_session_close(void)
@@ -193,11 +145,8 @@ void uf2_write_session_close(void)
 __attribute__((noinline)) static void finish_msc_command(void) {
   _app_msc_command_active = false;
   _app_completion_after_eject = false;
-#ifdef UF2_EXIT_ON_EJECT
-  _exit_after_eject = false;
-#endif
   if (_app_completion_pending) {
-    _app_completion_last_activity = app_timer_cnt_get();
+    _app_completion_last_activity = board_millis();
   }
 }
 
@@ -211,10 +160,6 @@ void tud_msc_command_begin_cb(uint8_t lun, uint8_t const scsi_cmd[16])
   (void) scsi_cmd;
 
   _app_msc_command_active = true;
-  if (_app_completion_pending)
-  {
-    _app_completion_last_activity = app_timer_cnt_get();
-  }
 }
 
 void tud_msc_command_complete_cb(uint8_t lun, uint8_t const scsi_cmd[16])
@@ -363,18 +308,10 @@ void tud_msc_write10_complete_cb(uint8_t lun)
   // abort the DFU, uf2 block failed integrity check
   if ( _wr_state.aborted )
   {
-    // aborted and reset
     PRINTF("Aborted\r\n");
 
     _app_completion_pending = false;
     _app_completion_after_eject = false;
-
-    dfu_update_status_t update_status;
-    memset(&update_status, 0, sizeof(dfu_update_status_t ));
-    update_status.status_code = DFU_RESET;
-    update_status.restart_into_bootloader = false;
-
-    bootloader_dfu_update_process(&update_status);
 
     led_state(STATE_WRITING_FINISHED);
   }
@@ -454,24 +391,18 @@ void tud_msc_scsi_complete_cb(uint8_t lun, uint8_t const scsi_cmd[16])
     return;
   }
 
-  if (_app_completion_after_eject &&
-      scsi_cmd[0] == SCSI_CMD_START_STOP_UNIT &&
-      take_pending_app_completion())
-  {
-    complete_app_update();
-  }
-
-  #ifdef UF2_EXIT_ON_EJECT
-  if (_exit_after_eject && scsi_cmd[0] == SCSI_CMD_START_STOP_UNIT) {
-    // Only leave after the eject status reaches the host. A pending complete
-    // application keeps its validated completion path above; an incomplete
-    // transfer never receives valid settings from this exit.
+  if (_app_completion_after_eject && scsi_cmd[0] == SCSI_CMD_START_STOP_UNIT) {
+    if (take_pending_app_completion()) {
+      complete_app_update();
+      return;
+    }
+    // Eject ends this copy, including a partial bootloader staging image.
+    // Leave USB available for another copy if this one was interrupted.
+    bool const partial = _wr_state.updateKind || _wr_state.aborted;
     uf2_write_session_reset();
-    dfu_update_status_t update_status = {0};
-    update_status.status_code         = DFU_RESET;
-    bootloader_dfu_update_process(&update_status);
+    if (partial) bootloader_dfu_activity_mark();
+    else bootloader_dfu_exit_if_idle();
   }
-  #endif
 }
 
 // Invoked when received SCSI_CMD_READ_CAPACITY_10 and SCSI_CMD_READ_FORMAT_CAPACITY to determine the disk size
@@ -492,31 +423,7 @@ bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, boo
   (void) lun;
   (void) power_condition;
 
-  if ( load_eject )
-  {
-    if (start)
-    {
-      // load disk storage
-    }else
-    {
-      // unload disk storage
-      if (_app_completion_pending)
-      {
-        // tud_msc_scsi_complete_cb() will run after the eject status reaches
-        // the host, then complete the application update exactly once.
-        _app_completion_after_eject = true;
-      }
-      else
-      {
-  #ifdef UF2_EXIT_ON_EJECT
-        _exit_after_eject = true;
-  #else
-        uf2_write_session_reset();
-  #endif
-      }
-    }
-  }
-
+  _app_completion_after_eject = load_eject && !start;
   return true;
 }
 

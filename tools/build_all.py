@@ -6,6 +6,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -57,7 +58,7 @@ def parse_args():
         help="build and collect separate manual cross-board recovery packages for every board",
     )
     parser.add_argument("--secure-dfu-test", action="store_true",
-                        help="replace Legacy BLE with resumable Secure BLE in test builds")
+                        help="include both resumable Secure BLE DFU and Legacy BLE DFU in test builds")
     parser.add_argument("--exclude-board", action="append", default=[],
                         choices=sorted(path.name for path in (REPO_ROOT / "src/boards").iterdir()
                                        if path.is_dir()),
@@ -104,7 +105,25 @@ def require_toolchains(boards, override=None):
     return selected
 
 
-def image_sizes(size_tool, image):
+def image_sizes(size_tool, image, *, packed=False):
+    if packed:
+        # GNU size counts the erased padding in .packed_image as initialized
+        # data and misses the executable code expanded into SRAM at reset.
+        from elftools.elf.elffile import ELFFile
+        with image.open("rb") as stream:
+            elf = ELFFile(stream)
+            record = elf.get_section_by_name(".packed_image")
+            if record is not None:
+                boot = elf.get_section_by_name(".flash_entry")["sh_addr"]
+                _, compressed_size = struct.unpack_from("<IH", record.data())
+                if not 0 < compressed_size <= record["sh_size"] - 6:
+                    raise ValueError("invalid compressed length in bootloader ELF")
+                used_flash = record["sh_addr"] - boot + 6 + compressed_size
+                ram_sections = (".ram_code", ".data", ".bss", ".heap", ".stack_dummy",
+                                ".noinit", ".mota_arena")
+                used_ram = sum(section["sh_size"] for section in elf.iter_sections()
+                               if section.name in ram_sections)
+                return used_flash, used_ram
     result = subprocess.run(
         [size_tool, str(image)],
         check=True,
@@ -176,7 +195,10 @@ def build_board(board, make_jobs, test_version, size_tool, build_root, recovery_
         return board, False, duration, "-", "-", detail
 
     try:
-        flash_size, sram_size = image_sizes(size_tool, image)
+        if secure_dfu_test:
+            flash_size, sram_size = image_sizes(size_tool, image, packed=True)
+        else:
+            flash_size, sram_size = image_sizes(size_tool, image)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         return board, False, duration, "-", "-", f"size failed: {error}\n{result.stdout}"
 

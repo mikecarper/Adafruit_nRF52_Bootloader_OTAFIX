@@ -101,6 +101,9 @@ typedef enum
 
 static ble_gap_sec_params_t m_sec_params;                                                            /**< Security requirements for this application. */
 static ble_dfu_t            m_dfu;                                                                   /**< Structure used to identify the Device Firmware Update service. */
+#ifdef SECURE_DFU_TEST
+static ble_dfu_t            m_secure_dfu;
+#endif
 static pkt_type_t           m_pkt_type;                                                              /**< Type of packet to be expected from the DFU Controller. */
 static uint8_t              m_update_mode;                                                           /**< Type of update mode specified by the DFU Controller. */
 static uint32_t             m_num_of_firmware_bytes_rcvd;                                            /**< Cumulative number of bytes of firmware data received. */
@@ -160,7 +163,12 @@ static void service_change_try(void) {
   // start and 0xFFFF end made newer SoftDevices reject the indication, and
   // that error used to be discarded. DIS follows DFU with one service plus
   // three declaration/value pairs, so its final value is seven handles on.
+#ifdef SECURE_DFU_TEST
+  // The Secure packet characteristic is the last attribute in the database.
+  err_code = sd_ble_gatts_service_changed(m_conn_handle, m_dfu.service_handle, m_secure_dfu.dfu_pkt_handles.value_handle);
+#else
   err_code = sd_ble_gatts_service_changed(m_conn_handle, m_dfu.service_handle, m_dfu.dfu_rev_handles.value_handle + 7U);
+#endif
   if (err_code == NRF_SUCCESS) {
     m_service_change_pending = false;
   }
@@ -861,13 +869,9 @@ static void advertising_add(ble_data_t* adv_data, uint8_t type, const void* fiel
  * @details   Encodes the required advertising data and passes it to the stack.
  *            Also builds a structure to be passed to the stack when starting advertising.
  */
-static void advertising_init(ble_data_t* adv_data, uint8_t adv_flags)
+static void advertising_init(ble_gap_adv_data_t *advert, uint8_t adv_flags)
 {
-#ifdef SECURE_DFU_TEST
-  uint8_t const uuid16[2] = {0x59, 0xFE};
-  advertising_add(adv_data, BLE_GAP_AD_TYPE_FLAGS, &adv_flags, 1);
-  advertising_add(adv_data, BLE_GAP_AD_TYPE_16BIT_SERVICE_UUID_COMPLETE, uuid16, sizeof(uuid16));
-#else
+  ble_data_t *adv_data = &advert->adv_data;
   uint8_t len;
   uint8_t uuid128[16];
   ble_uuid_t    service_uuid = { .uuid = BLE_DFU_SERVICE_UUID, .type = m_dfu.uuid_type };
@@ -875,6 +879,14 @@ static void advertising_init(ble_data_t* adv_data, uint8_t adv_flags)
 
   advertising_add(adv_data, BLE_GAP_AD_TYPE_FLAGS, &adv_flags, 1);
   advertising_add(adv_data, BLE_GAP_AD_TYPE_128BIT_SERVICE_UUID_MORE_AVAILABLE, uuid128, 16);
+#ifdef SECURE_DFU_TEST
+  uint8_t const uuid16[2] = {0x59, 0xFE};
+  advertising_add(adv_data, BLE_GAP_AD_TYPE_16BIT_SERVICE_UUID_COMPLETE, uuid16, sizeof(uuid16));
+  // Passive scanners can see both update services. Put the device name in
+  // the scan response so active scanners can also display its full identity.
+  static uint8_t scan_buf[BLE_GAP_ADV_SET_DATA_SIZE_MAX];
+  adv_data = &advert->scan_rsp_data;
+  adv_data->p_data = scan_buf;
 #endif
 
   uint8_t const name_len = (uint8_t)strlen(DEVICE_NAME);
@@ -938,7 +950,7 @@ static void advertising_start(void)
       }
     }
 
-    advertising_init(&gap_adv.adv_data, adv_flag);
+    advertising_init(&gap_adv, adv_flag);
 
     APP_ERROR_CHECK( sd_ble_gap_adv_set_configure(&_adv_handle, &gap_adv, &m_adv_params) );
     // maximum power for nrf52832 is +4, nrf52840 max power is +8
@@ -953,6 +965,17 @@ static void advertising_start(void)
   }
 }
 
+
+bool dfu_transport_ble_release_for_usb(void)
+{
+    if (IS_CONNECTED() || m_tear_down_in_progress) return false;
+#ifdef SECURE_DFU_TEST
+    if (secure_dfu_ble_has_session()) return false;
+#endif
+    // This SVC also closes the race with a central connecting before its
+    // CONNECTED event has been dispatched. Only a live advertiser may yield.
+    return sd_ble_gap_adv_stop(_adv_handle) == NRF_SUCCESS;
+}
 
 /**@brief Function for stopping advertising.
  */
@@ -1015,7 +1038,6 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
             m_conn_handle = BLE_CONN_HANDLE_INVALID;
             if (!m_tear_down_in_progress)
             {
-#ifndef SECURE_DFU_TEST
                 if (m_reported_image_size != 0)
                 {
                     // Legacy has no resume. Re-enter BLE through a clean chip
@@ -1025,7 +1047,10 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
                     bootloader_dfu_restart();
                     break;
                 }
-#endif
+                // A peer may have selected a Legacy packet type but
+                // disconnected before its START sizes were accepted.
+                m_pkt_type = PKT_TYPE_INVALID;
+                m_pkt_rcpt_notif_enabled = false;
                 // The Disconnected event is because of an external event. (Link loss or
                 // disconnect triggered by the DFU Controller before the firmware update was
                 // complete).
@@ -1217,17 +1242,16 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
  */
 /*static*/ void ble_evt_dispatch(ble_evt_t * p_ble_evt)
 {
-#ifdef SECURE_DFU_TEST
-    secure_dfu_ble_event(&m_dfu, p_ble_evt);
-#else
     ble_dfu_on_ble_evt(&m_dfu, p_ble_evt);
+#ifdef SECURE_DFU_TEST
+    secure_dfu_ble_event(&m_secure_dfu, p_ble_evt);
 #endif
     on_ble_evt(p_ble_evt);
 }
 
 #ifdef SECURE_DFU_TEST
 void dfu_transport_ble_poll(void) {
-    if (IS_CONNECTED() && !m_tear_down_in_progress) secure_dfu_ble_poll(&m_dfu);
+    if (IS_CONNECTED() && !m_tear_down_in_progress) secure_dfu_ble_poll(&m_secure_dfu);
 }
 
 void dfu_secure_connection_policy(bool writing) {
@@ -1331,9 +1355,6 @@ static void device_information_init(void)
  */
 static void services_init(void)
 {
-#ifdef SECURE_DFU_TEST
-    APP_ERROR_CHECK(secure_dfu_ble_init(&m_dfu));
-#else
     uint32_t       err_code;
     ble_dfu_init_t dfu_init_obj;
 
@@ -1347,10 +1368,11 @@ static void services_init(void)
     err_code = ble_dfu_init(&m_dfu, &dfu_init_obj);
     APP_ERROR_CHECK(err_code);
 
-#endif
     // Keep the legacy DIS attribute layout stable for bonded/cacheing clients.
     device_information_init();
-
+#ifdef SECURE_DFU_TEST
+    APP_ERROR_CHECK(secure_dfu_ble_init(&m_secure_dfu));
+#endif
 }
 
 
@@ -1385,9 +1407,7 @@ uint32_t dfu_transport_ble_update_start(void)
     m_service_change_pending = false;
     m_service_attrs_initialized = false;
 
-#ifndef SECURE_DFU_TEST
     dfu_register_callback(dfu_cb_handler);
-#endif
 
     err_code = hci_mem_pool_open();
     VERIFY_SUCCESS(err_code);
@@ -1405,13 +1425,8 @@ uint32_t dfu_transport_ble_update_start(void)
         APP_ERROR_CHECK(err_code);
 
         // Increase the BLE address by one when advertising openly.
-#ifdef SECURE_DFU_TEST
-        // A different GATT protocol must not reuse a phone's cached Legacy
-        // bootloader database. Application is +0, Legacy +1, this lab profile +2.
-        addr.addr[0] += 2;
-#else
+        // Legacy buttonless clients reconnect to the application's address + 1.
         addr.addr[0] += 1;
-#endif
 
         err_code = sd_ble_gap_addr_set(&addr);
         APP_ERROR_CHECK(err_code);

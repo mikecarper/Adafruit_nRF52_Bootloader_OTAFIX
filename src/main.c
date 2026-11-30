@@ -73,6 +73,7 @@
 
 #ifdef NRF_USBD
 
+#include "dfu_transport.h"
 #include "uf2/uf2.h"
 #include "nrf_usbd.h"
 #include "tusb.h"
@@ -332,17 +333,18 @@ static void check_dfu_mode(void) {
   bool const ble_usb = ble_mode == DFU_MAGIC_OTA_USB && !valid_app;
   _ota_dfu = (ble_mode & ~1u) == DFU_MAGIC_OTA_RESET;
 #else
+#ifdef NRF_USBD
+  bool const ble_usb = gpregret == DFU_MAGIC_OTA_USB && !valid_app;
+#else
+  bool const ble_usb = false;
+#endif
   _sd_inited = gpregret == DFU_MAGIC_OTA_APPJUM;
   _ota_dfu = (gpregret == DFU_MAGIC_OTA_APPJUM) || (gpregret == DFU_MAGIC_OTA_RESET);
 #endif
 
   // Serial only mode
   bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
-  bool const uf2_dfu         = (gpregret == DFU_MAGIC_UF2_RESET)
-#if defined(MOTA_RAK_SD_STORE)
-                               || ble_usb
-#endif
-  ;
+  bool const uf2_dfu         = (gpregret == DFU_MAGIC_UF2_RESET) || ble_usb;
   bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP);
 
   bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
@@ -488,11 +490,7 @@ static void check_dfu_mode(void) {
   // With no application and no explicitly requested transport, briefly offer
   // USB first. If an active host does not enumerate us, fall back to BLE OTA.
   bool probe_usb = !double_reset &&
-#if defined(MOTA_RAK_SD_STORE)
                    (ble_usb || (!valid_app && !_ota_dfu && !serial_only_dfu && !uf2_dfu));
-#else
-                   !valid_app && !_ota_dfu && !serial_only_dfu && !uf2_dfu;
-#endif
 
   if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset && !probe_usb) {
     _ota_dfu = true; // set default to OTA only when no explicit UF2/serial/dbl-reset
@@ -545,7 +543,7 @@ static void check_dfu_mode(void) {
     }
 
     if (_ota_dfu) {
-      #ifdef DISPLAY_PIN_SCK
+      #ifdef DFU_HAS_DISPLAY
         board_display_init();
         screen_draw_ble();
       #endif
@@ -567,6 +565,9 @@ static void check_dfu_mode(void) {
         NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
       }
 #endif
+#ifdef NRF_USBD
+      if (!valid_app && !wired_locked) usb_wait_watch_insert(probe_usb);
+#endif
       if (!_sd_inited) mbr_init_sd();
       _sd_inited = true;
       ble_stack_init();
@@ -576,11 +577,7 @@ static void check_dfu_mode(void) {
     }
 
     // Initiate an update of the firmware.
-    if (!wired_locked && (app_single_tap || uf2_dfu || serial_only_dfu) && !single_button_probe
-#if defined(MOTA_RAK_SD_STORE)
-        && !ble_usb
-#endif
-    ) {
+    if (!wired_locked && (app_single_tap || uf2_dfu || serial_only_dfu) && !single_button_probe && !ble_usb) {
       // Explicit 0x4E/0x57 entry gets the complete host-enumeration window;
       // MakeCode-style single-tap entry intentionally remains brief.
       uint32_t const timeout_ms = dfu_buttonless_timeout_ms(serial_only_dfu, uf2_dfu);
@@ -605,6 +602,23 @@ static void check_dfu_mode(void) {
 //--------------------------------------------------------------------+
 // BLE
 //--------------------------------------------------------------------+
+
+#ifdef NRF_USBD
+void dfu_poll_usb_hotplug(void) {
+  // A connected phone owns the transport, including a Secure DFU object
+  // held for reconnect. A cable inserted during that time needs a fresh edge.
+  if (!usb_wait_inserted() || !dfu_transport_ble_release_for_usb()) return;
+  // Start the normal bounded USB probe from a clean reset. Only a configured
+  // host keeps USB recovery active. Power alone falls back to BLE.
+  disable_softdevice();
+#if defined(MOTA_RAK_SD_STORE)
+  NRF_POWER->GPREGRET = DFU_MAGIC_OTA_USB | (NRF_POWER->GPREGRET & DFU_MAGIC_OTA_WDT);
+#else
+  NRF_POWER->GPREGRET = DFU_MAGIC_OTA_USB;
+#endif
+  otafix_system_reset();
+}
+#endif
 
 // Initializes the SoftDevice by following SD specs section
 // "Master Boot Record and SoftDevice initializaton procedure"
@@ -631,6 +645,15 @@ static uint32_t ble_stack_init(void) {
   uint32_t ram_start = (uint32_t) __data_start__;
 
   ble_cfg_t blecfg;
+
+#ifdef SECURE_DFU_TEST
+  // Both DFU services have their own packet value, control point and CCCD.
+  // Keep the double-reset word and retained bond record above SoftDevice RAM.
+  ram_start = DFU_DBL_RESET_MEM;
+  varclr(&blecfg);
+  blecfg.gatts_cfg.attr_tab_size.attr_tab_size = 2048;
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_GATTS_CFG_ATTR_TAB_SIZE, &blecfg, ram_start));
+#endif
 
   // Configure the maximum number of connections.
   varclr(&blecfg);
@@ -672,7 +695,11 @@ static uint32_t ble_stack_init(void) {
 
   // Enable BLE stack.
   // Note: Interrupt state (enabled, forwarding) is not work properly if not enable ble
+#ifdef SECURE_DFU_TEST
+  APP_ERROR_CHECK(sd_ble_enable(&ram_start));
+#else
   sd_ble_enable(&ram_start);
+#endif
 
 #if BLEGATT_ATT_MTU_MAX > 23 || defined(GPIO_PA_PIN) || defined(GPIO_LNA_PIN)
   ble_opt_t  opt;
@@ -781,12 +808,18 @@ uint32_t proc_ble(void) {
         // Remember someone connected to BLE
         _ota_was_connected = true;
         led_state(STATE_BLE_CONNECTED);
+#ifdef DFU_WAIT_SCREEN
+        board_display_backlight(false);
+#endif
         break;
       }
 
       case BLE_GAP_EVT_DISCONNECTED:
         _ota_connected = false;
         led_state(STATE_BLE_DISCONNECTED);
+#ifdef DFU_WAIT_SCREEN
+        board_display_backlight(true);
+#endif
         break;
 
       default:

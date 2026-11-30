@@ -62,7 +62,7 @@ static void external_watchdog_tick(void) {
 }
 #endif
 
-#if defined(MOTA_RAK_SD_STORE)
+#if defined(MOTA_RAK_SD_STORE) || defined(OTAFIX_SHARED_DELAY)
 __attribute__((noinline, noclone)) void otafix_rak_delay_us(uint32_t us) {
   nrfx_coredep_delay_us(us);
 }
@@ -215,7 +215,7 @@ void board_teardown(void) {
   neopixel_teardown();
 #endif
 
-#ifdef DISPLAY_PIN_SCK
+#ifdef DFU_HAS_DISPLAY
   board_display_teardown();
 #endif
 
@@ -340,6 +340,12 @@ void board_display_init(void) {
 void board_display_teardown(void) {
   nrf_spim_disable(_spim);
 }
+
+#ifdef DFU_WAIT_SCREEN
+void board_display_backlight(bool on) {
+  nrf_gpio_pin_write(DISPLAY_PIN_BL, on ? DISPLAY_BL_ON : !DISPLAY_BL_ON);
+}
+#endif
 
 void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes) {
   // column and row address set

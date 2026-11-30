@@ -39,6 +39,7 @@ typedef void (*dfu_callback_t)(uint32_t packet, uint32_t  result, uint8_t * p_da
  * @return    NRF_SUCCESS on success, an error_code otherwise.
  */
 uint32_t dfu_init(void);
+bool dfu_bank_is_idle(void);
 
 /**@brief Function for registering a callback listener for \ref dfu_data_pkt_handle callbacks.
  *

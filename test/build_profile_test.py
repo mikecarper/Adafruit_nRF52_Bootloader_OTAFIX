@@ -383,7 +383,22 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertIn("-Oz", contents)
                 self.assertNotIn("-fmerge-all-constants", contents)
                 self.assertNotIn("-fipa-pta", contents)
-                self.assertNotIn("-fno-ipa-modref", contents)
+                # The unsigned RAK information-file sizing exception is measured
+                # in compiler_policy_test. Keep the old workaround out of the
+                # global flags, including every other board and release build.
+                rak_guard = (
+                    "ifeq ($(BOARD):$(SECURE_DFU_TEST),wiscore_rak4631_auto:1)\n"
+                    "ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)"
+                    if build_file == MAKEFILE else
+                    'if (BOARD STREQUAL "wiscore_rak4631_auto" AND SECURE_DFU_TEST '
+                    'AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)'
+                )
+                before, guard, guarded = contents.partition(rak_guard)
+                self.assertTrue(guard)
+                exception, end, after = guarded.partition("endif")
+                self.assertTrue(end)
+                self.assertIn("-fno-ipa-modref", exception)
+                self.assertNotIn("-fno-ipa-modref", before + after)
 
 
 if __name__ == "__main__":

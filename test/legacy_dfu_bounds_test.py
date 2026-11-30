@@ -30,13 +30,18 @@ def function_source(source: str, signature: str) -> str:
 def require_start_bounds(path: Path) -> None:
     source = path.read_text()
     start = function_source(source, "uint32_t dfu_start_pkt_handle(")
+    single_bank = path.name == "dfu_single_bank.c"
+    if single_bank:
+        assert "start_packet(p_packet->params.start_packet, false)" in start
+        start = function_source(source, "static uint32_t start_packet(")
     idle = start.index("DFU_STATE_IDLE != m_dfu_state")
-    copy = start.index("m_start_packet = *(p_packet->params.start_packet)")
+    copy = start.index("m_start_packet = ")
     validated = start.index("dfu_start_packet_validate(&m_start_packet")
     assigned = start.index("&m_image_size", validated)
     region_bound = start.index("m_image_size > DFU_IMAGE_MAX_SIZE_FULL", assigned)
     functions = start.index("m_functions.", region_bound)
-    if not idle < copy < validated < assigned < region_bound < functions:
+    activity = start.index("bootloader_dfu_activity_mark()")
+    if not idle < copy < validated < assigned < region_bound < functions < activity:
         raise AssertionError(
             f"{path.name} does not validate image layout and components before adding them"
         )
@@ -75,7 +80,7 @@ def require_start_bounds(path: Path) -> None:
     signed_start = start.index("#ifdef SIGNED_FW", assigned)
     ready_without_erase = start.index("m_dfu_state = DFU_STATE_RDY", signed_start)
     start_notify = start.index("m_data_pkt_cb(START_PACKET", ready_without_erase)
-    unsigned_branch = start.index("#else", start_notify)
+    unsigned_branch = start.index("#endif" if single_bank else "#else", start_notify)
     start_prepare = start.index("m_functions.prepare(m_image_size)", unsigned_branch)
     if not (
         signed_start
@@ -173,7 +178,6 @@ def require_serial_framing_bounds() -> None:
     processor = function_source(serial, "static void process_dfu_packet(")
     start_case = processor.index("case START_PACKET:")
     start_handle = processor.index("dfu_start_pkt_handle(packet)", start_case)
-    activity = processor.index("bootloader_dfu_activity_mark()", start_handle)
     init_case = processor.index("case INIT_PACKET:")
     init_handle = processor.index("dfu_init_pkt_handle(packet)", init_case)
     init_complete = processor.index("dfu_init_pkt_complete()", init_handle)
@@ -184,7 +188,6 @@ def require_serial_framing_bounds() -> None:
     if not (
         start_case
         < start_handle
-        < activity
         < init_case
         < init_handle
         < init_complete

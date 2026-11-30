@@ -16,6 +16,9 @@
 #include "ble_srv_common.h"
 #include <stddef.h>
 #include "sdk_common.h"
+#ifdef SECURE_DFU_TEST
+#include "secure_dfu_ble.h"
+#endif
 
 #define MAX_DFU_PKT_LEN                 (BLEGATT_ATT_MTU_MAX - 3) /**< Maximum length (in bytes) of the DFU Packet characteristic. */
 #define PKT_START_DFU_PARAM_LEN         2                                               /**< Length (in bytes) of the parameters for Packet Start DFU Request. */
@@ -218,6 +221,12 @@ __attribute__((noinline)) static uint32_t on_ctrl_pt_write(ble_dfu_t * p_dfu, bl
     {
         status = BLE_GATT_STATUS_ATTERR_INVALID_ATT_VAL_LENGTH;
     }
+#ifdef SECURE_DFU_TEST
+    if (status == BLE_GATT_STATUS_SUCCESS && !secure_dfu_ble_claim_legacy())
+    {
+        status = BLE_GATT_STATUS_ATTERR_WRITE_NOT_PERMITTED;
+    }
+#endif
     auth_reply.params.write.update = status == BLE_GATT_STATUS_SUCCESS;
     auth_reply.params.write.gatt_status = status;
     uint32_t const err_code = sd_ble_gatts_rw_authorize_reply(p_dfu->conn_handle, &auth_reply);
@@ -303,6 +312,9 @@ static void on_write(ble_dfu_t * p_dfu, ble_evt_t * p_ble_evt)
 {
     if (p_ble_evt->evt.gatts_evt.params.write.handle == p_dfu->dfu_pkt_handles.value_handle)
     {
+#ifdef SECURE_DFU_TEST
+        if (!secure_dfu_ble_legacy_active()) return;
+#endif
         // DFU Packet written
 
         ble_dfu_evt_t ble_dfu_evt;

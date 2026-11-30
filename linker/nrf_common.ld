@@ -87,7 +87,8 @@ SECTIONS
     } > FLASH
     __exidx_end = .;
 
-    __etext = .;
+    /* The packed startup copies initialized words before unpacking any code. */
+    __etext = DEFINED(__ram_code_start) ? ALIGN(4) : .;
 
     .data : AT (__etext)
     {
@@ -123,7 +124,7 @@ SECTIONS
 
     } > RAM
 
-    .bss :
+    .bss (NOLOAD) : AT(ADDR(.bss))
     {
         . = ALIGN(4);
         __bss_start__ = .;

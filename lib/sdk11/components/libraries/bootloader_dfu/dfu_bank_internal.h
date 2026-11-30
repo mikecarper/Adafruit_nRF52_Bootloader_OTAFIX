@@ -41,8 +41,6 @@ typedef enum
     DFU_STATE_ACTIVATING                                                           /**< State for: activation has already been dispatched. */
 } dfu_state_t;
 
-#define DFU_TIMEOUT_INTERVAL        APP_TIMER_TICKS(360000)                         /**< DFU timeout interval in milliseconds. */
-
 #define IS_UPDATING_SD(START_PKT)   ((START_PKT).dfu_update_mode & DFU_UPDATE_SD)   /**< Macro for determining if a SoftDevice update is ongoing. */
 #define IS_UPDATING_BL(START_PKT)   ((START_PKT).dfu_update_mode & DFU_UPDATE_BL)   /**< Macro for determining if a Bootloader update is ongoing. */
 #define IS_UPDATING_APP(START_PKT)  ((START_PKT).dfu_update_mode & DFU_UPDATE_APP)  /**< Macro for determining if a Application update is ongoing. */

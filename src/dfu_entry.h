@@ -8,12 +8,13 @@
 // longer covers the bootloader settings page.
 #define DFU_MAGIC_OTA_APPJUM 0xB1u
 #define DFU_MAGIC_OTA_RESET  0xA8u
+// Internal no-application retry after USB is plugged into idle BLE recovery.
+#define DFU_MAGIC_OTA_USB    0xAAu
 
 #if defined(MOTA_RAK_SD_STORE)
 // RAK4631 BLE sessions keep their fault phase in GPREGRET across a system reset.
 // Keep the early-handoff marker and LoRa apply markers independent.
 #define DFU_MAGIC_OTA_RETRY 0xA9u
-#define DFU_MAGIC_OTA_USB   0xAAu
 #define DFU_MAGIC_OTA_WDT   0x04u
 #define DFU_MAGIC_OTA_MASK  0x07u
 

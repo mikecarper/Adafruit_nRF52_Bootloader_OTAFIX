@@ -212,13 +212,7 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                     case START_PACKET:
                         packet->params.start_packet =
                             (dfu_start_packet_t*)packet->params.data_packet.p_data_packet;
-                        retval = dfu_start_pkt_handle(packet);
-                        if (NRF_SUCCESS == retval)
-                        {
-                            // A validated START, rather than arbitrary serial traffic,
-                            // suppresses the startup fallback.
-                            bootloader_dfu_activity_mark();
-                        }
+                        (void)dfu_start_pkt_handle(packet);
                         break;
 
                     case INIT_PACKET:

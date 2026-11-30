@@ -17,7 +17,6 @@
 #include "nrf.h"
 #include "nrf_sdm.h"
 #include "app_error.h"
-#include "app_timer.h"
 #include "bootloader.h"
 #include "bootloader_types.h"
 #include "pstorage.h"
@@ -42,9 +41,6 @@ static dfu_start_packet_t           m_start_packet;             /**< Start packe
 static uint8_t                      m_init_packet[128];         /**< Init packet, can hold CRC, Hash, Signed Hash and similar, for image validation, integrety check and authorization checking. */
 static uint8_t                      m_init_packet_length;       /**< Length of init packet received. */
 static uint16_t                     m_image_crc;                /**< Calculated CRC of the image received. */
-
-APP_TIMER_DEF(m_dfu_timer_id);                                  /**< Application timer id. */
-static bool                         m_dfu_timed_out = false;    /**< Boolean flag value for tracking DFU timer timeout state. */
 
 static pstorage_handle_t            m_storage_handle_app;       /**< Pstorage handle for the application area (bank 0). Bank used when updating a SoftDevice w/wo bootloader. Handle also used when swapping received application from bank 1 to bank 0. */
 static pstorage_handle_t          * mp_storage_handle_active;   /**< Pointer to the pstorage handle for the active bank for receiving of data packets. */
@@ -114,43 +110,9 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
     APP_ERROR_CHECK(result);
 }
 
-/**@brief Function for handling the DFU timeout.
- *
- * @param[in] p_context The timeout context.
- */
-static void dfu_timeout_handler(void * p_context)
+bool dfu_bank_is_idle(void)
 {
-    UNUSED_PARAMETER(p_context);
-    dfu_update_status_t update_status;
-
-    m_dfu_timed_out           = true;
-    update_status.status_code = DFU_TIMEOUT;
-
-    bootloader_dfu_update_process(&update_status);
-}
-
-
-/**@brief   Function for restarting the DFU Timer.
- *
- * @details This function will stop and restart the DFU timer. This function will be called by the
- *          functions handling any DFU packet received from the peer that is transferring a firmware
- *          image.
- */
-static uint32_t dfu_timer_restart(void)
-{
-    if (m_dfu_timed_out)
-    {
-        // The DFU timer had already timed out.
-        return NRF_ERROR_INVALID_STATE;
-    }
-
-    uint32_t err_code = app_timer_stop(m_dfu_timer_id);
-    APP_ERROR_CHECK(err_code);
-
-    err_code = app_timer_start(m_dfu_timer_id, DFU_TIMEOUT_INTERVAL, NULL);
-    APP_ERROR_CHECK(err_code);
-
-    return err_code;
+    return m_dfu_state == DFU_STATE_IDLE;
 }
 
 
@@ -329,16 +291,6 @@ uint32_t dfu_init(void)
 
     m_storage_handle_app.block_id  = DFU_BANK_0_REGION_START;
 
-    // Create the timer to monitor the activity by the peer doing the firmware update.
-    err_code = app_timer_create(&m_dfu_timer_id,
-                                APP_TIMER_MODE_SINGLE_SHOT,
-                                dfu_timeout_handler);
-    APP_ERROR_CHECK(err_code);
-
-    // Start the DFU timer.
-    err_code = app_timer_start(m_dfu_timer_id, DFU_TIMEOUT_INTERVAL, NULL);
-    APP_ERROR_CHECK(err_code);
-
     m_data_received = 0;
     m_dfu_state     = DFU_STATE_IDLE;
 
@@ -351,23 +303,7 @@ void dfu_register_callback(dfu_callback_t callback_handler)
     m_data_pkt_cb = callback_handler;
 }
 
-#ifdef SECURE_DFU_TEST
-void dfu_secure_activity(void) { (void)dfu_timer_restart(); }
-
-uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32]) {
-    if (!is_ota()) return NRF_ERROR_FORBIDDEN;
-    m_dfu_state = DFU_STATE_IDLE;
-    m_data_received = 0;
-    m_secure_transfer = true;
-    memcpy(m_secure_digest, digest, sizeof(m_secure_digest));
-    dfu_start_packet_t start = {.dfu_update_mode = DFU_UPDATE_APP, .app_image_size = size};
-    dfu_update_packet_t packet = {.packet_type = START_PACKET, .params.start_packet = &start};
-    return dfu_start_pkt_handle(&packet);
-}
-#endif
-
-
-uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
+static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_command)
 {
     uint32_t err_code;
 
@@ -376,7 +312,7 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
         return NRF_ERROR_INVALID_STATE;
     }
 
-    m_start_packet = *(p_packet->params.start_packet);
+    m_start_packet = *start;
 
     err_code = dfu_start_packet_validate(&m_start_packet, &m_image_size);
     VERIFY_SUCCESS(err_code);
@@ -401,11 +337,15 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
         m_functions.activate = dfu_activate_app;
     }
 
-    // Valid peer activity detected. Hence restart the DFU timer.
-    err_code = dfu_timer_restart();
-    VERIFY_SUCCESS(err_code);
+#ifdef SECURE_DFU_TEST
+    m_secure_transfer = secure_command;
+#else
+    (void)secure_command;
+#endif
+    bootloader_dfu_activity_mark();
 
 #ifdef SIGNED_FW
+    if (!secure_command)
     {
         // The START tuple is not authenticated by the Legacy DFU protocol.
         // Defer all destructive preparation until signed INIT is verified.
@@ -414,16 +354,36 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
         {
             m_data_pkt_cb(START_PACKET, NRF_SUCCESS, NULL);
         }
-    }
-#else
-    {
-        // Unsigned DFU has no later authentication gate.
-        m_functions.prepare(m_image_size);
+        return NRF_SUCCESS;
     }
 #endif
-
+    // Secure reaches this point after checking its init command, including
+    // its signature on signed builds. Signal ready after the erase finishes.
+    m_functions.prepare(m_image_size);
     return NRF_SUCCESS;
 }
+
+uint32_t dfu_start_pkt_handle(dfu_update_packet_t *p_packet)
+{
+    return start_packet(p_packet->params.start_packet, false);
+}
+
+#ifdef SECURE_DFU_TEST
+void dfu_secure_activity(void) { bootloader_dfu_activity_mark(); }
+
+uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32]) {
+    if (!is_ota() || (m_dfu_state != DFU_STATE_IDLE && !m_secure_transfer)) {
+        return NRF_ERROR_FORBIDDEN;
+    }
+    // A Secure client can restart its own interrupted transfer with a fresh
+    // validated command. Legacy must finish or reset before Secure can start.
+    m_dfu_state = DFU_STATE_IDLE;
+    m_data_received = 0;
+    memcpy(m_secure_digest, digest, sizeof(m_secure_digest));
+    dfu_start_packet_t start = {.dfu_update_mode = DFU_UPDATE_APP, .app_image_size = size};
+    return start_packet(&start, true);
+}
+#endif
 
 
 uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
@@ -464,9 +424,7 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
 
             data_length = p_packet->params.data_packet.packet_length * sizeof(uint32_t);
 
-            // Valid peer activity detected. Hence restart the DFU timer.
-            err_code = dfu_timer_restart();
-            VERIFY_SUCCESS(err_code);
+            bootloader_dfu_activity_mark();
 
             p_data = (uint32_t *)p_packet->params.data_packet.p_data_packet;
 
@@ -554,7 +512,6 @@ uint32_t dfu_init_pkt_complete(void)
 
 uint32_t dfu_init_pkt_handle(dfu_update_packet_t * p_packet)
 {
-    uint32_t err_code = NRF_SUCCESS;
     uint32_t length;
 
     switch (m_dfu_state)
@@ -572,10 +529,6 @@ uint32_t dfu_init_pkt_handle(dfu_update_packet_t * p_packet)
                 return NRF_ERROR_INVALID_STATE;
             }
 
-            // Valid peer activity detected. Hence restart the DFU timer.
-            err_code = dfu_timer_restart();
-            VERIFY_SUCCESS(err_code);
-
             if (p_packet->params.data_packet.packet_length >
                 (sizeof(m_init_packet) / sizeof(uint32_t)))
             {
@@ -588,6 +541,7 @@ uint32_t dfu_init_pkt_handle(dfu_update_packet_t * p_packet)
                 return NRF_ERROR_INVALID_LENGTH;
             }
 
+            bootloader_dfu_activity_mark();
             memcpy(&m_init_packet[m_init_packet_length],
                    &p_packet->params.data_packet.p_data_packet[0],
                    length);
@@ -621,36 +575,32 @@ uint32_t dfu_image_validate()
             {
                 m_dfu_state = DFU_STATE_VALIDATE;
 
-                // Valid peer activity detected. Hence restart the DFU timer.
-                err_code = dfu_timer_restart();
-                if (err_code == NRF_SUCCESS)
-                {
+                bootloader_dfu_activity_mark();
 #ifdef SECURE_DFU_TEST
-                    if (m_secure_transfer) {
-                        sha256_ctx_t sha;
-                        uint8_t digest[32];
-                        const uint8_t *image = (const uint8_t *)mp_storage_handle_active->block_id;
-                        sha256_init(&sha);
-                        sha256_update(&sha, image, m_image_size);
-                        sha256_final(&sha, digest);
-                        err_code = memcmp(digest, m_secure_digest, sizeof(digest)) == 0 ?
-                                   NRF_SUCCESS : NRF_ERROR_INVALID_DATA;
-                        m_image_crc = crc16_compute(image, m_image_size, NULL);
-                    } else
+                if (m_secure_transfer) {
+                    sha256_ctx_t sha;
+                    uint8_t digest[32];
+                    const uint8_t *image = (const uint8_t *)mp_storage_handle_active->block_id;
+                    sha256_init(&sha);
+                    sha256_update(&sha, image, m_image_size);
+                    sha256_final(&sha, digest);
+                    err_code = memcmp(digest, m_secure_digest, sizeof(digest)) == 0 ?
+                               NRF_SUCCESS : NRF_ERROR_INVALID_DATA;
+                    m_image_crc = crc16_compute(image, m_image_size, NULL);
+                } else
 #endif
-                    err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,
-                                                     m_image_size,
-                                                     &m_image_crc);
-                    VERIFY_SUCCESS(err_code);
+                err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,
+                                                 m_image_size,
+                                                 &m_image_crc);
+                VERIFY_SUCCESS(err_code);
 
-                    err_code = dfu_image_policy_validate(
-                        (uint8_t *)mp_storage_handle_active->block_id,
-                        m_image_size,
-                        &m_start_packet);
-                    VERIFY_SUCCESS(err_code);
+                err_code = dfu_image_policy_validate(
+                    (uint8_t *)mp_storage_handle_active->block_id,
+                    m_image_size,
+                    &m_start_packet);
+                VERIFY_SUCCESS(err_code);
 
-                    m_dfu_state = DFU_STATE_WAIT_4_ACTIVATE;
-                }
+                m_dfu_state = DFU_STATE_WAIT_4_ACTIVATE;
             }
             break;
 
@@ -671,10 +621,6 @@ uint32_t dfu_image_activate()
     {
         case DFU_STATE_WAIT_4_ACTIVATE:
             m_dfu_state = DFU_STATE_ACTIVATING;
-
-            // Stop the DFU Timer because the peer activity need not be monitored any longer.
-            err_code = app_timer_stop(m_dfu_timer_id);
-            APP_ERROR_CHECK(err_code);
 
             err_code = m_functions.activate();
             break;

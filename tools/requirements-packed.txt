@@ -1,0 +1,2 @@
+pyelftools==0.33
+zopfli==0.4.3

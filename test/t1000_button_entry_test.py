@@ -55,6 +55,11 @@ static uint32_t dbl_reset_word;
 static uint32_t *dbl_reset_mem = &dbl_reset_word;
 static bool _ota_dfu, _sd_inited, single_tap, host_mounts = true;
 static bool application_valid = true, rollback_pending;
+static unsigned insert_watch;
+void usb_wait_watch_insert(bool after_probe) {
+  if (application_valid) abort();
+  insert_watch = after_probe ? 2 : 1;
+}
 #if defined(MOTA_ROLLBACK_ENABLED)
 static bool ota_rollback_pending(void) { return rollback_pending && power.GPREGRET == 0; }
 #endif
@@ -134,10 +139,10 @@ int main(int argc, char **argv) {
          "\"dfu_calls\":%u,\"ota\":%u,\"timeout_ms\":%u,\"cancel\":%u,"
          "\"gpio_reads\":%u,\"pull\":%u,\"button\":%u,"
          "\"primary_reads\":%u,\"secondary_reads\":%u,"
-         "\"recovery_magic\":%u}\n",
+         "\"recovery_magic\":%u,\"insert_watch\":%u}\n",
          now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
          last_cancel, gpio_reads, BUTTON_PULL, BUTTON_DFU,
-         primary_reads, secondary_reads, power.GPREGRET);
+         primary_reads, secondary_reads, power.GPREGRET, insert_watch);
   return 0;
 }
 '''
@@ -151,7 +156,7 @@ int main(int argc, char **argv) {
         for name, (board, flags) in profiles.items():
             binary = Path(cls.temp.name) / name
             subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
-                            *flags, f'-DBOARD_HEADER="boards/{board}/board.h"',
+                            "-DNRF_USBD", *flags, f'-DBOARD_HEADER="boards/{board}/board.h"',
                             "-x", "c", "-", "-I", str(ROOT / "src"),
                             "-o", str(binary)], input=harness, text=True,
                            check=True, capture_output=True)
@@ -308,6 +313,7 @@ int main(int argc, char **argv) {
                 with self.subTest(board=board, entry=entry):
                     state = self.run_entry(board=board, locked=True, **entry)
                     self.assertEqual((state["usb_calls"], state["ble_calls"], state["ota"]), (0, 1, 1))
+                    self.assertEqual(state["insert_watch"], 0)
             self.assertEqual(self.run_entry(board=board, locked=True)["dfu_calls"], 0)
         retry = self.run_entry(board="rak_recovery", valid_app=False, magic=0xaa, locked=True)
         self.assertEqual((retry["usb_calls"], retry["ota"]), (0, 1))
@@ -322,6 +328,18 @@ int main(int argc, char **argv) {
                          (1, 1, 1, 0xad))
         manual = self.run_entry(board="rak_recovery", magic=0xaa, double_reset=True)
         self.assertEqual((manual["usb_calls"], manual["ble_calls"], manual["ota"]), (1, 0, 0))
+
+    def test_only_missing_app_on_unlocked_ble_watches_for_new_usb(self):
+        for board in ("t1000_e", "meshtracker_x1", "rak_recovery"):
+            with self.subTest(board=board):
+                # The internal hotplug marker must override boards that normally
+                # choose BLE immediately on a no-app boot.
+                charger = self.run_entry(board=board, valid_app=False, host=False, magic=0xaa)
+                self.assertEqual((charger["usb_calls"], charger["insert_watch"]), (1, 2))
+                host = self.run_entry(board=board, valid_app=False, host=True, magic=0xaa)
+                self.assertEqual((host["usb_calls"], host["ota"], host["cancel"], host["insert_watch"]), (1, 0, 1, 0))
+                self.assertEqual(self.run_entry(board=board, valid_app=False, magic=0xa8)["insert_watch"], 1)
+                self.assertEqual(self.run_entry(board=board, valid_app=True, magic=0xa8)["insert_watch"], 0)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Model and source guards for clean UF2 application handoff."""
+"""Integration checks for the UF2 handoff exercised by uf2_eject_test.py."""
 
 from pathlib import Path
 import re
@@ -16,114 +16,7 @@ TINYUSB_MSC_HEADER = (
     ROOT / "lib" / "tinyusb" / "src" / "class" / "msc" / "msc_device.h"
 ).read_text()
 
-RTC_MASK = (1 << 24) - 1
-IDLE_TICKS = 32768
-MIN_TICKS = 5
-
-
-class HandoffModel:
-    def __init__(self) -> None:
-        self.pending = False
-        self.after_eject = False
-        self.command_active = False
-        self.aborted = False
-        self.last_activity = 0
-        self.timer_due = None
-        self.completions = 0
-
-    @staticmethod
-    def diff(now: int, before: int) -> int:
-        return (now - before) & RTC_MASK
-
-    def defer(self, now: int) -> None:
-        self.last_activity = now
-        if self.pending:
-            return
-        self.pending = True
-        self.timer_due = (now + IDLE_TICKS) & RTC_MASK
-
-    def command_begin(self, now: int) -> None:
-        self.command_active = True
-        if self.pending:
-            self.last_activity = now
-
-    def command_complete(self, now: int, *, eject: bool = False) -> None:
-        # TinyUSB invokes the command-specific completion first. Eject can take
-        # the pending image there; the generic lifecycle callback then releases
-        # the CBW-to-CSW guard.
-        if eject and self.after_eject:
-            self.take()
-        self.command_active = False
-        if self.pending:
-            self.last_activity = now
-
-    def timer(self, now: int) -> None:
-        if not self.pending:
-            return
-        if self.command_active:
-            self.last_activity = now
-            self.timer_due = (now + IDLE_TICKS) & RTC_MASK
-            return
-        elapsed = self.diff(now, self.last_activity)
-        if elapsed + MIN_TICKS < IDLE_TICKS:
-            self.timer_due = (now + IDLE_TICKS - elapsed) & RTC_MASK
-            return
-        self.take()
-
-    def request_eject(self) -> None:
-        self.after_eject = self.pending
-
-    def transport_reset(self, now: int) -> None:
-        # BOT/bus reset abandons a command without blessing or cancelling an
-        # otherwise complete application image.
-        self.command_active = False
-        self.after_eject = False
-        if self.pending:
-            self.last_activity = now
-
-    def reset(self) -> None:
-        self.pending = False
-        self.after_eject = False
-        self.command_active = False
-
-    def close(self) -> None:
-        if self.pending:
-            self.take()
-        self.reset()
-
-    def take(self) -> None:
-        can_complete = self.pending and not self.aborted
-        self.pending = False
-        self.after_eject = False
-        if can_complete:
-            self.completions += 1
-
-
 def source_guards() -> None:
-    compact_condition = (
-        "defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || \\\n"
-        "    defined(MOTA_QSPI_BOOTLOADER_UPDATE) || \\\n"
-        "    defined(MOTA_SD_BOOTLOADER_UPDATE)"
-    )
-    if compact_condition not in GHOSTFAT_SOURCE:
-        raise AssertionError("every self-update backend must use the compact recovery volume")
-    for required in (
-        "#define UF2_COMPACT_RECOVERY_VOLUME 1",
-        '#include "uf2_current_echo.h"',
-        '{.name = "CURRENT UF2", .content = NULL}',
-        "#define NUM_INFO_SECTORS 2u",
-        "static const DirEntry compactFiles[]",
-        '.name = "INFO_UF2", .ext = "TXT"',
-        '.name = "INDEX   ", .ext = "HTM"',
-        "SoftDevice: S",
-        "#if defined(UF2_HAS_CURRENT_FILE)",
-    ):
-        if required not in GHOSTFAT_SOURCE:
-            raise AssertionError(f"missing compact-volume guard: {required}")
-    for obsolete in ("utoa(", "strcat(", "#define NUM_FILES 0U"):
-        if obsolete in GHOSTFAT_SOURCE:
-            raise AssertionError(f"runtime INFO_UF2 formatter survived: {obsolete}")
-
     callback_start = MSC_SOURCE.index("void tud_msc_write10_complete_cb")
     callback_end = MSC_SOURCE.index("void tud_msc_scsi_complete_cb", callback_start)
     write_complete = MSC_SOURCE[callback_start:callback_end]
@@ -143,14 +36,13 @@ def source_guards() -> None:
             raise AssertionError("bootloader UF2 must retain immediate COPY_BL semantics")
 
     for required in (
-        "APP_TIMER_DEF(_app_completion_timer);",
-        "app_timer_cnt_diff_compute(now, _app_completion_last_activity)",
-        "UF2_APP_COMPLETION_IDLE_TICKS - idle_ticks",
-        "if (_app_msc_command_active)",
+        "void uf2_poll_app_completion(void)",
+        "_app_completion_pending && !_app_msc_command_active",
+        "board_millis() - _app_completion_last_activity >= UF2_APP_COMPLETION_IDLE_MS",
         "void tud_msc_command_begin_cb",
         "void tud_msc_command_complete_cb",
         "void tud_msc_reset_cb",
-        "_app_completion_last_activity = app_timer_cnt_get();",
+        "_app_completion_last_activity = board_millis();",
         "case 0x35: // SCSI SYNCHRONIZE CACHE (10)",
         "void tud_msc_scsi_complete_cb",
         "take_pending_app_completion()",
@@ -250,11 +142,11 @@ def source_guards() -> None:
     if "take_pending_app_completion" in sync_complete or "complete_app_update" in sync_complete:
         raise AssertionError("SYNCHRONIZE CACHE CSW must only restart the idle interval")
 
-    init = USB_SOURCE.index("uf2_init();")
-    session_init = USB_SOURCE.index("uf2_write_session_init();", init)
+    init = USB_SOURCE.index("void usb_init(")
+    session_init = USB_SOURCE.index("uf2_write_session_reset();", init)
     tusb_init = USB_SOURCE.index("tusb_init();", session_init)
     if not init < session_init < tusb_init:
-        raise AssertionError("handoff timer must be initialized before TinyUSB callbacks")
+        raise AssertionError("handoff state must be reset before TinyUSB callbacks")
     umount = USB_SOURCE.index("void tud_umount_cb")
     if "uf2_write_session_close();" not in USB_SOURCE[umount:]:
         raise AssertionError("physical disconnect must commit a complete application")
@@ -274,132 +166,15 @@ def source_guards() -> None:
         raise AssertionError("application UF2 must retain complete-page erasure")
 
 
-def behavior_regressions() -> None:
-    # The final data status alone cannot complete the update. Later metadata
-    # writes move the idle deadline without issuing timer stop/start per sector.
-    model = HandoffModel()
-    model.defer(100)
-    model.command_complete(100)
-    assert model.pending and model.completions == 0
-    model.command_begin(100 + IDLE_TICKS // 2)
-    model.timer(100 + IDLE_TICKS)
-    assert model.pending and model.completions == 0
-    assert model.timer_due == 100 + 2 * IDLE_TICKS
-    model.command_complete(100 + IDLE_TICKS + IDLE_TICKS // 2)
-    model.timer(model.timer_due)
-    assert model.pending and model.completions == 0
-    model.timer(model.timer_due)
-    assert not model.pending and model.completions == 1
-
-    # A subsequent host WRITE10 can span many 4 KiB chunks and take longer than
-    # the fallback interval. It remains guarded from CBW acceptance until its
-    # CSW, then receives one complete idle window.
-    model = HandoffModel()
-    model.defer(100)
-    model.command_begin(200)
-    model.timer(100 + IDLE_TICKS)
-    assert model.pending and model.completions == 0
-    model.timer(model.timer_due)
-    assert model.pending and model.completions == 0
-    command_complete = model.timer_due + 100
-    model.command_complete(command_complete)
-    model.timer(command_complete + IDLE_TICKS)
-    assert not model.pending and model.completions == 1
-
-    # The lifecycle must cover commands that never call WRITE10 hooks. READ10
-    # and built-in commands (for example INQUIRY/TUR) crossing the idle deadline
-    # each defer handoff until their CSW plus one full quiet interval.
-    for command_name in ("READ10", "INQUIRY", "TEST UNIT READY"):
-        model = HandoffModel()
-        model.defer(100)
-        model.command_begin(200)
-        model.timer(100 + IDLE_TICKS)
-        assert model.pending and model.completions == 0, command_name
-        completed_at = model.timer_due + 100
-        model.command_complete(completed_at)
-        model.timer(completed_at + IDLE_TICKS)
-        assert not model.pending and model.completions == 1, command_name
-
-    # A delayed WRITE10 is guarded from its CBW, before the first OUT data packet
-    # reaches the application callback. That closes the old pre-data idle race.
-    model = HandoffModel()
-    model.defer(100)
-    model.command_begin(100 + IDLE_TICKS - 10)
-    model.timer(100 + IDLE_TICKS)
-    assert model.pending and model.completions == 0
-    completed_at = model.timer_due + 10
-    model.command_complete(completed_at)
-    model.timer(completed_at + IDLE_TICKS)
-    assert not model.pending and model.completions == 1
-
-    # Linux can complete SYNCHRONIZE CACHE while additional virtual-FAT bios
-    # remain queued. Its CSW is activity, never an immediate-reset boundary.
-    model = HandoffModel()
-    model.defer(500)
-    model.command_begin(600)
-    model.timer(500 + IDLE_TICKS)
-    assert model.pending and model.completions == 0
-    sync_complete = model.timer_due + 100
-    model.command_complete(sync_complete)
-    assert model.pending and model.completions == 0
-    model.timer(sync_complete + IDLE_TICKS)
-    assert not model.pending and model.completions == 1
-
-    # Explicit media eject can complete, but only after its CSW reached the
-    # host; a repeated completion callback cannot bless the image twice.
-    model = HandoffModel()
-    model.defer(500)
-    model.command_begin(600)
-    model.request_eject()
-    assert model.pending and model.completions == 0
-    model.command_complete(700, eject=True)
-    assert not model.pending and model.completions == 1
-    model.command_complete(800, eject=True)
-    assert model.completions == 1
-
-    # BOT/bus reset abandons an active command without a CSW. It must clear an
-    # incomplete eject and release the guard, while preserving a fully received
-    # application's pending handoff so the next quiet interval can complete it.
-    model = HandoffModel()
-    model.defer(500)
-    model.command_begin(600)
-    model.request_eject()
-    model.timer(500 + IDLE_TICKS)
-    assert model.pending and model.command_active
-    reset_at = model.timer_due + 100
-    model.transport_reset(reset_at)
-    assert model.pending and not model.command_active and not model.after_eject
-    model.timer(reset_at + IDLE_TICKS)
-    assert not model.pending and model.completions == 1
-
-    # A physical disconnect safely commits a complete image, while an explicit
-    # session reset/abort cancels a pending handoff and leaves it invalid.
-    model = HandoffModel()
-    model.defer(700)
-    model.close()
-    assert model.completions == 1 and not model.pending
-    model = HandoffModel()
-    model.defer(700)
-    model.aborted = True
-    model.close()
-    model.timer(700 + IDLE_TICKS)
-    assert model.completions == 0 and not model.pending
-    model = HandoffModel()
-    model.defer(700)
-    model.reset()
-    model.timer(700 + IDLE_TICKS)
-    assert model.completions == 0 and not model.pending
-
-    # app_timer_cnt_diff_compute is 24-bit wrap-safe; pin that contract around
-    # the RTC rollover so long-running bootloader sessions cannot hang.
-    model = HandoffModel()
-    start = RTC_MASK - 100
-    model.defer(start)
-    model.timer((start + IDLE_TICKS) & RTC_MASK)
-    assert model.completions == 1 and not model.pending
+def check_foreground_poll() -> None:
+    boot = (ROOT / "lib/sdk11/components/libraries/bootloader_dfu/bootloader.c").read_text()
+    wait = boot[boot.index("static void wait_for_events(void)"):boot.index("bool bootloader_app_is_valid(void)")]
+    assert wait.index("tud_task();") < wait.index("tud_msc_write10_retry(msc_retry_generation);")
+    assert wait.index("tud_msc_write10_retry(msc_retry_generation);") < wait.index("uf2_poll_app_completion();")
+    assert wait.index("uf2_poll_app_completion();") < wait.index("bootloader_dfu_exit_if_idle();")
 
 
 if __name__ == "__main__":
     source_guards()
-    behavior_regressions()
+    check_foreground_poll()
     print("UF2 clean application-handoff regression passed")

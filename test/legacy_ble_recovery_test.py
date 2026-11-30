@@ -54,6 +54,9 @@ static uint16_t m_conn_handle, m_accum_len;
 static unsigned m_direct_adv_cnt;
 static uint32_t m_reported_image_size, m_num_of_firmware_bytes_rcvd;
 static uint8_t m_update_mode;
+enum { PKT_TYPE_INVALID };
+static int m_pkt_type;
+static bool m_pkt_rcpt_notif_enabled;
 static void *mp_final_packet;
 static ble_dfu_t m_dfu;
 static unsigned advertising, resets, responses, consumed, disconnects, starts;
@@ -132,11 +135,7 @@ int main(void) {
   assert(!m_accum_active && m_accum_len == 0);
   assert(!m_ble_data_policy_active && !m_service_change_pending && !m_service_attrs_initialized);
   assert(flash_owns_buffer && consumed == 0 && m_num_of_firmware_bytes_rcvd == 256);
-#ifdef SECURE_DFU_TEST
-  assert(resets == 0 && advertising == 1 && !m_tear_down_in_progress);
-#else
   assert(resets == 1 && advertising == 0 && m_tear_down_in_progress);
-#endif
   /* Old flash completions still release their exact owned packet, without sending to a stale peer. */
   dfu_cb_handler(START_PACKET, NRF_SUCCESS, NULL);
 #ifdef SIGNED_FW
@@ -146,9 +145,7 @@ int main(void) {
   dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
   assert(consumed == 1 && !flash_owns_buffer && responses == 0);
   disconnected();
-#ifndef SECURE_DFU_TEST
   assert(resets == 1 && advertising == 0);
-#endif
   /* An intentional close/activation already owns its exit; disconnect must not replace it. */
   reset_case(); start_packet(12, NRF_SUCCESS); m_tear_down_in_progress = true;
   disconnected(); assert(resets == 0 && advertising == 0);

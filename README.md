@@ -65,6 +65,17 @@ applications without `EndF`. The 2.4.12 release retains those protections.
 
 ## Development build qualification
 
+The nRF52840 development profile with `SECURE_DFU_TEST=ON` advertises both
+Nordic Secure DFU and Legacy DFU over Bluetooth. The updater selects its
+service on connection. Both services also work in the signed profile with a
+package signed for that protocol. See the [combined BLE build instructions](docs/secure-dfu-all-boards-test.md).
+
+In development builds with a UF2 drive, copy the board's application or
+bootloader UF2 onto the drive to install it. `CURRENT.UF2` is a zero-byte
+marker. The drive no longer exports the installed firmware for backup.
+Standard builds still identify the board in `INFO_UF2.TXT`. Compact builds
+also leave that file empty. See the [USB recovery qualification](docs/secure-dfu-all-boards-test.md#usb-recovery).
+
 Development pushes on `feature/ota-delta-apply`, as well as `master`, pull
 requests, and manual runs, build with packed test version `0x02040A05`
 (restored recovery information qualification). This is not a release tag or a production version override.

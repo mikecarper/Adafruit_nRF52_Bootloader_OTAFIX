@@ -1,22 +1,211 @@
-# Secure BLE DFU all-board qualification
+# Secure and Legacy BLE DFU on nRF52840
 
 Current release: [OTAFIX 2.4.12](release-2.4.12.md). [Download 2.4.12](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12).
 
-`SECURE_DFU_TEST=ON` replaces the Legacy **BLE** DFU service with the resumable
-Nordic Secure DFU wire protocol on the curated nRF52840 board configurations.
-USB CDC serial DFU, UF2 recovery, the display and LoRa mOTA are retained. Normal
-builds retain Legacy BLE DFU. The old `SECURE_DFU_RAK3401_TEST` option remains a RAK3401-only
-compatibility alias.
+`SECURE_DFU_TEST=ON` builds a single qualification bootloader that advertises
+both Nordic Secure DFU (`FE59`) and Legacy DFU
+(`00001530-1212-efde-1523-785feabcd123`). Enter Bluetooth DFU once and
+connect with an updater for the package you have. The first control write
+selects the protocol for that connection. The bootloader preserves a resumable
+Secure transfer across a disconnect. A Legacy transfer that has accepted START
+sizes restarts from the beginning after a disconnect.
 
-This is an unsigned, application-only **test profile**, not signed Secure Boot:
-SHA-256 and application vectors are verified before activation; signed envelopes,
-SoftDevice/bootloader packages, signed firmware builds, dual-bank builds and
-cross-board recovery profiles are rejected. An explicit test version is required.
+Use a Secure DFU package for the Secure service or a Legacy DFU package for
+the Legacy service. The included `tools/otafix_legacy_ble_dfu.py` selects Legacy
+explicitly. Nordic's Android DFU library tries Secure first when it recognizes
+both services. [Nordic Android service selection](https://github.com/NordicSemiconductor/Android-DFU-Library/blob/main/lib/dfu/src/main/java/no/nordicsemi/android/dfu/DfuServiceProvider.java)
+
+The profile requires a single-bank nRF52840 board and an explicit test version.
+Install the pinned build dependencies with
+`python -m pip install -r tools/requirements-packed.txt`. The Secure service
+accepts application updates and checks the image SHA-256 and vectors. The
+Legacy service keeps its existing package and target checks. Enabling
+`SIGNED_FW` requires a correctly signed package on either Bluetooth service.
+The unsigned build includes USB serial DFU, UF2 recovery and LoRa mOTA.
+The ordinary build with `SECURE_DFU_TEST=OFF` uses Legacy BLE. The existing
+`SECURE_DFU_RAK3401_TEST` spelling remains a RAK3401-only alias.
+
+All 38 nRF52840 boards fit the signed dual-service build with USB drag-and-drop
+enabled, both with compact USB files and with populated information files.
+The RAK4631 Auto had the smallest flash margin in each run, with 630 bytes
+free in the compact build and 405 bytes free with populated information files.
+Both used the optional OLED waiting screen. Unsigned dual-service builds also
+fit on all 38 boards in both configurations. The RAK4631 Auto had 3,687 bytes
+free with compact USB files and 3,514 bytes free with populated files.
+
+## USB recovery
+
+Copy the board's application or bootloader UF2 onto the recovery drive as a
+new file. In every development build with a UF2 drive, `CURRENT.UF2` is a
+zero-byte marker with no allocated clusters. The bootloader no longer exports
+the installed firmware. It still checks incoming UF2 data before activation.
+Standard builds retain populated `INFO_UF2.TXT` and `INDEX.HTM` files and
+use a new FAT serial number to invalidate cached firmware sectors.
+
+Set `DFU_COMPACT_UI=ON` in CMake or `DFU_COMPACT_UI=1` in Make for a
+smaller waiting screen and a drive containing just the empty `INFO_UF2.TXT`
+and `CURRENT.UF2` markers. USB serial and drag-and-drop recovery remain available.
+
+Before adding both BLE services, removing UF2 firmware export saved 256
+executable flash bytes in each of these builds. Windows CMake and Linux Make
+produced the same totals with both USB information files populated.
+
+| Board and BLE profile | With firmware export | With empty `CURRENT.UF2` | Saved | Free |
+| --- | ---: | ---: | ---: | ---: |
+| RAK4631 Auto, Legacy | 40,229 | 39,973 | 256 | 811 |
+| RAK4631 Auto, unsigned Secure | 40,778 | 40,522 | 256 | 262 |
+| Heltec Mesh Tower V2 SD, unsigned Secure | 40,734 | 40,478 | 256 | 306 |
+
+The Heltec T096, T114, and T1 show **USB DFU** or **BLE DFU** while waiting.
+The backlight turns off when the USB host configures the device or a BLE
+client connects. `DFU_HEADLESS=ON` or `DFU_HEADLESS=1` omits the bootloader
+display driver entirely.
+
+On boards with native USB, plugging a data cable into an unlocked board with
+no bootable application starts USB recovery if Bluetooth DFU is idle. A phone
+connection or a resumable Secure DFU transfer keeps Bluetooth in control.
+Unplug and reconnect the cable after that session ends to try USB again.
+A charger returns the board to Bluetooth after the USB enumeration window.
+
+To leave an idle UF2 drive, eject it in the operating system. Once the host
+acknowledges eject, the bootloader starts the installed application if it
+passes its validity checks. An incomplete copy leaves recovery available.
+With a valid application, six minutes of inactivity also ends idle recovery.
+Reading the drive or scanning its directory does not extend this interval.
+
+## Signed BLE trial
+
+Add `SIGNED_FW=ON` and the P-256 public coordinates in
+`SIGNED_FW_QX` and `SIGNED_FW_QY` to a CMake test build to authenticate
+the Nordic init command before flash is erased. Use `SIGNED_FW=1` with
+Make. Generate the ZIP with `--sign-key`, `--expected-qx`, and
+`--expected-qy` using the coordinates compiled into that bootloader.
+
+Signed builds also support signed Legacy USB serial DFU. To enable physical
+USB drag-and-drop recovery in a signed build, set `FORCE_UF2=ON`.
+That drive accepts compatible unsigned UF2 files after its existing USB lock,
+board, address and image checks.
 
 Resume retains metadata, CRCs and the partial 4 KiB object in static RAM during
-the same powered DFU session. Disconnect/reconnect resumes the byte offset;
-reset, power loss or expiration of the existing idle timeout loses that state.
+the same powered DFU session. Reconnecting resumes at the saved byte offset.
+The idle timeout preserves a resumable transfer. Reset or power loss clears it.
 No heap allocation or change to the 64 KiB mOTA arena is involved.
+
+### RAK4631 Auto with signed Bluetooth updates and USB drag-and-drop
+
+Use Arm GNU 15.3.Rel1 and install the pinned packer dependencies with
+`python -m pip install -r tools/requirements-packed.txt`. Make and CMake both
+use Zopfli with 1,000 iterations over the complete RAM program. The packed
+flash record contains its CRC-32, a 16-bit compressed length, and one raw
+DEFLATE stream. Supply the public coordinates of the key used to sign the test
+application ZIP. The board keeps its `4631_DFU` identity, signed Legacy USB
+serial DFU, and the internal, SPI NOR and RAK15002 microSD staging paths.
+Bluetooth clients can select either DFU service on the same board.
+
+```sh
+cmake -S . -B _build-rak-packed -G Ninja -DBOARD=wiscore_rak4631_auto \
+  -DSECURE_DFU_TEST=ON -DSIGNED_FW=ON -DDFU_COMPACT_UI=ON -DFORCE_UF2=ON \
+  -DMOTA_BOOTLOADER_TEST_BUILD=ON -DMOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=0x02040CFE \
+  -DSIGNED_FW_QX="$QX" -DSIGNED_FW_QY="$QY"
+cmake --build _build-rak-packed
+```
+
+Make accepts the same board, coordinates and test version with each boolean
+set to `1`. The combined BLE profile stores compressed executable code in
+bootloader flash. The signed RAK4631 Auto build with the OLED expands into
+43,696 bytes of working RAM at `0x20018000`. The reset routine checks the
+expanded CRC and restores the interrupt mask before entering the bootloader. The flash
+vectors, stackless fault handler, application-callable peer-data service, and
+board capability records remain available in flash. The separate 64 KiB
+retained staging area starts at `0x20030000`.
+
+| Qualification build | Executable flash used | Space left in 40,784 bytes |
+| --- | ---: | ---: |
+| Previous Secure-only BLE build with OLED, Windows CMake | 38,079 bytes | 2,705 bytes free |
+| Both BLE services with OLED and USB recovery, Windows CMake | 40,154 bytes | 630 bytes free |
+| Same dual-service CMake build with `DFU_HEADLESS=ON` | 39,458 bytes | 1,326 bytes free |
+| Both BLE services with OLED and USB recovery, Linux Make | 40,166 bytes | 618 bytes free |
+
+Measurements include initialized data, decoder, compressed bytes, and headers.
+For the same 43,696-byte CMake program and the same 1,000 Zopfli iterations,
+one stream saves 1,427 bytes over separate 8 KiB streams, including their
+length fields. Larger streams share earlier repeated sequences.
+The flash slot is padded with erased bytes, so the linker's summary shows it
+fully reserved. The packer reports the actual usage and rejects overflow. The
+normal packager stamps the raw bootloader image and the HEX and UF2 artifacts.
+The ELF provides debugging symbols. Compression and the test public key can
+affect the exact size.
+
+The Cortex-M4 startup regression runs from the final BIN and covers normal
+startup, corrupt packed code, interrupt state, the inherited watchdog, retained
+RAM, and the application peer-data service. Install the optional `unicorn` 2.x
+package to run it.
+
+```sh
+python test/packed_startup_test.py --elf _build-rak-packed/bootloader.elf \
+  --image _build-rak-packed/bootloader.bin
+```
+
+The packed RAK4631 Auto build also shows **USB DFU** or **BLE DFU** on an
+optional 128×64 WisBlock I²C OLED. It tries addresses 0x3C and 0x3D, blanks
+the display on connection, and releases the I²C peripheral before application
+startup. A missing or unresponsive screen leaves recovery available.
+
+The qualification used a temporary signing key. Emulated ARM checks also
+exercised signature acceptance and rejection, application UF2 writes, and
+staging the full bootloader UF2. Physical RAK4631 USB and BLE transfers,
+cold boot and external storage operation remain to be tested on this build.
+The tinf 1.2.1 decoder includes local changes to require the declared input
+length and service the inherited watchdog during inflation. It reloads enabled
+watchdog channels after each 4 KiB of output, finishing any current DEFLATE match
+first. The bootloader also reloads the watchdog while checking the expanded CRC.
+[tinf source and license](https://github.com/jibsen/tinf/tree/9929246b87f0946b124cfa2a89894b8943b0b072)
+
+### Battery-only BLE update on RAK4631 Auto
+
+This bench test replaces the application on a physical RAK4631 Auto. Use a
+known-good RAK4631 application with a recognizable version or startup message.
+The board must already have the signed Secure DFU bootloader built with your
+P-256 public key. The previous qualification's temporary private key was
+discarded. Use the same `QX` and `QY` values as your own bootloader build.
+
+1. Generate the signed package. Set `SIGN_KEY` to your matching private PEM
+   file and `APP_BIN` to the intended application binary. The generator checks
+   the original entry point, pads the binary to exactly 729,528 bytes with
+   erased flash bytes, and signs that image. Record the printed `zip_sha256`.
+
+   ```sh
+   openssl pkey -in "$SIGN_KEY" -pubout -out rak4631-bench-public.pem
+   python3 tools/generate_secure_dfu_test.py --rak4631-battery \
+     --board wiscore_rak4631_auto --application "$APP_BIN" --output rak4631-battery.zip \
+     --sign-key "$SIGN_KEY" --expected-qx "$QX" --expected-qy "$QY"
+   ```
+
+2. Disconnect USB and any external power or debugger. Power the board from its
+   battery, enter a fresh BLE DFU session, and confirm the known device
+   advertises `4631_DFU`. On the Linux Bluetooth host with Bleak and
+   `cryptography` installed, set `DFU_ADDRESS` to that board's known BLE
+   address and `ZIP_SHA256` to the recorded digest. Start the transfer once.
+
+   ```sh
+   python3 tools/otafix_secure_ble_dfu_test.py --rak4631-battery \
+     --address "$DFU_ADDRESS" --package rak4631-battery.zip --sha256 "$ZIP_SHA256" \
+     --public-key rak4631-bench-public.pem
+   ```
+
+3. Keep USB unplugged. The sender checks the byte offset and CRC throughout
+   the upload, reports `ERASE_BOUNDARY_CROSSED` after the second 4 KiB object,
+   and reports `TRANSFER_CONFIRMED` after the final EXECUTE acknowledgment and
+   disconnect. A preexisting upload or interrupted connection requires a fresh
+   run. Confirm the installed application starts on battery by reading its
+   expected version over its normal application interface or observing a
+   distinctive startup message. Record that result alongside the transfer log.
+
+`python3 test/rak4631_battery_dfu_test.py` runs the automated regression on a
+computer. It transfers the same byte count through the sender and signed
+firmware receiver, then compares simulated flash with the source image. Battery
+power, the physical Bluetooth link, and application startup require the board
+procedure above.
 
 ## Build and package
 

@@ -65,6 +65,8 @@
 #define MAX_RETRY_COUNT                 5u                                                                 /**< Max retransmission retry count for application packets. */
 #define ACK_BUF_SIZE                    5u                                                                 /**< Length of module internal RX buffer which is big enough to hold an acknowledgement packet. */
 
+// Serial DFU receives application packets and acknowledges them through SLIP.
+#ifndef HCI_DFU_RECEIVE_ONLY
 /**@brief States of the TX state machine. */
 typedef enum
 {
@@ -86,16 +88,18 @@ static void tx_sm_state_change(tx_state_t new_state);
 
 static tx_state_t                      m_tx_state;                   /**< Current TX state. */
 static hci_transport_tx_done_handler_t m_transport_tx_done_handle;   /**< TX done event callback function. */
-static hci_transport_event_handler_t   m_transport_event_handle;     /**< Event handler callback function. */
-static uint8_t *                       mp_slip_used_rx_buffer;       /**< Reference to RX buffer used by the slip layer. */
-static uint32_t                        m_packet_expected_seq_number; /**< Sequence number counter of the packet expected to be received . */
 static uint32_t                        m_packet_transmit_seq_number; /**< Sequence number counter of the transmitted packet for which acknowledgement packet is waited for. */
 static uint8_t *                       mp_tx_buffer;                 /**< Pointer to TX application buffer to be transmitted. */
 static uint32_t                        m_tx_buffer_length;           /**< Length of application TX packet data to be transmitted in bytes. */
-static bool                            m_is_slip_decode_ready;       /**< Boolean to determine has slip decode been completed or not. */
 APP_TIMER_DEF(m_app_timer_id);                                       /**< Application timer id. */
 static uint32_t                        m_tx_retry_counter;           /**< Application packet retransmission counter. */
 static hci_transport_tx_done_result_t  m_tx_done_result_code;        /**< TX done event callback function result code. */
+#endif
+
+static hci_transport_event_handler_t   m_transport_event_handle;     /**< Event handler callback function. */
+static uint8_t *                       mp_slip_used_rx_buffer;       /**< Reference to RX buffer used by the slip layer. */
+static uint32_t                        m_packet_expected_seq_number; /**< Sequence number counter of the packet expected to be received . */
+static bool                            m_is_slip_decode_ready;       /**< Boolean to determine has slip decode been completed or not. */
 static uint8_t                         m_rx_ack_buffer[ACK_BUF_SIZE];/**< RX buffer big enough to hold an acknowledgement packet and which is taken in use upon receiving  HCI_SLIP_RX_OVERFLOW event. */
 
 
@@ -330,6 +334,7 @@ static void rx_vendor_specific_pkt_type_handle(const uint8_t * p_buffer, uint32_
 }
 
 
+#ifndef HCI_DFU_RECEIVE_ONLY
 /**@brief Function for getting the sequence number of a reliable TX packet for which peer protocol
  * entity acknowledgment is pending.
  *
@@ -493,7 +498,7 @@ static void tx_sm_state_change(tx_state_t new_state)
     m_tx_state = new_state;
     tx_sm_event_handle(TX_EVENT_STATE_ENTRY);
 }
-
+#endif
 
 /**@brief Function for handling slip events.
  *
@@ -507,7 +512,9 @@ void slip_event_handle(hci_slip_evt_t event)
     switch (event.evt_type)
     {
         case HCI_SLIP_TX_DONE:
+#ifndef HCI_DFU_RECEIVE_ONLY
             tx_sm_event_handle(TX_EVENT_SLIP_TX_DONE);
+#endif
             break;
 
         case HCI_SLIP_RX_RDY:
@@ -519,6 +526,7 @@ void slip_event_handle(hci_slip_evt_t event)
                     rx_vendor_specific_pkt_type_handle(event.packet, event.packet_length);
                     break;
 
+#ifndef HCI_DFU_RECEIVE_ONLY
                 case PKT_TYPE_ACK:
                     if (rx_ack_pkt_type_handle(event.packet))
                     {
@@ -528,6 +536,7 @@ void slip_event_handle(hci_slip_evt_t event)
                         tx_sm_event_handle(TX_EVENT_VALID_RX_ACK);
                     }
 
+#endif
                 /* fall-through */
                 default:
                     // RX packet dropped: reset memory buffer to slip in order to avoid RX buffer
@@ -584,6 +593,7 @@ uint32_t hci_transport_evt_handler_reg(hci_transport_event_handler_t event_handl
 }
 
 
+#ifndef HCI_DFU_RECEIVE_ONLY
 uint32_t hci_transport_tx_done_register(hci_transport_tx_done_handler_t event_handler)
 {
     uint32_t err_code;
@@ -610,20 +620,22 @@ void hci_transport_timeout_handle(void * p_context)
 {
     tx_sm_event_handle(TX_EVENT_TIMEOUT);
 }
-
+#endif
 
 uint32_t hci_transport_open(void)
 {
+    uint32_t err_code;
+    m_is_slip_decode_ready       = false;
+    m_packet_expected_seq_number = INITIAL_ACK_NUMBER_EXPECTED;
+#ifndef HCI_DFU_RECEIVE_ONLY
     mp_tx_buffer                 = NULL;
     m_tx_buffer_length           = 0;
     m_tx_retry_counter           = 0;
-    m_is_slip_decode_ready       = false;
     m_tx_state                   = TX_STATE_IDLE;
-    m_packet_expected_seq_number = INITIAL_ACK_NUMBER_EXPECTED;
     m_packet_transmit_seq_number = INITIAL_ACK_NUMBER_TX;
     m_tx_done_result_code        = HCI_TRANSPORT_TX_DONE_FAILURE;
 
-    uint32_t err_code = app_timer_create(&m_app_timer_id,
+    err_code = app_timer_create(&m_app_timer_id,
                                          APP_TIMER_MODE_REPEATED,
                                          hci_transport_timeout_handle);
     if (err_code != NRF_SUCCESS)
@@ -631,6 +643,7 @@ uint32_t hci_transport_open(void)
         // @note: conduct required interface adjustment.
         return NRF_ERROR_INTERNAL;
     }
+#endif
 
     err_code = hci_mem_pool_open();
     VERIFY_SUCCESS(err_code);
@@ -655,7 +668,9 @@ uint32_t hci_transport_close(void)
 {
     uint32_t err_code;
 
+#ifndef HCI_DFU_RECEIVE_ONLY
     m_transport_tx_done_handle = NULL;
+#endif
     m_transport_event_handle   = NULL;
 
     err_code = hci_mem_pool_close();
@@ -663,14 +678,17 @@ uint32_t hci_transport_close(void)
     err_code = hci_slip_close();
     APP_ERROR_CHECK(err_code);
 
+#ifndef HCI_DFU_RECEIVE_ONLY
     // @note: NRF_ERROR_NO_MEM is the only return value which should never be returned.
     err_code = app_timer_stop(m_app_timer_id);
     APP_ERROR_CHECK_BOOL(err_code != NRF_ERROR_NO_MEM);
+#endif
 
     return NRF_SUCCESS;
 }
 
 
+#ifndef HCI_DFU_RECEIVE_ONLY
 uint32_t hci_transport_tx_alloc(uint8_t ** pp_memory)
 {
     const uint32_t err_code = hci_mem_pool_tx_alloc((void **)pp_memory);
@@ -775,7 +793,7 @@ uint32_t hci_transport_pkt_write(const uint8_t * p_buffer, uint16_t length)
 
     return err_code;
 }
-
+#endif
 
 uint32_t hci_transport_rx_pkt_extract(uint8_t ** pp_buffer, uint16_t * p_length)
 {

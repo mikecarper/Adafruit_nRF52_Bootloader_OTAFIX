@@ -16,7 +16,7 @@ import time
 import zipfile
 import zlib
 
-from generate_secure_dfu_test import init_packet
+from generate_secure_dfu_test import RAK4631_AUTO, RAK_BATTERY_IMAGE_SIZE, init_command, init_packet, signed_packet
 from secure_dfu_target import target
 
 SERVICE = '0000fe59-0000-1000-8000-00805f9b34fb'
@@ -36,7 +36,30 @@ def unconfirmed(reason, **fields):
                        'resume the same package if still in DFU, otherwise verify the application')
 
 
-def package(path, expected, board='wiscore_rak3401'):
+def verify_signed_packet(image, dat, profile, public_key):
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+
+    init = init_command(image, **profile, signed=True)
+    # Nordic's canonical envelope ends in the two 32-byte little-endian scalars.
+    # Rebuild every other field from the selected board and the actual image.
+    signature = dat[-64:]
+    if len(signature) != 64 or dat != signed_packet(init, signature):
+        raise ValueError('expected signed metadata bound to this exact target/application')
+    key = serialization.load_pem_public_key(public_key.read_bytes())
+    if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(key.curve, ec.SECP256R1):
+        raise ValueError('expected a P-256 public key')
+    r = int.from_bytes(signature[:32], 'little')
+    s = int.from_bytes(signature[32:], 'little')
+    try:
+        key.verify(encode_dss_signature(r, s), init, ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature as exc:
+        raise ValueError('Secure DFU signature does not match the supplied public key') from exc
+
+
+def package(path, expected, board='wiscore_rak3401', *, public_key=None):
     blob = path.read_bytes()
     if len(blob) > 1100000 or hashlib.sha256(blob).hexdigest() != expected.lower():
         raise ValueError('ZIP length or SHA-256 mismatch')
@@ -51,7 +74,10 @@ def package(path, expected, board='wiscore_rak3401'):
         if json.loads(z.read('manifest.json')) != expected_manifest:
             raise ValueError('only the test application manifest is accepted')
         image, dat = z.read('application.bin'), z.read('application.dat')
-        if dat != init_packet(image, **target(board)):
+        profile = target(board)
+        if public_key is not None:
+            verify_signed_packet(image, dat, profile, public_key)
+        elif dat != init_packet(image, **profile):
             raise ValueError('metadata is not bound to this exact target/application')
     return image, dat
 
@@ -138,10 +164,12 @@ class Sender:
         if result != expected:
             raise RuntimeError(f'offset/CRC mismatch: received {result.hex()}, expected {expected.hex()}')
 
-    async def initialize(self, dat):
+    async def initialize(self, dat, *, fresh=False):
         maximum, offset, crc = await self.select(1)
         if len(dat) > maximum:
             raise RuntimeError('command does not fit')
+        if fresh and (offset or crc):
+            raise RuntimeError('battery test requires a fresh DFU session with no staged command')
         if offset > len(dat) or crc != zlib.crc32(dat[:offset]):
             raise RuntimeError('another command is already staged; refusing to overwrite it')
         if offset == 0:
@@ -158,13 +186,25 @@ class Sender:
 
 
 async def run(args):
-    from bleak import BleakClient, BleakScanner
-    board = getattr(args, 'board', 'wiscore_rak3401')
-    image, dat = package(args.package, args.sha256, board)
+    battery = getattr(args, 'rak4631_battery', False)
+    public_key = getattr(args, 'public_key', None)
+    board = getattr(args, 'board', None) or (RAK4631_AUTO if battery else 'wiscore_rak3401')
+    expected_name = getattr(args, 'name', None) or ('4631_DFU' if battery else '3401_DFU')
+    if battery:
+        if board != RAK4631_AUTO or expected_name != '4631_DFU' or public_key is None:
+            raise ValueError('battery test requires RAK4631 Auto, 4631_DFU and its --public-key')
+        if args.disconnect_at is not None:
+            raise ValueError('the battery test measures one uninterrupted Bluetooth transfer')
+    image, dat = package(args.package, args.sha256, board, public_key=public_key)
+    if battery and len(image) != RAK_BATTERY_IMAGE_SIZE:
+        raise ValueError('battery test requires exactly 729,528 application bytes')
     if args.disconnect_at is not None and not 0 < args.disconnect_at < len(image):
         raise ValueError('disconnect offset must be inside the image')
-    log('PACKAGE_VERIFIED', image_size=len(image), image_sha256=hashlib.sha256(image).hexdigest(),
-        unsigned_lab_protocol=True)
+    log('PACKAGE_VERIFIED', board=board, zip_sha256=args.sha256, image_size=len(image),
+        image_sha256=hashlib.sha256(image).hexdigest(), unsigned_lab_protocol=public_key is None)
+    from bleak import BleakClient, BleakScanner
+    if battery:
+        log('BATTERY_BENCH_START', dfu_address=args.address, usb_disconnected='operator-attested')
     did_disconnect = False
     last_progress = -1
     expected_resume = None
@@ -174,7 +214,6 @@ async def run(args):
         if len(matches) != 1:
             raise RuntimeError('exact target is not advertising')
         device, adv = matches[0]
-        expected_name = getattr(args, 'name', '3401_DFU')
         if (adv.local_name or device.name) != expected_name or SERVICE not in [u.lower() for u in adv.service_uuids]:
             raise RuntimeError('target is not the specified Secure DFU test profile')
         disconnected = asyncio.Event()
@@ -191,13 +230,20 @@ async def run(args):
             if sender.packet_size < 1:
                 raise RuntimeError('invalid write capacity')
             log('CONNECTED', packet_size=sender.packet_size)
-            await sender.initialize(dat)
+            if battery:
+                maximum, offset, crc = await sender.select(2)
+                if (maximum, offset, crc) != (4096, 0, 0):
+                    raise RuntimeError('battery test requires an empty 4 KiB DFU data session')
+            await sender.initialize(dat, fresh=battery)
             maximum, offset, crc = await sender.select(2)
             if maximum != 4096 or offset > len(image) or crc != zlib.crc32(image[:offset]):
                 raise RuntimeError('target resume offset/CRC does not match the chosen image')
+            if battery and offset:
+                raise RuntimeError('battery test must transmit the entire application starting at byte zero')
             if expected_resume is not None and offset != expected_resume:
                 raise RuntimeError(f'resume moved from {expected_resume} to {offset}')
             log('RESUME_VERIFIED' if expected_resume is not None else 'DATA_START', offset=offset, crc32=f'{crc:08X}')
+            started = time.monotonic()
             if offset and (offset % maximum == 0 or offset == len(image)):
                 # A short final object also needs EXECUTE on resume, whether
                 # it was never executed or its previous receipt was lost.
@@ -230,6 +276,8 @@ async def run(args):
                 await sender.check(image, offset)
                 await sender.execute(final=offset == len(image))
                 final_execute_confirmed = offset == len(image)
+                if battery and offset == 2 * maximum:
+                    log('ERASE_BOUNDARY_CROSSED', bytes=offset)
                 progress = offset * 20 // len(image)
                 if progress != last_progress:
                     log('PROGRESS', bytes=offset, percent=round(offset * 100 / len(image), 1))
@@ -241,9 +289,12 @@ async def run(args):
                 # Bleak reports link closure, not its cause or application boot.
                 # PASS confirms the acknowledged DFU transfer; verify boot or
                 # flash readback independently during hardware qualification.
-                log('PASS', application_size=len(image), resumed_from=expected_resume,
-                    final_execute_confirmed=True, disconnect_observed=True)
+                log('TRANSFER_CONFIRMED' if battery else 'PASS', application_size=len(image),
+                    resumed_from=expected_resume, final_execute_confirmed=True, disconnect_observed=True,
+                    elapsed_seconds=round(time.monotonic() - started, 2))
                 return
+        if battery:
+            raise RuntimeError('Bluetooth disconnected before the full battery test completed')
         await asyncio.sleep(2)
 
 
@@ -252,8 +303,11 @@ def main():
     parser.add_argument('--package', type=Path, required=True)
     parser.add_argument('--sha256', required=True)
     parser.add_argument('--address', required=True)
-    parser.add_argument('--board', default='wiscore_rak3401')
-    parser.add_argument('--name', default='3401_DFU', help='exact expected DFU advertisement name')
+    parser.add_argument('--board', help='target board (default: original RAK3401 or RAK4631 Auto in battery mode)')
+    parser.add_argument('--name', help='exact expected DFU advertisement name (3401_DFU or 4631_DFU in battery mode)')
+    parser.add_argument('--public-key', type=Path, help='public P-256 PEM matching the signed bootloader')
+    parser.add_argument('--rak4631-battery', action='store_true',
+                        help='qualify a fresh 729,528-byte signed transfer; select after unplugging USB and powering the RAK only from battery')
     parser.add_argument('--disconnect-at', type=int)
     parser.add_argument('--packet-size', type=int, choices=(20, 244), default=244)
     args = parser.parse_args()

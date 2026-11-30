@@ -40,7 +40,14 @@
 #include "dfu_entry.h"
 
 #ifdef NRF_USBD
+#include "usb_wait.h"
 #include "tusb.h"
+#if CFG_TUD_MSC
+#include "usb/uf2/uf2.h"
+#endif
+#endif
+#ifdef SECURE_DFU_TEST
+#include "secure_dfu_ble.h"
 #endif
 
 /**@brief Enumeration for specifying current bootloader status.
@@ -63,6 +70,7 @@ static bool m_cancel_timeout_on_usb; /**< If set the timeout is cancelled when U
 static bool m_usb_was_mounted; /**< Tracks whether the USB DFU session was ever enumerated so we can exit when cable is later removed. */
 static bool m_startup_dfu_has_activity; /**< Tracks whether any valid serial or UF2 update traffic has started. */
 static uint8_t m_settings_store_pending; /**< Transactional settings fragments awaiting completion. */
+static uint32_t m_last_dfu_activity_ms;
 
 APP_TIMER_DEF( _dfu_startup_timer );
 
@@ -92,11 +100,31 @@ static void bootloader_timeout_startup_dfu(void)
 void bootloader_dfu_activity_mark(void)
 {
     m_startup_dfu_has_activity = true;
+    m_last_dfu_activity_ms = board_millis();
 }
 
 void bootloader_mark_usb_mounted(void)
 {
     m_usb_was_mounted = true;
+    m_last_dfu_activity_ms = board_millis();
+}
+
+void bootloader_dfu_exit_if_idle(void)
+{
+  if (m_update_status != BOOTLOADER_UPDATING || !dfu_bank_is_idle()) return;
+#if defined(CFG_TUD_MSC) && CFG_TUD_MSC
+  if (uf2_write_session_busy()) return;
+#endif
+#ifdef SECURE_DFU_TEST
+  if (secure_dfu_ble_has_session()) return;
+#endif
+  // Check an invalid image once per idle interval. Transport processing runs
+  // first, so an active SCSI command can finish before we leave USB.
+  m_last_dfu_activity_ms = board_millis();
+  if (bootloader_app_is_valid()) {
+    dfu_update_status_t const exit_status = {.status_code = DFU_TIMEOUT};
+    bootloader_dfu_update_process(&exit_status);
+  }
 }
 
 /**@brief   Function for handling callbacks from pstorage module.
@@ -184,6 +212,9 @@ static void wait_for_events(void)
 #if CFG_TUD_MSC && CFG_TUD_MSC_DEFERRED_WRITE_RETRY
       if (msc_retry_pending) tud_msc_write10_retry(msc_retry_generation);
 #endif
+#if CFG_TUD_MSC
+      uf2_poll_app_completion();
+#endif
     }
 
     // Exit startup DFU once USB was actually unplugged (VBUS gone), not on a
@@ -194,6 +225,11 @@ static void wait_for_events(void)
       bootloader_timeout_startup_dfu();
     }
 #endif
+
+    if ((uint32_t)(board_millis() - m_last_dfu_activity_ms) >= DFU_IDLE_TIMEOUT_MS)
+    {
+      bootloader_dfu_exit_if_idle();
+    }
 
     if ((m_update_status == BOOTLOADER_COMPLETE) ||
         (m_update_status == BOOTLOADER_TIMEOUT) ||
@@ -207,6 +243,9 @@ static void wait_for_events(void)
     // Retry from foreground only; the RTC timer must never invoke flash or
     // owner callbacks from interrupt context.
     pstorage_process();
+#ifdef NRF_USBD
+    if (m_update_status == BOOTLOADER_UPDATING) dfu_poll_usb_hotplug();
+#endif
 #ifdef SECURE_DFU_TEST
     // Retry blocked receipts only after scheduler/transport work, and never
     // after the DFU timeout or completion exit above.
@@ -485,8 +524,15 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
   // A settings save in this boot may have left COMPLETE from an earlier phase.
   m_update_status = BOOTLOADER_UPDATING;
   m_cancel_timeout_on_usb = cancel_timeout_on_usb && !ota;
+#ifdef NRF_USBD
+  // The no-app probe can already have serviced SET_CONFIGURATION. Retain
+  // that host so its later physical unplug returns the idle radio to BLE.
+  m_usb_was_mounted = m_cancel_timeout_on_usb && tud_mounted();
+#else
   m_usb_was_mounted = false;
+#endif
   m_startup_dfu_has_activity = false;
+  m_last_dfu_activity_ms = board_millis();
 
   // Clear swap if banked update is used.
   err_code = dfu_init();

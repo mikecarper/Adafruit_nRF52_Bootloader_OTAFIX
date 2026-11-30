@@ -31,6 +31,8 @@ extern void usb_wait_task(void);
 extern bool usb_wait_mounted(void);
 extern void usb_wait_feed_watchdog(void);
 extern void usb_wait_delay_ms(uint32_t delay_ms);
+extern uint32_t board_millis(void);
+extern bool usb_wait_ble_vbus(bool *present);
 
 #else
 
@@ -38,6 +40,15 @@ extern void usb_wait_delay_ms(uint32_t delay_ms);
 #include "nrf_usbd.h"
 #include "watchdog.h"
 #include "tusb.h"
+#include "boards.h"
+#include "nrf_soc.h"
+
+static bool usb_wait_ble_vbus(bool *present) {
+  uint32_t status;
+  if (sd_power_usbregstatus_get(&status) != NRF_SUCCESS) return false;
+  *present = (status & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0;
+  return true;
+}
 
 static bool usb_wait_vbus_present(void) {
   return (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk) != 0;
@@ -59,13 +70,38 @@ static void usb_wait_delay_ms(uint32_t delay_ms) {
 
 #endif
 
+static bool last_vbus, stable_vbus, watching;
+static uint32_t last_sample_ms;
+
+void usb_wait_watch_insert(bool after_probe) {
+  // Seed from the final probe sample so a cable inserted while BLE starts
+  // is seen, but a charger that just timed out cannot trigger a reset loop.
+  if (!after_probe) last_vbus = usb_wait_vbus_present();
+  stable_vbus = last_vbus;
+  last_sample_ms = board_millis();
+  watching = true;
+}
+
+bool usb_wait_inserted(void) {
+  if (!watching) return false;
+  uint32_t const now = board_millis();
+  if (now - last_sample_ms < 32u) return false;
+  last_sample_ms = now;
+  bool vbus;
+  if (!usb_wait_ble_vbus(&vbus)) return false;
+  bool const stable_change = vbus == last_vbus && vbus != stable_vbus;
+  last_vbus = vbus;
+  if (stable_change) stable_vbus = vbus;
+  return stable_change && vbus;
+}
+
 bool usb_wait_for_mount(uint32_t timeout_ms) {
   // On a cold USB power-up the CPU can run before USBREGSTATUS reports VBUS.
   // Allow a bounded part of the existing enumeration window for VBUS to settle.
   for (uint32_t elapsed_ms = 0; elapsed_ms < timeout_ms; elapsed_ms++) {
     usb_wait_task();
-    bool const vbus = usb_wait_vbus_present();
-    if (vbus) {
+    last_vbus = usb_wait_vbus_present();
+    if (last_vbus) {
       if (usb_wait_mounted()) {
         return true;
       }
@@ -79,5 +115,6 @@ bool usb_wait_for_mount(uint32_t timeout_ms) {
   // Give a host that completed enumeration exactly at the deadline one final
   // TinyUSB poll, matching the normal per-millisecond polling behavior.
   usb_wait_task();
-  return usb_wait_vbus_present() && usb_wait_mounted();
+  last_vbus = usb_wait_vbus_present();
+  return last_vbus && usb_wait_mounted();
 }

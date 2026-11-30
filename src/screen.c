@@ -26,6 +26,10 @@
 
 #if defined(DISPLAY_PIN_SCK)
 
+  #ifdef DFU_WAIT_SCREEN
+    #include "dfu_wait_labels.h"
+  #endif
+
   #ifndef BANNER_TEXT
     #define BANNER_TEXT "made by oltaco / github.com/oltaco"
   #endif // BANNER_TEXT
@@ -275,6 +279,22 @@ __attribute__((noinline, noclone)) static void draw_dfu(bool ble) {
   // This optional combination uses the board status LED. Normal releases and
   // signed-only or dual-only builds retain the recovery information.
   (void)ble;
+    #elif defined(DFU_WAIT_SCREEN)
+  const int width = sizeof(dfu_wait_labels[0]) * 3;
+  const int left  = (DISPLAY_WIDTH - width) / 2;
+  const int top   = (DISPLAY_HEIGHT - 7 * 3) / 2;
+  for (int x = 0; x < DISPLAY_WIDTH; ++x) {
+    uint16_t line[DISPLAY_HEIGHT] = {0};
+    if (x >= left && x < left + width) {
+      const uint8_t bits = dfu_wait_labels[ble][(x - left) / 3];
+      for (int y = 0; y < 7 * 3; ++y) {
+        if (bits & (1u << (y / 3))) {
+          line[top + y] = 0xffff;
+        }
+      }
+    }
+    board_display_draw_line(x, (const uint8_t *)line, sizeof(line));
+  }
     #else
   const char *const rows[] = {
     DISPLAY_TITLE,

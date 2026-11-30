@@ -84,7 +84,7 @@ jobs:
 
     - name: Install Tools
       run: |
-        pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools
+        pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools -r tools/requirements-packed.txt
 
     - name: Build
       shell: bash
@@ -105,6 +105,14 @@ jobs:
         cmake -S . -B cmake-build-${{ matrix.board }} -DBOARD=${{ matrix.board }} \
           "${mota_cmake_args[@]}"
         cmake --build cmake-build-${{ matrix.board }}
+
+    - name: Check Secure and Legacy BLE together with USB recovery
+      if: ${{ env.OTAFIX_RELEASE_BUILD != 'true' }}
+      run: |
+        cmake -S . -B cmake-build-dual-ble -DBOARD=${{ matrix.board }} \
+          -DSECURE_DFU_TEST=ON -DMOTA_BOOTLOADER_TEST_BUILD=ON \
+          "-DMOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=$OTAFIX_QUALIFICATION_VERSION"
+        cmake --build cmake-build-dual-ble --parallel 2
 
     - name: Select normal release profile
       id: release-profile
@@ -162,7 +170,7 @@ jobs:
 
       - name: Install Tools
         run: |
-          pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools unicorn==2.1.4
+          pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools unicorn==2.1.4 -r tools/requirements-packed.txt
 
       - name: Run host tests
         if: ${{ matrix.board == 'heltec_t096' }}

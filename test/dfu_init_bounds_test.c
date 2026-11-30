@@ -18,28 +18,8 @@ uint16_t crc16_compute(uint8_t const *data, uint32_t size, uint16_t const *previ
 }
 
 #ifdef SIGNED_FW
-#include <tinycrypt/constants.h>
 #include <tinycrypt/ecc.h>
 #include <tinycrypt/ecc_dsa.h>
-#include <tinycrypt/sha256.h>
-
-int tc_sha256_init(TCSha256State_t state) {
-  (void)state;
-  return TC_CRYPTO_SUCCESS;
-}
-
-int tc_sha256_update(TCSha256State_t state, const uint8_t *data, size_t data_len) {
-  (void)state;
-  (void)data;
-  (void)data_len;
-  return TC_CRYPTO_SUCCESS;
-}
-
-int tc_sha256_final(uint8_t *digest, TCSha256State_t state) {
-  (void)state;
-  memset(digest, 0, TC_SHA256_DIGEST_SIZE);
-  return TC_CRYPTO_SUCCESS;
-}
 
 uECC_Curve uECC_secp256r1(void) {
   return (uECC_Curve)(uintptr_t)1;

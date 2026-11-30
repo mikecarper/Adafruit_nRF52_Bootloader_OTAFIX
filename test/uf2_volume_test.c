@@ -5,6 +5,16 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include "../src/usb/tusb_config.h"
+
+_Static_assert(CFG_TUD_CDC == 1, "USB serial recovery is required");
+#if defined(SIGNED_FW) && !defined(FORCE_UF2)
+#if defined(CFG_TUD_MSC) && CFG_TUD_MSC
+#error "Signed firmware requires an explicit UF2 opt-in"
+#endif
+int main(void) { puts("Signed USB serial recovery without a UF2 drive PASS"); return 0; }
+#else
+_Static_assert(CFG_TUD_MSC == 1, "Expected a UF2 volume");
 
 #define UF2_VERSION            "v0.11.0-OTAFIX2.4.10"
 #define MOTA_SOFTDEVICE_FAMILY 140
@@ -38,11 +48,6 @@ static int flash_memcmp(const void *left, const void *right, size_t len) {
 #undef memcmp
 
 uf2_test_ficr_t uf2_test_ficr = {.INFO = {.RAM = 256}};
-static bootloader_settings_t settings;
-
-void bootloader_util_settings_get(const bootloader_settings_t **out) {
-  *out = &settings;
-}
 
 void flash_nrf5x_erase(uint32_t dst, uint32_t len) {
   assert(len == CODE_PAGE_SIZE);
@@ -87,25 +92,33 @@ static uint32_t le32(const uint8_t *p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-static void test_volume(uint32_t app_size, uint32_t expected_flash_size) {
+static void test_volume(void) {
   uint8_t sector[512] __attribute__((aligned(4)));
   uint8_t copy[512] __attribute__((aligned(4)));
   for (size_t i = 0; i < sizeof(flash_image); i++) {
     flash_image[i] = (uint8_t)(i ^ (i >> 8));
   }
   erases = programs = invalidations = 0;
-  settings.bank_0_size = app_size;
-  uf2_init();
   read_block(0, sector);
   assert(sector[510] == 0x55 && sector[511] == 0xAA);
   assert(le16(sector + 11) == 512 && sector[13] == 1 && sector[16] == 2);
   uint32_t reserved = le16(sector + 14);
   uint32_t fat_sectors = le16(sector + 22);
+#if defined(DFU_COMPACT_UI)
+  assert(le32(sector + 39) == 0x00420043u);
+#else
+  assert(le32(sector + 39) == 0x00420044u);
+#endif
   uint32_t root = reserved + 2u * fat_sectors;
   uint32_t first_data = root + (le16(sector + 17) * 32u + 511u) / 512u;
   read_block(root, sector);
   assert(memcmp(sector, "TECHOLITE  ", 11) == 0 && sector[11] == 0x28);
   assert(memcmp(sector + 32, "INFO_UF2TXT", 11) == 0);
+#if defined(DFU_COMPACT_UI)
+  unsigned const current_entry = 2;
+  assert(le16(sector + 32 + 26) == 0 && le32(sector + 32 + 28) == 0);
+#else
+  unsigned const current_entry = 3;
   assert(memcmp(sector + 64, "INDEX   HTM", 11) == 0);
   uint32_t info_sizes[2];
   for (unsigned entry = 1; entry <= 2; entry++) {
@@ -113,13 +126,12 @@ static void test_volume(uint32_t app_size, uint32_t expected_flash_size) {
     info_sizes[entry - 1] = le32(sector + 32u * entry + 28);
     assert(info_sizes[entry - 1] > 32 && info_sizes[entry - 1] < 512);
   }
-  assert(memcmp(sector + 96, "CURRENT UF2", 11) == 0);
-  assert(le16(sector + 96 + 26) == 4 && sector[128] == 0);
-  uint32_t blocks = le32(sector + 96 + 28) / 512u;
-  assert(blocks == (expected_flash_size + 255u) / 256u);
-  // Application writes invalidate settings. Keep the mounted volume's FAT,
-  // readback headers and protected physical extent stable across that change.
-  settings.bank_0_size = UINT32_MAX;
+#endif
+  const uint8_t *marker = sector + current_entry * 32u;
+  assert(memcmp(marker, "CURRENT UF2", 11) == 0);
+  assert(le16(marker + 20) == 0 && le16(marker + 26) == 0 && le32(marker + 28) == 0);
+  assert(marker[32] == 0);
+#if !defined(DFU_COMPACT_UI)
   read_block(first_data, sector);
   assert(strlen((const char *)sector) == info_sizes[0]);
   assert(strstr((const char *)sector, "UF2 Bootloader v0.11.0-OTAFIX2.4.10\r\n"));
@@ -131,46 +143,32 @@ static void test_volume(uint32_t app_size, uint32_t expected_flash_size) {
   assert(strstr((const char *)sector, UF2_INDEX_URL));
   assert(strstr((const char *)sector, "</script>"));
   first_data += 2;
-  assert(first_data == CURRENT_UF2_FIRST_LBA);
+#endif
 
-  // Both FATs must agree, with one complete file chain and free space after it.
+  // Both FATs must agree and report the same free space.
   for (uint32_t s = 0; s < fat_sectors; s++) {
     read_block(reserved + s, sector);
     read_block(reserved + fat_sectors + s, copy);
     assert(memcmp(sector, copy, sizeof(sector)) == 0);
     for (uint32_t i = 0; i < 256u; i++) {
       uint32_t cluster = s * 256u + i;
+#if defined(DFU_COMPACT_UI)
+      uint16_t expected = cluster == 0 ? 0xFFF8u : cluster == 1 ? 0xFFFFu : 0u;
+#else
       uint16_t expected = cluster == 0 ? 0xFFF8u : cluster < 4 ? 0xFFFFu : 0u;
-      if (cluster >= 4 && cluster < blocks + 4) {
-        expected = cluster == blocks + 3 ? 0xFFFFu : (uint16_t)(cluster + 1);
-      }
+#endif
       assert(le16(sector + 2u * i) == expected);
     }
   }
 
   WriteState state = {0};
-  WriteState untouched = state;
-  for (uint32_t i = 0; i < blocks; i++) {
-    read_block(first_data + i, sector);
-    UF2_Block *block = (void *)sector;
-    assert(is_uf2_block(block));
-    assert(block->familyID == CFG_UF2_BOARD_APP_ID);
-    assert(block->blockNo == i && block->numBlocks == blocks);
-    assert(block->targetAddr == USER_FLASH_START + 256u * i);
-    assert(memcmp(block->data, flash_image + block->targetAddr, 256) == 0);
-    // Cached writes to CURRENT's physical extent must not start an update.
-    assert(write_block(first_data + i, sector, &state) == 512);
-    assert(memcmp(&state, &untouched, sizeof(state)) == 0);
-  }
-  assert(erases == 0 && programs == 0 && invalidations == 0);
-
-  // Raw reads past the advertised file must never disclose reserved app data,
-  // the bootloader image, or its settings, even when the host bypasses the FAT.
-  for (uint32_t lba = first_data + blocks; lba < BPB_TOTAL_SECTORS; lba++) {
+  // Check raw reads across the entire unallocated region, including the old
+  // firmware extent. Prefill each host sector to catch short initializations.
+  static const uint8_t zero[512];
+  for (uint32_t lba = first_data; lba < BPB_TOTAL_SECTORS; lba++) {
+    memset(sector, 0xa5, sizeof(sector));
     read_block(lba, sector);
-    for (unsigned i = 0; i < sizeof(sector); i++) {
-      assert(sector[i] == 0);
-    }
+    assert(memcmp(sector, zero, sizeof(zero)) == 0);
   }
 
   // A new file in free clusters must still flash, even though CURRENT is visible.
@@ -182,13 +180,26 @@ static void test_volume(uint32_t app_size, uint32_t expected_flash_size) {
   };
   uint32_t vectors[] = {0x20040000u, DFU_BANK_0_REGION_START + 9u};
   memcpy(app.data, vectors, sizeof(vectors));
-  uint32_t free_lba = first_data + blocks;
+  // This cluster previously belonged to the synthetic firmware export.
+  uint32_t free_lba = first_data + 17u;
+  memset(sector, 0xa5, sizeof(sector));
+  assert(write_block(free_lba, sector, &state) == -1 && state.numWritten == 0);
+  assert(erases == 0 && programs == 0 && invalidations == 0);
   assert(write_block(free_lba, (uint8_t *)&app, &state) == 0);
   assert(write_block(free_lba, (uint8_t *)&app, &state) == 0);
   assert(write_block(free_lba, (uint8_t *)&app, &state) == 512);
   assert(state.appValidated && !state.aborted && state.numWritten == 1);
   assert(erases == 1 && programs == 1 && invalidations == 1);
   assert(memcmp(flash_image + app.targetAddr, app.data, 256) == 0);
+  // Reads still return zero after a write. Matching retransmission is
+  // accepted once, and a conflicting one cannot overwrite the flashed bytes.
+  read_block(free_lba, sector);
+  assert(memcmp(sector, zero, sizeof(zero)) == 0);
+  assert(write_block(free_lba, (uint8_t *)&app, &state) == 512);
+  app.data[128] ^= 1;
+  assert(write_block(free_lba, (uint8_t *)&app, &state) == -1 && state.aborted);
+  assert(erases == 1 && programs == 1 && state.numWritten == 1);
+
 }
 
 static UF2_Block bootloader_block(uint32_t number, uint32_t count) {
@@ -268,17 +279,9 @@ static void test_bootloader_writes(void) {
 }
 
 int main(void) {
-  const uint32_t sd_span       = DFU_BANK_0_REGION_START - USER_FLASH_START;
-  const uint32_t max_app_size  = USER_FLASH_END - DFU_BANK_0_REGION_START;
-  const uint32_t valid_sizes[] = {1, 255, 256, 257, 729528, max_app_size - 1u, max_app_size};
-  for (unsigned i = 0; i < ARRAY_SIZE(valid_sizes); i++) {
-    test_volume(valid_sizes[i], sd_span + valid_sizes[i]);
-  }
-  const uint32_t invalid_sizes[] = {0, UINT32_MAX, UINT32_MAX - sd_span + 1u, max_app_size + 1u, 0x80000000u};
-  for (unsigned i = 0; i < ARRAY_SIZE(invalid_sizes); i++) {
-    test_volume(invalid_sizes[i], TRUE_USER_FLASH_SIZE);
-  }
+  test_volume();
   test_bootloader_writes();
-  puts("T-Echo Lite UF2: bounded CURRENT size, mount snapshot, FAT, readback and drag-and-drop PASS");
+  puts("UF2 empty CURRENT marker, FAT, raw reads and firmware writes PASS");
   return 0;
 }
+#endif

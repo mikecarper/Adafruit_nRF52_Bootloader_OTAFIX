@@ -60,7 +60,7 @@ class CompilerPolicyTests(unittest.TestCase):
                                *extra, "-P", str(self.script)], capture_output=True, text=True, timeout=15)
 
     def make_variable(self, name, *, board=RAK, version="15.3.1", recovery=False,
-                      test_version="0x02040B7E", git_tag=None):
+                      test_version="0x02040B7E", git_tag=None, extra=()):
         env = isolated_make_environment()
         env["OTAFIX_FAKE_GCC_VERSION"] = version
         command = ["make", "--no-print-directory", "BOARD=" + board,
@@ -71,7 +71,7 @@ class CompilerPolicyTests(unittest.TestCase):
                         "MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=" + test_version]
         if git_tag is not None:
             command += ["GIT_VERSION=" + git_tag]
-        return subprocess.run([*command, "print-" + name], cwd=ROOT, env=env,
+        return subprocess.run([*command, *extra, "print-" + name], cwd=ROOT, env=env,
                               capture_output=True, text=True, timeout=30)
 
     def cmake_labels(self, board, git_tag, packed, *, test_version=None, recovery=False):
@@ -149,6 +149,38 @@ class CompilerPolicyTests(unittest.TestCase):
                 self.assertNotIn("-fmerge-all-constants", result.stdout)
         unchanged = self.make_variable("CFLAGS", board="wiscore_rak3401_auto", version="14.2.1")
         self.assertNotIn(FLAGS[0], unchanged.stdout.split())
+
+    def test_full_volume_tower_flags_follow_secure_profile(self):
+        tower = "heltec_mesh_tower_v2_sdcard"
+        for board, secure, signed, compact, expected in (
+            (tower, 1, 0, 0, True), (tower, 1, 0, 1, False),
+            (tower, 0, 0, 0, False), (tower, 1, 1, 0, False),
+            ("heltec_t096", 1, 0, 0, False),
+        ):
+            for phase in ("CFLAGS", "LDFLAGS"):
+                with self.subTest(board=board, secure=secure, signed=signed, compact=compact, phase=phase):
+                    result = self.make_variable(phase, board=board, extra=(
+                        f"SECURE_DFU_TEST={secure}", f"SIGNED_FW={signed}", f"DFU_COMPACT_UI={compact}",
+                    ))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    flags = result.stdout.split()
+                    self.assertEqual("-mbranch-cost=2" in flags, expected)
+                    self.assertEqual("-DOTAFIX_SHARED_DELAY=1" in flags, expected)
+
+    def test_full_volume_rak_flags_follow_secure_profile(self):
+        for board, secure, signed, compact, expected in (
+            (RAK, 1, 0, 0, True), (RAK, 1, 0, 1, False),
+            (RAK, 0, 0, 0, False), (RAK, 1, 1, 0, False), (RAK, 1, 1, 1, False),
+            ("wiscore_rak3401_auto", 1, 0, 0, False),
+        ):
+            for phase in ("CFLAGS", "LDFLAGS"):
+                with self.subTest(board=board, secure=secure, signed=signed, compact=compact, phase=phase):
+                    result = self.make_variable(phase, board=board, extra=(
+                        f"SECURE_DFU_TEST={secure}", f"SIGNED_FW={signed}", f"DFU_COMPACT_UI={compact}",
+                    ))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    for flag in ("-fno-builtin-memcmp", "-fno-ipa-modref"):
+                        self.assertEqual(flag in result.stdout.split(), expected)
 
     def test_ci_selects_each_board_from_the_shared_table(self):
         for name in ("githubci.yml", "recovery.yml"):

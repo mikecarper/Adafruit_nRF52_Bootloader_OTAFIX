@@ -90,6 +90,7 @@ void bootloader_dfu_update_process(dfu_update_status_t const* update_status);
  *          meant for the "entered bootloader, but never started an update" case.
  */
 void bootloader_dfu_activity_mark(void);
+void bootloader_dfu_exit_if_idle(void);
 
 /**@brief Mark that the USB DFU session was enumerated by a host.
  *

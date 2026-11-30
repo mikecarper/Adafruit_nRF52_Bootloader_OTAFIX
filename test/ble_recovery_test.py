@@ -33,6 +33,78 @@ def declaration(source, name):
 
 
 class BleRecoveryTest(unittest.TestCase):
+    def test_usb_insert_yields_only_from_idle_ble(self):
+        transport = (CORE / "dfu_transport_ble.c").read_text()
+        main = (ROOT / "src/main.c").read_text()
+        secure = (ROOT / "src/secure_dfu_ble.c").read_text()
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include "dfu_entry.h"
+#define NRF_SUCCESS 0u
+static bool connected, m_tear_down_in_progress, stack_connected, inserted;
+static unsigned stops, disables, resets, _adv_handle;
+static struct { uint32_t GPREGRET; } power;
+#define NRF_POWER (&power)
+#define IS_CONNECTED() (connected)
+static unsigned sd_ble_gap_adv_stop(unsigned handle) {
+  assert(handle == _adv_handle);
+  ++stops; return stack_connected ? 8 : NRF_SUCCESS;
+}
+static bool usb_wait_inserted(void) {
+  bool edge = inserted; inserted = false; return edge;
+}
+static void disable_softdevice(void) { ++disables; }
+static void otafix_system_reset(void) { ++resets; }
+#ifdef SECURE_DFU_TEST
+static struct { uint32_t command_size; bool failed; } session;
+'''
+        harness += function(secure, "bool secure_dfu_ble_has_session(void)") + "\n#endif\n"
+        harness += function(transport, "bool dfu_transport_ble_release_for_usb(void)") + "\n"
+        harness += function(main, "void dfu_poll_usb_hotplug(void)") + r'''
+int main(void) {
+  power.GPREGRET = 0xadu; // RAK retry with the inherited BLE watchdog.
+  inserted = true; connected = true;
+  dfu_poll_usb_hotplug();
+  connected = false;
+  dfu_poll_usb_hotplug();
+  assert(!resets && !stops && !disables);
+#ifdef SECURE_DFU_TEST
+  inserted = true; session.command_size = 122;
+  dfu_poll_usb_hotplug();
+  assert(!resets && !stops); // Disconnected sender may resume.
+  session.command_size = 0;
+  dfu_poll_usb_hotplug();
+  assert(!resets && !stops); // Same cable cannot take over after BLE ends.
+#endif
+  inserted = true; m_tear_down_in_progress = true;
+  dfu_poll_usb_hotplug();
+  assert(!resets && !stops);
+  inserted = true; m_tear_down_in_progress = false; stack_connected = true;
+  dfu_poll_usb_hotplug();
+  assert(!resets && stops == 1 && !disables); // Pending CONNECTED in stack.
+  inserted = true; stack_connected = false;
+  dfu_poll_usb_hotplug();
+  assert(resets == 1 && stops == 2 && disables == 1);
+#ifdef MOTA_RAK_SD_STORE
+  assert(power.GPREGRET == (DFU_MAGIC_OTA_USB | DFU_MAGIC_OTA_WDT));
+#else
+  assert(power.GPREGRET == DFU_MAGIC_OTA_USB);
+#endif
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="otafix-usb-hotplug-") as directory:
+            binary = Path(directory) / ("hotplug.exe" if os.name == "nt" else "hotplug")
+            for rak in (False, True):
+                for secure_profile in (False, True):
+                    with self.subTest(rak=rak, secure=secure_profile):
+                        flags = (["-DMOTA_RAK_SD_STORE"] if rak else []) + (["-DSECURE_DFU_TEST"] if secure_profile else [])
+                        subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                                        *flags, "-I" + str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
+                                       input=harness, text=True, check=True)
+                        subprocess.run([str(binary)], check=True)
+
     def test_forced_ble_restart_cannot_apply_a_previous_lora_handoff(self):
         source = (ROOT / "src/main.c").read_text()
         gate = re.search(r"if\s*\(\s*!bootloader_must_be_reentered\s*&&\s*ota_delta_check_and_apply\(\)",

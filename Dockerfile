@@ -7,6 +7,7 @@
 FROM debian:trixie-slim
 ARG ARM_GNU_RELEASE=14.2.rel1
 ARG ARM_GNU_INSTALL_BOTH=1
+COPY tools/requirements-packed.txt /tmp/requirements-packed.txt
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential \
@@ -20,7 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       nodejs \
       git \
       ca-certificates \
-    && pip3 install --break-system-packages --no-cache-dir adafruit-nrfutil intelhex cryptography \
+    && pip3 install --break-system-packages --no-cache-dir adafruit-nrfutil intelhex cryptography -r /tmp/requirements-packed.txt \
     && rm -rf /var/lib/apt/lists/*
 
 # Hashes are from Arm's matching .tar.xz.sha256asc files. The newer release

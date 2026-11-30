@@ -2,6 +2,10 @@
 #include "crc32.h"
 #include <string.h>
 
+#ifdef SIGNED_FW
+#include "dfu_signature.h"
+#endif
+
 enum {
   CREATE   = 1,
   SET_PRN  = 2,
@@ -93,17 +97,34 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
   }
   pb_t     packet = {data, data + len}, command, init;
   uint32_t key, value, seen = 0;
-  // Packet.command -> Command{op_code:INIT, init:InitCommand}. SignedCommand
-  // is explicitly rejected, never accepted without verifying its signature.
-  if (!byte(&packet, 10) || !bytes(&packet, &command) || packet.p != packet.end ||
-      !byte(&command, 8) || !byte(&command, 1) || !byte(&command, 18) ||
+#ifdef SIGNED_FW
+  // Nordic signs the serialized InitCommand inside Packet.signed_command.
+  pb_t envelope, signature;
+  if (!byte(&packet, 18) || !bytes(&packet, &envelope) || packet.p != packet.end ||
+      !byte(&envelope, 10) || !bytes(&envelope, &command) ||
+      !byte(&envelope, 16) || !byte(&envelope, 0) ||
+      !byte(&envelope, 26) || !bytes(&envelope, &signature) ||
+      signature.end - signature.p != 64 || envelope.p != envelope.end) {
+    return false;
+  }
+  const uint32_t max_field = 10;
+#else
+  if (!byte(&packet, 10) || !bytes(&packet, &command) || packet.p != packet.end) {
+    return false;
+  }
+  const uint32_t max_field = 9;
+#endif
+  if (!byte(&command, 8) || !byte(&command, 1) || !byte(&command, 18) ||
       !bytes(&command, &init) || command.p != command.end) {
     return false;
   }
+#ifdef SIGNED_FW
+  const uint8_t *const init_start = init.p;
+#endif
   secure_dfu_image_t candidate = {0};
   bool               sd_match  = false;
   while (init.p != init.end) {
-    if (!varint(&init, &key) || key == 0 || (key >> 3) > 9) {
+    if (!varint(&init, &key) || key == 0 || (key >> 3) > max_field) {
       return false;
     }
     uint32_t field = key >> 3, wire = key & 7u;
@@ -116,6 +137,16 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
       if (!bytes(&init, &h) || !hash(h, candidate.sha256)) {
         return false;
       }
+#ifdef SIGNED_FW
+    } else if (field == 10 && wire == 2) {
+      // Accept the standard generated-CRC boot descriptor used by nrfutil.
+      // The signed firmware hash still governs activation.
+      pb_t validation;
+      if (!bytes(&init, &validation) || validation.end - validation.p != 4 ||
+          memcmp(validation.p, "\x08\x01\x12\x00", 4) != 0) {
+        return false;
+      }
+#endif
     } else if (field == 3 && wire == 2) {
       pb_t req;
       if (!bytes(&init, &req) || req.p == req.end) {
@@ -133,7 +164,7 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
       }
       switch (field) {
         case 1:
-          break; // No anti-rollback claim in this unsigned lab profile.
+          break; // This test profile does not enforce monotonic versions.
         case 2:
           if (value != SECURE_DFU_HW_VERSION) {
             return false;
@@ -165,6 +196,16 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
       (candidate.size & 3u)) {
     return false;
   }
+#ifdef SIGNED_FW
+  uint8_t signature_be[64];
+  for (unsigned i = 0; i < 32; ++i) {
+    signature_be[i]      = signature.p[31 - i];
+    signature_be[32 + i] = signature.p[63 - i];
+  }
+  if (!dfu_signature_verify(init_start, (size_t)(init.end - init_start), signature_be)) {
+    return false;
+  }
+#endif
   *image = candidate;
   return true;
 }

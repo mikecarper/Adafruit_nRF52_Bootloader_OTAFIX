@@ -21,6 +21,7 @@
 #ifndef DFU_TRANSPORT_H__
 #define DFU_TRANSPORT_H__
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /**@brief Function for starting the update of Device Firmware.
@@ -37,6 +38,7 @@ uint32_t dfu_transport_serial_close(void);
 
 
 uint32_t dfu_transport_ble_update_start(void);
+bool dfu_transport_ble_release_for_usb(void);
 uint32_t dfu_transport_ble_close();
 
 #ifdef SECURE_DFU_TEST

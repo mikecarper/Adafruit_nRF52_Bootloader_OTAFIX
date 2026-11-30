@@ -35,7 +35,9 @@ option(SIGNED_FW "Enable signed firmware verification" OFF)
 option(DUALBANK_FW "Enable dual bank DFU support" OFF)
 option(FORCE_UF2 "Force UF2 support even with SIGNED_FW" OFF)
 option(RECOVERY_ALLOW_ALL_BOARDS "Historical R_ recovery packaging and wire identity profile" OFF)
-option(SECURE_DFU_TEST "Secure-only resumable BLE DFU qualification profile" OFF)
+option(SECURE_DFU_TEST "Qualify Secure and Legacy BLE DFU on the same bootloader" OFF)
+option(DFU_HEADLESS "Use the status LED without the bootloader display" OFF)
+option(DFU_COMPACT_UI "Show a simple waiting screen and omit USB drive information text" OFF)
 option(MOTA_APP_PREPARED_BOOTLOADER "Accept an application-prepared bootloader image"
        "${MOTA_APP_PREPARED_BOOTLOADER_DEFAULT}")
 option(MOTA_APP_PREPARED_BOOTLOADER_ONLY "Omit legacy bootloader package preparation" OFF)
@@ -47,9 +49,15 @@ if (SECURE_DFU_RAK3401_TEST)
   set(SECURE_DFU_TEST ON)
 endif ()
 if (SECURE_DFU_TEST AND
-    (NOT MCU_VARIANT STREQUAL "nrf52840" OR SIGNED_FW OR DUALBANK_FW OR RECOVERY_ALLOW_ALL_BOARDS OR
+    (NOT MCU_VARIANT STREQUAL "nrf52840" OR DUALBANK_FW OR RECOVERY_ALLOW_ALL_BOARDS OR
      NOT MOTA_BOOTLOADER_TEST_BUILD OR NOT DEFINED MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE))
-  message(FATAL_ERROR "SECURE_DFU_TEST requires unsigned single-bank nrf52840 and an explicit test version")
+  message(FATAL_ERROR "SECURE_DFU_TEST requires single-bank nrf52840 and an explicit test version")
+endif ()
+set(OTAFIX_PACKED_CODE OFF)
+if (SECURE_DFU_TEST AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(OTAFIX_PACKED_CODE ON)
+elseif (SECURE_DFU_TEST AND SIGNED_FW AND FORCE_UF2)
+  message(FATAL_ERROR "Signed BLE DFU with UF2 requires the standard flash layout")
 endif ()
 set(DFU_USB_ENUMERATION_TIMEOUT_MS "30000" CACHE STRING
     "USB grace period for no-valid-image and explicit buttonless recovery, in milliseconds")
@@ -153,8 +161,30 @@ if (SECURE_DFU_TEST)
     message(FATAL_ERROR "Cannot derive Secure DFU target identity")
   endif ()
   target_sources(bootloader PRIVATE src/secure_dfu.c src/secure_dfu_ble.c)
-  target_compile_definitions(bootloader PRIVATE SECURE_DFU_TEST=1
+  target_compile_definitions(bootloader PRIVATE SECURE_DFU_TEST=1 HCI_DFU_RECEIVE_ONLY=1
     SECURE_DFU_HW_VERSION=${SECURE_DFU_HW_VERSION})
+elseif (NOT SIGNED_FW AND NOT DFU_COMPACT_UI AND
+        BOARD MATCHES "^(heltec_mesh_tower_v2_sdcard|wiscore_rak4631_auto)$")
+  # These Legacy builds with populated USB information files use serial solely for receiving DFU
+  # packets and sending SLIP acknowledgments.
+  target_compile_definitions(bootloader PRIVATE HCI_DFU_RECEIVE_ONLY=1)
+endif ()
+
+if (DFU_HEADLESS)
+  target_compile_definitions(bootloader PRIVATE DFU_HEADLESS=1)
+endif ()
+if (OTAFIX_PACKED_CODE)
+  target_sources(bootloader PRIVATE src/packed_boot.c src/boards/rak_oled.c lib/tinf/tinflate.c)
+  set_source_files_properties(src/packed_boot.c PROPERTIES COMPILE_OPTIONS "-mno-unaligned-access")
+  set_source_files_properties(lib/tinf/tinflate.c PROPERTIES COMPILE_OPTIONS "-Wno-sign-compare;-DNDEBUG;-fno-lto;-mno-unaligned-access")
+  target_include_directories(bootloader PRIVATE lib/tinf)
+  target_compile_definitions(bootloader PRIVATE OTAFIX_PACKED_CODE=1)
+  set_property(TARGET bootloader APPEND PROPERTY LINK_DEPENDS
+    ${CMAKE_CURRENT_LIST_DIR}/linker/nrf52840_packed.ld ${CMAKE_CURRENT_LIST_DIR}/tools/pack_boot_code.py
+    ${CMAKE_CURRENT_LIST_DIR}/tools/requirements-packed.txt)
+endif ()
+if (DFU_COMPACT_UI)
+  target_compile_definitions(bootloader PRIVATE DFU_COMPACT_UI=1)
 endif ()
 
 if (MOTA_SD_CARD)
@@ -250,7 +280,6 @@ endif ()
 
 if (SIGNED_FW)
   target_sources(bootloader PUBLIC
-    ${TCRYPT_DIR}/source/sha256.c
     ${TCRYPT_DIR}/source/ecc.c
     ${TCRYPT_DIR}/source/ecc_dsa.c
     ${TCRYPT_DIR}/source/utils.c
@@ -294,17 +323,20 @@ target_include_directories(bootloader PUBLIC
   )
 
 # Debug linker file
-if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+if (OTAFIX_PACKED_CODE)
+  set(LD_FILE ${CMAKE_CURRENT_LIST_DIR}/linker/nrf52840_packed.ld)
+elseif (CMAKE_BUILD_TYPE STREQUAL "Debug")
   set(LD_FILE ${CMAKE_CURRENT_LIST_DIR}/linker/${MCU_VARIANT}_debug.ld)
 else ()
   set(LD_FILE ${CMAKE_CURRENT_LIST_DIR}/linker/${MCU_VARIANT}.ld)
 endif ()
-set_property(TARGET bootloader APPEND PROPERTY LINK_DEPENDS ${LD_FILE})
+set_property(TARGET bootloader APPEND PROPERTY LINK_DEPENDS ${LD_FILE}
+  ${CMAKE_CURRENT_LIST_DIR}/linker/nrf_common.ld ${CMAKE_CURRENT_LIST_DIR}/linker/nrf52840_layout.ld)
 
 target_link_options(bootloader PUBLIC
+  "LINKER:-L,${CMAKE_CURRENT_LIST_DIR}/linker"
   "LINKER:--script=${LD_FILE}"
   "LINKER:--sort-section=alignment"
-  -L${NRFX_DIR}/mdk
   -flto
   -flto-partition=one
   -fno-partial-inlining
@@ -350,6 +382,19 @@ endif ()
 if (MOTA_MANUAL_DFU_SIZE_OPTIONS)
   target_compile_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
   target_link_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
+endif ()
+if (MOTA_SD_DUAL_STORE AND SECURE_DFU_TEST AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
+  # Sharing the calibrated delay loop and using these branch options saved
+  # 160 flash bytes in the MeshTower SD build with USB information files.
+  target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
+  target_compile_options(bootloader PRIVATE -fno-if-conversion -mbranch-cost=2)
+  target_link_options(bootloader PRIVATE -fno-if-conversion -mbranch-cost=2)
+endif ()
+if (BOARD STREQUAL "wiscore_rak4631_auto" AND SECURE_DFU_TEST AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
+  # Keeping both options at compile and LTO link time saved 32 flash bytes
+  # in the unsigned RAK build with USB information files.
+  target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
+  target_link_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
 endif ()
 
 target_compile_definitions(bootloader PUBLIC
@@ -653,6 +698,12 @@ else ()
     )
 endif ()
 
+if (OTAFIX_PACKED_CODE)
+  add_custom_command(TARGET bootloader POST_BUILD
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/tools/pack_boot_code.py
+      $<TARGET_FILE:bootloader> ${CMAKE_OBJCOPY}
+    VERBATIM)
+endif ()
 add_custom_command(TARGET bootloader POST_BUILD
   COMMAND ${CMAKE_OBJCOPY} -Oihex $<TARGET_FILE:bootloader> $<TARGET_FILE_DIR:bootloader>/${BOOTLOADER_ARTIFACT_NAME}.hex
   COMMAND ${BOOTLOADER_BIN_COMMAND}

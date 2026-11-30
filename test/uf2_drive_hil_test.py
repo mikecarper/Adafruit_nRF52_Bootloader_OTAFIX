@@ -88,6 +88,13 @@ class Uf2InspectionTests(unittest.TestCase):
             with self.assertRaisesRegex(hil.HilError, "SHA-256 mismatch"):
                 self.inspect(path, "0" * 64)
 
+    def test_zero_byte_current_is_a_marker_even_with_matching_digest(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "CURRENT.UF2"
+            path.touch()
+            with self.assertRaisesRegex(hil.HilError, "empty drive marker"):
+                self.inspect(path, hashlib.sha256(b"").hexdigest())
+
     def test_bootloader_family_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path, digest = write_uf2(
@@ -391,6 +398,23 @@ class CopyAndKernelTests(unittest.TestCase):
                 ["sync", "-f", "--", "/mnt/uf2"],
             ],
         )
+
+    def test_historical_current_image_is_copied_as_a_new_file(self) -> None:
+        execute = mock.Mock(return_value=hil.CommandResult(0, "", 0.1))
+        with mock.patch.object(hil.os, "geteuid", return_value=0, create=True):
+            hil.copy_and_sync(Path("/tmp/current.uf2"), "/mnt/uf2", 30, execute)
+        self.assertEqual(execute.call_args_list[0].args[0][-1], "/mnt/uf2/UPDATE.UF2")
+
+    def test_empty_expected_reply_prevents_hardware_access(self) -> None:
+        for before, after in (("", "version"), ("version", " ")):
+            with self.subTest(before=before, after=after), self.assertRaisesRegex(hil.HilError, "expected running"):
+                hil.run_hil(SimpleNamespace(expect_before_reply=before, expect_reply=after))
+
+    def test_failed_version_command_cannot_verify_an_update(self) -> None:
+        with (mock.patch.object(hil, "run_command", return_value=hil.CommandResult(1, "expected", 0.1)),
+              mock.patch.object(hil.time, "monotonic", side_effect=[0, 1, 31]),
+              mock.patch.object(hil.time, "sleep"), self.assertRaisesRegex(hil.HilError, "application reply")):
+            hil.verify_application_reply("meshcli", "/dev/ttyACM0", "ver", "expected")
 
     def test_kernel_delta_and_known_storage_error(self) -> None:
         delta = hil.kernel_log_delta(

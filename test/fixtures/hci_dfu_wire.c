@@ -1,0 +1,108 @@
+#include "sdk_common.h"
+#include "crc16.h"
+#include "hci_slip.h"
+#include "hci_transport.h"
+#include <string.h>
+
+static uint8_t input[64], output[64];
+static unsigned input_size, input_read, output_size, delivered;
+static bool cdc_full;
+static const uint8_t payload[] = {1, 0xc0, 0xdb, 0}; // Exercise both SLIP escape codes.
+
+unsigned tud_cdc_available(void) { return input_size - input_read; }
+int32_t tud_cdc_read_char(void) { return input[input_read++]; }
+bool tud_cdc_write_char(char c) {
+  if (cdc_full) return false;
+  assert(output_size < sizeof(output));
+  output[output_size++] = (uint8_t)c;
+  return true;
+}
+
+static void feed(const uint8_t *packet, unsigned len) {
+  input_size = input_read = 0;
+  input[input_size++] = 0xc0;
+  for (unsigned i = 0; i < len; ++i) {
+    if (packet[i] == 0xc0 || packet[i] == 0xdb) {
+      input[input_size++] = 0xdb;
+      input[input_size++] = packet[i] == 0xc0 ? 0xdc : 0xdd;
+    } else {
+      input[input_size++] = packet[i];
+    }
+  }
+  input[input_size++] = 0xc0;
+  hci_slip_process_pending_rx();
+  assert(input_read == input_size);
+}
+
+static void vendor(unsigned seq, bool corrupt) {
+  uint8_t packet[4 + sizeof(payload) + 2] = {0xc0 | seq, 0x4e, 0, 0};
+  packet[3] = -(packet[0] + packet[1]);
+  memcpy(packet + 4, payload, sizeof(payload));
+  uint16_t crc = crc16_compute(packet, sizeof(packet) - 2, NULL);
+  uint16_encode(crc ^ (unsigned)corrupt, packet + sizeof(packet) - 2);
+  feed(packet, sizeof(packet));
+}
+
+static void on_packet(hci_transport_evt_t event) {
+  uint8_t *data;
+  uint16_t length;
+  assert(event.evt_type == HCI_TRANSPORT_RX_RDY);
+  assert(hci_transport_rx_pkt_extract(&data, &length) == NRF_SUCCESS);
+  assert(length == sizeof(payload) && memcmp(data, payload, length) == 0);
+  assert(hci_transport_rx_pkt_consume(data) == NRF_SUCCESS);
+  ++delivered;
+}
+
+static void expect_ack(unsigned next) {
+  uint8_t expected[] = {0xc0, next << 3, 0, 0, -(next << 3), 0xc0};
+  assert(output_size == sizeof(expected) && memcmp(output, expected, sizeof(expected)) == 0);
+  output_size = 0;
+}
+
+#ifndef HCI_DFU_RECEIVE_ONLY
+static unsigned tx_done;
+static void on_tx(hci_transport_tx_done_result_t result) {
+  assert(result == HCI_TRANSPORT_TX_DONE_SUCCESS);
+  ++tx_done;
+}
+#endif
+
+int main(void) {
+  assert(hci_transport_open() == NRF_SUCCESS);
+  assert(hci_transport_evt_handler_reg(on_packet) == NRF_SUCCESS);
+  const uint8_t host_ack[] = {0x10, 0, 0, 0xf0};
+  feed(host_ack, sizeof(host_ack));
+  vendor(1, true);
+  assert(output_size == 0 && delivered == 0);
+  for (unsigned i = 1; i <= 10; ++i) {
+    unsigned seq = i & 7u, next = (seq + 1u) & 7u;
+    vendor(seq, false);
+    expect_ack(next);
+    assert(delivered == i);
+    // A host that lost that ACK repeats its packet. Re-ACK without redelivery.
+    vendor(seq, false);
+    expect_ack(next);
+    assert(delivered == i);
+  }
+#ifndef HCI_DFU_RECEIVE_ONLY
+  // The regular SDK build still sends an outbound reliable application packet.
+  uint8_t *tx;
+  assert(hci_transport_tx_done_register(on_tx) == NRF_SUCCESS);
+  assert(hci_transport_tx_alloc(&tx) == NRF_SUCCESS);
+  memcpy(tx, payload, sizeof(payload));
+  assert(hci_transport_pkt_write(tx, sizeof(payload)) == NRF_SUCCESS);
+  assert(output_size >= 12 && output[0] == 0xc0 && output[output_size - 1] == 0xc0);
+  assert(tx_done == 0);
+  feed(host_ack, sizeof(host_ack));
+  assert(tx_done == 1 && hci_transport_tx_free() == NRF_SUCCESS);
+#endif
+  // A full CDC FIFO leaves the original SLIP encoder owning its in-flight
+  // ACK. A second writer must see backpressure, even in receive-only builds.
+  cdc_full = true;
+  output_size = 0;
+  vendor(3, false);
+  assert(delivered == 11 && output_size == 0);
+  assert(hci_slip_write(host_ack, sizeof(host_ack)) == NRF_ERROR_NO_MEM);
+  assert(hci_transport_close() == NRF_SUCCESS);
+  return 0;
+}

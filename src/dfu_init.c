@@ -76,10 +76,10 @@
 
 #include "crc16.h"
 #ifdef SIGNED_FW
-#include <tinycrypt/sha256.h>
+#include "dfu_signature.h"
+#include "sha256.h"
 #include <tinycrypt/ecc.h>
 #include <tinycrypt/ecc_dsa.h>
-#include <tinycrypt/constants.h>
 #endif
 
 /* ADAFRUIT
@@ -149,6 +149,23 @@ static const uint8_t pk[] = {
 //#pragma message ("Qy: " TO_STRING(SIGNED_FW_QY))
 
 _Static_assert(sizeof(pk) == 64, "Public key must be 64 bytes in size");
+
+static void dfu_sha256(const uint8_t *data, size_t size, uint8_t digest[DFU_SHA256_DIGEST_LENGTH])
+{
+  sha256_ctx_t state;
+  sha256_init(&state);
+  sha256_update(&state, data, size);
+  sha256_final(&state, digest);
+}
+
+bool dfu_signature_verify(const uint8_t *data, size_t size, const uint8_t signature[64])
+{
+  uint8_t digest[DFU_SHA256_DIGEST_LENGTH];
+  dfu_sha256(data, size, digest);
+  const struct uECC_Curve_t *curve = uECC_secp256r1();
+  return uECC_valid_public_key(pk, curve) == 0 &&
+         uECC_verify(pk, digest, sizeof(digest), signature, curve) == 1;
+}
 
 #endif
 
@@ -279,18 +296,6 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
 	uint8_t* msg = p_init_data;
 	size_t msg_len = (init_data_len - m_extended_packet_length) + DFU_INIT_PACKET_EXT_LENGTH_SIGNED;
 
-	// Create a sha256 digest
-	struct tc_sha256_state_struct state = {0};
-	uint8_t digest[TC_SHA256_DIGEST_SIZE];
-	if (tc_sha256_init(&state) != TC_CRYPTO_SUCCESS) return NRF_ERROR_INVALID_DATA;
-	if (tc_sha256_update(&state,msg,msg_len) != TC_CRYPTO_SUCCESS) return NRF_ERROR_INVALID_DATA;
-	if (tc_sha256_final(digest,&state) != TC_CRYPTO_SUCCESS) return NRF_ERROR_INVALID_DATA;
-
-	// And verify signature
-	const struct uECC_Curve_t * curve = uECC_secp256r1();
-	if (uECC_valid_public_key(pk, curve) != 0)
-		return NRF_ERROR_INVALID_DATA;
-
 	unsigned char* sig = &m_extended_packet[DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_R];
 # if (DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_S - DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_R) != DFU_SIGNATURE_R_LENGTH
 #  error Incorrect layout: r and s must be contiguous!
@@ -298,8 +303,8 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
 
 	// Bind the authenticated package length to the untrusted START tuple before
 	// that tuple is allowed to select how much destination flash is prepared.
-	if (uECC_verify(pk, digest, sizeof(digest), sig, curve) != 1 ||
-		uint32_decode(&m_extended_packet[DFU_INIT_PACKET_POS_EXT_IMAGE_LENGTH]) != image_size)
+	if (uint32_decode(&m_extended_packet[DFU_INIT_PACKET_POS_EXT_IMAGE_LENGTH]) != image_size ||
+		!dfu_signature_verify(msg, msg_len, sig))
 	{
 		return NRF_ERROR_INVALID_DATA;
 	}
@@ -345,11 +350,7 @@ uint32_t dfu_init_postvalidate(uint8_t * p_image, uint32_t image_len, uint16_t *
 	uint8_t   image_digest[DFU_SHA256_DIGEST_LENGTH];
 	uint8_t * received_digest;
 
-	// Create a sha256 digest
-	struct tc_sha256_state_struct state = {0};
-	if (tc_sha256_init(&state) != TC_CRYPTO_SUCCESS) return NRF_ERROR_INVALID_DATA;
-	if (tc_sha256_update(&state, p_image, image_len) != TC_CRYPTO_SUCCESS) return NRF_ERROR_INVALID_DATA;
-	if (tc_sha256_final(image_digest, &state) != TC_CRYPTO_SUCCESS) return NRF_ERROR_INVALID_DATA;
+	dfu_sha256(p_image, image_len, image_digest);
 
 	received_digest = &m_extended_packet[DFU_INIT_PACKET_POS_EXT_IMAGE_HASH256];
 

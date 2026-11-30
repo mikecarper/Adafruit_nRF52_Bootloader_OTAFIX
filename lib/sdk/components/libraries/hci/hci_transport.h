@@ -153,6 +153,7 @@ typedef void (*hci_transport_tx_done_handler_t)(hci_transport_tx_done_result_t r
  */
 uint32_t hci_transport_evt_handler_reg(hci_transport_event_handler_t event_handler);
 
+#ifndef HCI_DFU_RECEIVE_ONLY
 /**@brief Function for registering a handler for TX done event.
  *
  * @note Multiple registration requests will overwrite any possible existing registration.
@@ -164,6 +165,7 @@ uint32_t hci_transport_evt_handler_reg(hci_transport_event_handler_t event_handl
  * @retval NRF_ERROR_NULL           Operation failure. NULL pointer supplied.
  */
 uint32_t hci_transport_tx_done_register(hci_transport_tx_done_handler_t event_handler);
+#endif
 
 /**@brief Function for opening the transport channel and initializing the transport layer.
  *
@@ -182,6 +184,7 @@ uint32_t hci_transport_open(void);
  */
 uint32_t hci_transport_close(void);
 
+#ifndef HCI_DFU_RECEIVE_ONLY
 /**@brief Function for allocating tx packet memory.
  *
  * @param[out] pp_memory            Pointer to the packet data.
@@ -219,6 +222,7 @@ uint32_t hci_transport_tx_free(void);
  * @retval NRF_ERROR_INVALID_STATE  Operation failure. Channel is not open.
  */
 uint32_t hci_transport_pkt_write(const uint8_t * p_buffer, uint16_t length);
+#endif
 
 /**@brief Function for extracting received packet.
  *

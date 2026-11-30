@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#define DFU_IDLE_TIMEOUT_MS 360000u
+
 // APP_TIMER_CLOCK_FREQ is 32768 Hz with this project's fixed RTC prescaler 0.
 // Reduce 32768/1000 to 4096/125 and split the quotient so every uint32_t
 // millisecond input produces the same low 32 bits as APP_TIMER_TICKS without

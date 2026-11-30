@@ -4,13 +4,30 @@
 #define __REV(value)    __builtin_bswap32(value)
 #include "dfu.h"
 #undef DFU_IMAGE_MAX_SIZE_FULL
-#define DFU_IMAGE_MAX_SIZE_FULL 10000u
+#define DFU_IMAGE_MAX_SIZE_FULL TEST_BLE_FLASH_BYTES
 #undef SD_FWID_GET
 #define SD_FWID_GET(base) 0xB6u
 #include "../src/secure_dfu_ble.c"
 #include "sha256.h"
 #include <assert.h>
 #include <setjmp.h>
+#include <stdlib.h>
+
+#ifdef SIGNED_FW
+// The signed verifier links these Legacy USB and key-generation dependencies.
+// Neither operation belongs in a BLE application transfer.
+uint16_t crc16_compute(const uint8_t *data, uint32_t size, const uint16_t *crc) {
+  (void)data;
+  (void)size;
+  (void)crc;
+  abort();
+}
+int default_CSPRNG(uint8_t *data, unsigned size) {
+  (void)data;
+  (void)size;
+  abort();
+}
+#endif
 
 static ble_dfu_t      service;
 static jmp_buf        fault_return;
@@ -24,7 +41,7 @@ static uint32_t       image_size, flash_offset, pending_size;
 static uint32_t       disconnect_on_flash;
 static const uint8_t *pending_data;
 static bool           pending, stall_flash, reset_rtc_during_flash;
-static uint8_t        flash_image[10000], expected_hash[32], receipt[15];
+static uint8_t        flash_image[TEST_BLE_FLASH_BYTES], expected_hash[32], receipt[15];
 static uint16_t       receipt_size;
 static dfu_callback_t completion;
 
@@ -129,6 +146,7 @@ uint32_t dfu_image_activate(void) {
   return NRF_SUCCESS;
 }
 
+#ifndef TEST_DUAL_GATT
 uint32_t sd_ble_uuid_vs_add(const ble_uuid128_t *uuid, uint8_t *type) {
   (void)uuid;
   *type = BLE_UUID_TYPE_VENDOR_BEGIN;
@@ -159,6 +177,7 @@ uint32_t sd_ble_gatts_hvx(uint16_t handle, const ble_gatts_hvx_params_t *params)
   receipt_size = *params->p_len;
   return NRF_SUCCESS;
 }
+#endif
 uint32_t sd_ble_gap_disconnect(uint16_t handle, uint8_t reason) {
   assert(handle == service.conn_handle);
   assert(reason == BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);

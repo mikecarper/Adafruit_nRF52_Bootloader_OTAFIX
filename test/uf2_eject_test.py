@@ -19,6 +19,118 @@ def function(source, signature):
 
 
 class Uf2EjectTests(unittest.TestCase):
+    def test_six_minutes_of_idle_recovery(self):
+        msc = (ROOT / "src/usb/msc_uf2.c").read_text()
+        boot = (ROOT / "lib/sdk11/components/libraries/bootloader_dfu/bootloader.c").read_text()
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include "dfu_timeout.h"
+#define SECURE_DFU_TEST 1
+#define CFG_TUD_MSC 1
+#define TU_ASSERT(condition, result) do { if (!(condition)) return (result); } while (0)
+enum { BOOTLOADER_UPDATING, BOOTLOADER_COMPLETE, BOOTLOADER_TIMEOUT, BOOTLOADER_SYS_RESET,
+       BOOTLOADER_RESET_TO_SELF, BOOTLOADER_APP_COMPLETE, BOOTLOADER_SETTINGS_SAVING };
+enum { DFU_TIMEOUT = 13 };
+typedef struct { unsigned status_code; } dfu_update_status_t;
+static struct { bool aborted; unsigned updateKind; } _wr_state;
+static bool _app_msc_command_active, m_usb_was_mounted, m_startup_dfu_has_activity;
+static bool bank_idle = true, secure_session, valid_app = true;
+static uint32_t now, m_last_dfu_activity_ms;
+static unsigned m_update_status, passes, checks, exits;
+static uint32_t board_millis(void) { return now; }
+static bool dfu_bank_is_idle(void) { return bank_idle; }
+static bool secure_dfu_ble_has_session(void) { return secure_session; }
+static bool bootloader_app_is_valid(void) { ++checks; return valid_app; }
+static void bootloader_dfu_update_process(dfu_update_status_t const *event) {
+  assert(event->status_code == DFU_TIMEOUT);
+  m_update_status = BOOTLOADER_TIMEOUT;
+  ++exits;
+}
+static void otafix_watchdog_feed(void) {}
+static void pstorage_process(void) {}
+static void dfu_transport_ble_poll(void) {}
+static void app_sched_execute(void) {
+  // Return from the real wait loop after a single foreground pass.
+  if (++passes == 2) m_update_status = BOOTLOADER_SYS_RESET;
+}
+static void read_block(uint32_t lba, void *data) { (void)lba; memset(data, 0, 512); }
+static int write_block(uint32_t lba, uint8_t *data, void *state) {
+  (void)lba; (void)state;
+  return data[0] == 1 ? 512 : -1;
+}
+'''
+        for source, signature in (
+            (boot, "void bootloader_dfu_activity_mark(void)"),
+            (boot, "void bootloader_mark_usb_mounted(void)"),
+            (msc, "bool uf2_write_session_busy(void)"),
+            (msc, "int32_t tud_msc_read10_cb ("),
+            (msc, "int32_t tud_msc_write10_cb ("),
+            (boot, "void bootloader_dfu_exit_if_idle(void)"),
+            (boot, "static void wait_for_events(void)"),
+        ):
+            harness += function(source, signature) + "\n"
+        harness += r'''
+static void poll(unsigned status) {
+  passes = 0; m_update_status = status; wait_for_events();
+}
+int main(void) {
+  assert(DFU_IDLE_TIMEOUT_MS == 360000u);
+  uint8_t data[512] = {0};
+  now = UINT32_MAX - 10;
+  bootloader_mark_usb_mounted();
+  assert(m_usb_was_mounted && !m_startup_dfu_has_activity);
+  now += 359999u;
+  poll(BOOTLOADER_UPDATING);
+  assert(!checks && !exits);
+  assert(tud_msc_read10_cb(0, 22, 0, data, 512) == 512);
+  assert(tud_msc_write10_cb(0, 1, 0, data, 512) == 512); // FAT metadata
+  ++now;
+  _app_msc_command_active = true; // Wait for the already accepted command.
+  poll(BOOTLOADER_UPDATING);
+  assert(!exits && !checks);
+  _app_msc_command_active = false;
+  poll(BOOTLOADER_UPDATING);
+  assert(exits == 1 && checks == 1 && !m_startup_dfu_has_activity);
+
+  now += 359999u;
+  data[0] = 1;
+  assert(tud_msc_write10_cb(0, 200, 0, data, 512) == 512); // Accepted firmware data.
+  assert(m_startup_dfu_has_activity);
+  now += 359999u;
+  poll(BOOTLOADER_UPDATING);
+  assert(exits == 1);
+  ++now;
+  _wr_state.updateKind = 2; // Partial staged bootloader, existing app still valid.
+  poll(BOOTLOADER_UPDATING);
+  _wr_state.updateKind = 0; _wr_state.aborted = true;
+  poll(BOOTLOADER_UPDATING);
+  _wr_state.aborted = false; bank_idle = false; // CDC or BLE bank write.
+  poll(BOOTLOADER_UPDATING);
+  bank_idle = true; secure_session = true; // Pre-erase command resumable over BLE.
+  poll(BOOTLOADER_UPDATING);
+  secure_session = false;
+  poll(BOOTLOADER_SETTINGS_SAVING);
+  assert(exits == 1 && checks == 1);
+  valid_app = false;
+  poll(BOOTLOADER_UPDATING);
+  poll(BOOTLOADER_UPDATING);
+  assert(exits == 1 && checks == 2); // No detach, avoid repeated full CRC.
+  valid_app = true;
+  now += 360000u;
+  poll(BOOTLOADER_UPDATING);
+  assert(exits == 2 && checks == 3);
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / f"idle{EXE_SUFFIX}"
+            subprocess.run([CC, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
+                           input=harness, text=True, check=True)
+            subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_failed_bootloader_copy_leaves_recovery_mounted_and_retryable(self):
         source = (ROOT / "src/usb/msc_uf2.c").read_text()
         harness = r'''
@@ -148,7 +260,7 @@ int main(void) {
             )
             subprocess.run([str(binary)], check=True)
 
-    def test_real_callbacks_with_and_without_board_opt_in(self):
+    def test_real_callbacks_eject_on_both_boards(self):
         source = (ROOT / "src/usb/msc_uf2.c").read_text()
         harness = r'''
 #include <assert.h>
@@ -162,17 +274,15 @@ enum { UF2_UPDATE_KIND_BOOTLOADER = 2, DFU_RESET = 4,
        SCSI_CMD_START_STOP_UNIT = 0x1b };
 typedef struct { int status_code; bool restart_into_bootloader; } dfu_update_status_t;
 static unsigned exits, completions, discards;
+static unsigned partial_ejects;
 static void flash_nrf5x_discard(void) { discards++; }
-static uint32_t app_timer_cnt_get(void) { return 1234; }
-#ifdef UF2_EXIT_ON_EJECT
-static void bootloader_dfu_update_process(dfu_update_status_t const *status) {
-  assert(status->status_code == DFU_RESET && !status->restart_into_bootloader);
-  exits++;
-}
-#endif
+static uint32_t now = 1234;
+static uint32_t board_millis(void) { return now; }
+static void bootloader_dfu_exit_if_idle(void) { exits++; }
+static void bootloader_dfu_activity_mark(void) { partial_ejects++; }
 '''
         harness += source[source.index("static WriteState _wr_state"):
-                          source.index("#define UF2_APP_COMPLETION_IDLE_MS")]
+                          source.index("void read_block(")]
         harness += r'''
 static void complete_app_update(void) {
   assert(_wr_state.appValidated && !_wr_state.aborted);
@@ -181,8 +291,12 @@ static void complete_app_update(void) {
 '''
         for signature in (
             "static bool take_pending_app_completion(void)",
+            "void uf2_poll_app_completion(void)",
+            "static void defer_app_completion(void)",
             "void uf2_write_session_reset(void)",
+            "void uf2_write_session_close(void)",
             "__attribute__((noinline)) static void finish_msc_command(void)",
+            "void tud_msc_command_begin_cb(uint8_t lun, uint8_t const scsi_cmd[16])",
             "void tud_msc_command_complete_cb(uint8_t lun, uint8_t const scsi_cmd[16])",
             "void tud_msc_reset_cb(void)",
             "void tud_msc_scsi_complete_cb(uint8_t lun, uint8_t const scsi_cmd[16])",
@@ -194,14 +308,10 @@ static uint8_t const eject[16] = {SCSI_CMD_START_STOP_UNIT};
 static uint8_t const sync_cache[16] = {0x35};
 static void reset_state(void) {
   uf2_write_session_reset();
-  exits = completions = discards = 0;
+  exits = completions = discards = partial_ejects = 0;
 }
 int main(void) {
-#ifdef UF2_EXIT_ON_EJECT
   unsigned const expected_exits = 1;
-#else
-  unsigned const expected_exits = 0;
-#endif
   reset_state();
   _wr_state.appValidated = true;
   _app_completion_pending = true;
@@ -292,7 +402,51 @@ int main(void) {
   _wr_state.updateKind = UF2_UPDATE_KIND_BOOTLOADER;
   tud_msc_start_stop_cb(0, 0, false, true);
   tud_msc_scsi_complete_cb(0, eject);
-  assert(discards == 1 && completions == 0 && exits == expected_exits);
+  assert(discards == 1 && completions == 0 && exits == 0 && partial_ejects == 1);
+
+  const uint8_t commands[][16] = {{0x28}, {0x2a}, {0x12}, {0}, {0x35}};
+  for (unsigned i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+    reset_state();
+    now = UINT32_MAX - 500; // Cross the monotonic millisecond wrap.
+    _wr_state.appValidated = true;
+    defer_app_completion();
+    now += 999;
+    uf2_poll_app_completion();
+    assert(completions == 0);
+    // READ10, WRITE10, INQUIRY, TUR, and cache sync all span the deadline.
+    tud_msc_command_begin_cb(0, commands[i]);
+    now += 3500;
+    uf2_poll_app_completion();
+    assert(_app_completion_pending && completions == 0);
+    if (i == 0) tud_msc_reset_cb(); // Abandoned before CSW.
+    else tud_msc_command_complete_cb(0, commands[i]);
+    now += 999;
+    uf2_poll_app_completion();
+    assert(_app_completion_pending && completions == 0);
+    ++now;
+    uf2_poll_app_completion();
+    uf2_poll_app_completion(); // A second poll cannot replay activation.
+    assert(!_app_completion_pending && completions == 1);
+  }
+
+  reset_state();
+  _wr_state.appValidated = true;
+  defer_app_completion();
+  uf2_write_session_close();
+  assert(completions == 1 && !_app_completion_pending);
+  reset_state();
+  defer_app_completion();
+  _wr_state.aborted = true;
+  uf2_write_session_close();
+  uf2_poll_app_completion();
+  assert(completions == 0 && !_app_completion_pending);
+  reset_state();
+  _wr_state.appValidated = true;
+  defer_app_completion();
+  uf2_write_session_reset();
+  now += 1000;
+  uf2_poll_app_completion();
+  assert(completions == 0 && !_app_completion_pending);
   return 0;
 }
 '''

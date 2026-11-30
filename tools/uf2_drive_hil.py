@@ -181,6 +181,10 @@ def inspect_application_uf2(
 ) -> Uf2Image:
     if not path.is_file() or path.suffix.lower() != ".uf2":
         raise HilError(f"application is not a readable .uf2 file: {path}")
+    if path.stat().st_size == 0:
+        if path.name.casefold() == "current.uf2":
+            raise HilError("CURRENT.UF2 is an empty drive marker. Supply the application UF2 to install.")
+        raise HilError("application UF2 is empty")
     actual_digest = sha256_file(path)
     expected_digest = expected_sha256.strip().lower()
     if re.fullmatch(r"[0-9a-f]{64}", expected_digest) is None:
@@ -192,7 +196,7 @@ def inspect_application_uf2(
         )
     data = path.read_bytes()
     if not data or len(data) % UF2_BLOCK_SIZE:
-        raise HilError("application UF2 size is not a nonzero multiple of 512")
+        raise HilError("application UF2 size must be a multiple of 512")
 
     block_numbers: set[int] = set()
     expected_blocks: int | None = None
@@ -539,8 +543,11 @@ def copy_and_sync(
     timeout: float,
     executor: Callable[..., CommandResult] = run_command,
 ) -> tuple[CommandResult, CommandResult]:
+    # A valid application saved from an older board can have the same name
+    # as the destination drive's read-only entry. Copy it as a new file.
+    destination = "UPDATE.UF2" if application.name.casefold() == "current.uf2" else application.name
     copy_result = executor(
-        privileged(["cp", "--", str(application), f"{mountpoint}/{application.name}"]),
+        privileged(["cp", "--", str(application), f"{mountpoint}/{destination}"]),
         timeout=timeout,
     )
     sync_result = executor(
@@ -752,11 +759,11 @@ def verify_application_reply(
                 )
         except HilError as error:
             last = CommandResult(-1, str(error), 0.0)
-        if expected_reply in last.output:
+        if last.returncode == 0 and expected_reply in last.output:
             return last
         time.sleep(0.5)
     raise HilError(
-        f"application reply did not contain {expected_reply!r}:\n{last.output}"
+        f"no successful application reply containing {expected_reply!r}:\n{last.output}"
     )
 
 
@@ -806,6 +813,8 @@ def run_hil(
     args: argparse.Namespace, report: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     started = time.monotonic()
+    if not args.expect_before_reply.strip() or not args.expect_reply.strip():
+        raise HilError("supply the expected running application reply for both sides of the update")
     profile = load_board_profile(args.board)
     image = inspect_application_uf2(
         args.application,

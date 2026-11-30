@@ -347,7 +347,7 @@ endif
 SECURE_DFU_TEST := 1
 endif
 
-# Secure-only BLE qualification (CDC/UF2 retain their existing protocols).
+# Secure and Legacy BLE DFU qualification.
 ifeq ($(SECURE_DFU_TEST),1)
 ifneq ($(MOTA_BOOTLOADER_TEST_BUILD),1)
 $(error SECURE_DFU_TEST requires MOTA_BOOTLOADER_TEST_BUILD=1)
@@ -358,21 +358,40 @@ endif
 ifneq ($(MCU_SUB_VARIANT),nrf52840)
 $(error SECURE_DFU_TEST requires nrf52840)
 endif
-ifneq ($(filter 1,$(SIGNED_FW) $(DUALBANK_FW) $(RECOVERY_ALLOW_ALL_BOARDS)),)
-$(error SECURE_DFU_TEST requires unsigned single-bank firmware)
+ifneq ($(filter 1,$(DUALBANK_FW) $(RECOVERY_ALLOW_ALL_BOARDS)),)
+$(error SECURE_DFU_TEST requires single-bank firmware outside the recovery profile)
+endif
+ifneq ($(DEBUG),1)
+OTAFIX_PACKED_CODE := 1
+LD_FILE = linker/nrf52840_packed.ld
+C_SRC += src/packed_boot.c src/boards/rak_oled.c lib/tinf/tinflate.c
+IPATH += lib/tinf
+CFLAGS += -DOTAFIX_PACKED_CODE=1
+else ifeq ($(SIGNED_FW)$(FORCE_UF2),11)
+$(error Signed BLE DFU with UF2 requires the standard flash layout)
 endif
 SECURE_DFU_HW_VERSION := $(shell $(PYTHON) tools/secure_dfu_target.py $(BOARD) --hw-version)
 ifeq ($(strip $(SECURE_DFU_HW_VERSION)),)
 $(error Cannot derive Secure DFU target identity)
 endif
-CFLAGS += -DSECURE_DFU_TEST=1 -DSECURE_DFU_HW_VERSION=$(SECURE_DFU_HW_VERSION)
+CFLAGS += -DSECURE_DFU_TEST=1 -DHCI_DFU_RECEIVE_ONLY=1 -DSECURE_DFU_HW_VERSION=$(SECURE_DFU_HW_VERSION)
 C_SRC += src/secure_dfu.c src/secure_dfu_ble.c
+else ifneq ($(filter heltec_mesh_tower_v2_sdcard wiscore_rak4631_auto,$(BOARD)),)
+ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
+CFLAGS += -DHCI_DFU_RECEIVE_ONLY=1
+endif
+endif
+
+ifeq ($(DFU_HEADLESS),1)
+CFLAGS += -DDFU_HEADLESS=1
+endif
+ifeq ($(DFU_COMPACT_UI),1)
+CFLAGS += -DDFU_COMPACT_UI=1
 endif
 
 # if using a signed firmware
 ifeq ($(SIGNED_FW), 1)
 C_SRC += \
-  $(TCRYPT_PATH)/source/sha256.c \
   $(TCRYPT_PATH)/source/ecc.c \
   $(TCRYPT_PATH)/source/ecc_dsa.c \
   $(TCRYPT_PATH)/source/utils.c
@@ -648,11 +667,23 @@ endif
 ifneq ($(filter $(BOARD),heltec_mesh_tower_v2_sdcard wiscore_rak3401_auto),)
 CFLAGS += -fno-code-hoisting -fno-tree-dominator-opts -fno-tree-tail-merge
 endif
+ifeq ($(BOARD):$(SECURE_DFU_TEST),heltec_mesh_tower_v2_sdcard:1)
+ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
+# Secure DFU with populated USB information files on the dual-storage MeshTower.
+CFLAGS += -DOTAFIX_SHARED_DELAY=1 -fno-if-conversion -mbranch-cost=2
+endif
+endif
 ifneq ($(call mota_feature_flag,MOTA_RAK_SD_STORE),)
 CFLAGS += -fno-schedule-insns -fno-schedule-insns2 -fno-code-hoisting \
   -fno-tree-ter -fno-tree-dominator-opts -fno-tree-tail-merge \
   -fno-optimize-sibling-calls -fno-if-conversion -mbranch-cost=3 \
   -fno-tree-loop-im -fearly-inlining -fno-move-loop-invariants
+endif
+ifeq ($(BOARD):$(SECURE_DFU_TEST),wiscore_rak4631_auto:1)
+ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
+# Unsigned Secure DFU with populated USB information files on the three-backend RAK4631.
+CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
+endif
 endif
 
 LDFLAGS += \
@@ -710,6 +741,8 @@ MOTA_APP_BASE=$(MOTA_APP_BASE)
 MOTA_RAM_ARENA_SIZE=$(MOTA_RAM_ARENA_SIZE)
 SIGNED_FW=$(SIGNED_FW)
 SECURE_DFU_TEST=$(SECURE_DFU_TEST)
+DFU_HEADLESS=$(DFU_HEADLESS)
+DFU_COMPACT_UI=$(DFU_COMPACT_UI)
 SIGNED_FW_QX=$(SIGNED_FW_QX)
 SIGNED_FW_QY=$(SIGNED_FW_QY)
 DUALBANK_FW=$(DUALBANK_FW)
@@ -820,6 +853,12 @@ linkermap: $(BUILD)/$(OUT_NAME).out
 	@linkermap -v $<.map
 
 # Create objects from C SRC files
+ifeq ($(OTAFIX_PACKED_CODE),1)
+$(OBJECT_BUILD)/src/packed_boot.o: private CFLAGS += -mno-unaligned-access
+$(OBJECT_BUILD)/lib/tinf/tinflate.o: private CFLAGS += -Wno-sign-compare -DNDEBUG -fno-lto -mno-unaligned-access
+$(BUILD)/$(OUT_NAME).out: tools/pack_boot_code.py tools/requirements-packed.txt
+.DELETE_ON_ERROR:
+endif
 $(OBJECT_BUILD)/%.o: %.c $(PROFILE_STAMP)
 	@echo CC $(notdir $<)
 	@$(MKDIR) "$(dir $@)"
@@ -832,9 +871,12 @@ $(OBJECT_BUILD)/%.o: %.S $(PROFILE_STAMP)
 	@$(CC) -x assembler-with-cpp $(ASFLAGS) $(INC_PATHS) -MMD -MP -MF $(@:.o=.d) -c -o $@ $<
 
 # Link
-$(BUILD)/$(OUT_NAME).out: $(PROFILE_STAMP) $(OBJECTS) $(LD_FILE) | $(BUILD)
+$(BUILD)/$(OUT_NAME).out: $(PROFILE_STAMP) $(OBJECTS) $(LD_FILE) linker/nrf_common.ld linker/nrf52840_layout.ld | $(BUILD)
 	@echo LD $(notdir $@)
 	@$(CC) -o $@ $(LDFLAGS) $(OBJECTS) -Wl,--start-group $(LIBS) -Wl,--end-group
+ifeq ($(OTAFIX_PACKED_CODE),1)
+	@$(PYTHON) tools/pack_boot_code.py $@ $(OBJCOPY)
+endif
 	@$(SIZE) $@
 
 #------------------- Binary generator -------------------

@@ -25,9 +25,12 @@ boundaries, and exercises every watchdog channel mask with a register stub.
 The existing apply/readback suites separately check live flash versus staging.
 
 `uf2_volume_test` compiles production `ghostfat.c` with T-Echo Lite's board
-identity and host flash shims. It verifies the zero-byte INFO/INDEX entries,
-both FAT copies, every CURRENT.UF2 block, cached-write suppression, and a new
-application UF2 transfer. `bootloader_mota_techo_lite_test` exercises the exact
+identity and host flash shims. The volume tests check that `CURRENT.UF2`
+has a zero length and no starting cluster, both FAT copies agree, and raw
+reads of every free sector return zero. Standard volumes also check the
+contents of `INFO_UF2.TXT` and `INDEX.HTM`. Compact volumes check their
+two empty markers. The signed profile exposes CDC, with a UF2 drive only
+when explicitly enabled. `bootloader_mota_techo_lite_test` exercises the exact
 T-Echo Lite identity through the bootloader-update failure-mode suite. These
 are host tests, not a replacement for the physical USB gate below.
 
@@ -194,9 +197,8 @@ The UF2 write-state test verifies that the bootloader atomically clears the
 application-valid settings word before erasing any out-of-order target page,
 that different UF2 block numbers cannot alias one flash destination, and that
 completion requires contiguous application coverage plus valid vectors. It
-also keeps application-family UF2 writes out of the SoftDevice: pre-application
-blocks are accepted only when they byte-match installed flash, preserving a
-copied `CURRENT.UF2` without permitting an implicit SoftDevice migration.
+also checks that pre-application blocks in an imported application UF2
+byte-match the installed SoftDevice before the writer accepts them.
 This keeps an interrupted image unbootable even while its vector page is still
 intact. Hardware A/B testing showed that OTAFIX 2.4.3's partial-NVMC application
 erase could disconnect a XIAO nRF52840 on its first UF2 sector, while OTAFIX
@@ -230,10 +232,10 @@ disabled. This is a deterministic regression guard, not an electrical model
 of the nRF52840 USB and NVMC peripherals; the mounted-drive HIL gate remains
 the proof that the real host/device path works.
 
-The synthetic physical `CURRENT.UF2` extent is pinned read-only at its first,
-middle, and last sectors, including malformed or changed host data and a
-multi-sector write crossing its tail. A saved `CURRENT.UF2` copied to clusters
-beyond that extent remains a normal application transfer.
+The production volume test copies a new application to a sector that older
+bootloaders used for the firmware export. It checks the programmed bytes,
+accepts a matching retransmission, and rejects a conflicting block before it can
+overwrite flash. A raw USB read of the same sector still returns zero.
 
 The hardware lineage has two distinct first-sector failures. Released OTAFIX
 2.4.3 (`243b061`) introduced the unsafe 2 ms partial-NVMC erase path; exact
@@ -297,6 +299,13 @@ descriptor regression verifies that CDC-only enumeration safely shortens the
 shared CDC+MSC descriptor prefix and preserves the existing uppercase chip-ID
 serial encoding; sharing that prefix keeps the hardened dual-bank image inside
 the fixed bootloader envelope.
+
+`dual_ble_dfu_test.py` registers the production Legacy and Secure services
+on one simulated BLE device. It checks the advertised UUIDs, name, Legacy
+replies, Secure resume, and rejection of writes from a competing protocol.
+It also runs the signed single-bank receiver through erase completion and
+DATA for each protocol. A CRC-only Legacy INIT and a bad P-256 signature
+must leave the erase count at zero.
 
 Signed Legacy BLE DFU builds acknowledge a validated START without erasing
 flash, authenticate the complete INIT packet, and only then enter flash
@@ -372,6 +381,8 @@ profiles, keeps
 `-fipa-pta` size flags. It also prevents restoration of the obsolete global
 `-fno-ipa-modref` workaround now that every bundled Nordic SVC wrapper carries
 its own `noipa` and memory barriers.
+The unsigned RAK4631 Auto Secure DFU qualification with populated UF2 information files
+uses this flag only for size. The tests check the scope in both build systems.
 
 The historical field-kit regression guards the pinned radio versions, target
 identity, capabilities, UF2/DFU consistency, and provenance for old releases.
@@ -383,10 +394,8 @@ The all-board helper regression keeps each board in an isolated build
 directory and resolves the exact current `OUT_NAME`; an older versioned `.out`
 left beside it can neither cause a false failure nor be reported as the current
 result. CI's board matrix remains the permanent compile/link envelope check for
-every curated target. The UF2 source guard also pins compact, label-only
-recovery volumes on internal, QSPI, and microSD self-update targets. Those
-targets still accept raw UF2 writes, while ordinary targets retain
-`INFO_UF2.TXT`, `INDEX.HTM`, and synthetic `CURRENT.UF2`.
+every curated target. The volume tests also exercise application and bootloader
+UF2 writes with populated information files and with compact markers.
 
 The BLE-connection-policy regression keeps connection-parameter ownership with
 the central and forbids a fatal CONNECTED-time GAP update. It requires both

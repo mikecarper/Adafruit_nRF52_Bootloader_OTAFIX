@@ -328,8 +328,9 @@ image. Compatible MeshCore firmware
 defaults SD on; set sdcard off followed by reboot disables card use and selects
 internal staging. Never cross-flash a .mota based only on the shared target ID.
 
-The USB drive exposes working CURRENT.UF2 readback, populated INFO_UF2.TXT
-with version/board/SoftDevice information, and a working INDEX.HTM redirect.
+For USB recovery, copy the board's UF2 onto the drive as a new file.
+A zero-byte CURRENT.UF2 is a drive marker. On builds with populated USB
+information files, INFO_UF2.TXT identifies the bootloader, board and SoftDevice.
 USB flashing and Legacy BLE DFU remain available.
 
 New QSPI profiles need a compatible MeshCore application and a locally

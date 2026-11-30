@@ -1,5 +1,7 @@
 """Every curated board's Secure package identity and SoftDevice layout agree."""
 import ctypes
+import hashlib
+import json
 from pathlib import Path
 import re
 import struct
@@ -56,7 +58,6 @@ class Targets(unittest.TestCase):
                 result = subprocess.run([sys.executable, str(ROOT/'tools/generate_secure_dfu_test.py'),
                                          '--board', board, '--application', str(binary), '--output', str(archive)],
                                         text=True, capture_output=True, check=True)
-                import json
                 metadata = json.loads(result.stdout)
                 self.assertEqual(metadata['board'], board)
                 self.assertEqual(package(archive, metadata['zip_sha256'], board),
@@ -66,13 +67,56 @@ class Targets(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package(archive, metadata['zip_sha256'], 'heltec_t114')
 
+    def test_signed_rak_package_requires_exact_board_image_and_public_key(self):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        board = 'wiscore_rak4631_auto'
+        profile = target(board)
+        image = struct.pack('<II', 0x20030000, profile['app_base'] + 9) + bytes(248)
+        key = ec.generate_private_key(ec.SECP256R1())
+        dat = init_packet(image, **profile, signing_key=key)
+        valid_key = key.public_key()
+        other_key = ec.generate_private_key(ec.SECP256R1()).public_key()
+        other_curve = ec.generate_private_key(ec.SECP384R1()).public_key()
+        manifest = {'manifest': {'application': {'bin_file': 'application.bin', 'dat_file': 'application.dat'}}}
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / 'signed.zip'
+            pem = Path(tmp) / 'public.pem'
+            for label, firmware, metadata, selected_board, public in (
+                ('valid', image, dat, board, valid_key),
+                ('wrong board', image, dat, 'wiscore_rak4631_board', valid_key),
+                ('changed application', image[:-1] + b'\x01', dat, board, valid_key),
+                ('invalid signature', image, dat[:-1] + bytes([dat[-1] ^ 1]), board, valid_key),
+                ('trailing metadata', image, dat + b'\x00', board, valid_key),
+                ('unsigned', image, init_packet(image, **profile), board, valid_key),
+                ('wrong public key', image, dat, board, other_key),
+                ('wrong curve', image, dat, board, other_curve),
+            ):
+                with self.subTest(label=label):
+                    pem.write_bytes(public.public_bytes(serialization.Encoding.PEM,
+                                                        serialization.PublicFormat.SubjectPublicKeyInfo))
+                    with zipfile.ZipFile(archive, 'w') as z:
+                        z.writestr('application.bin', firmware)
+                        z.writestr('application.dat', metadata)
+                        z.writestr('manifest.json', json.dumps(manifest))
+                    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                    if label == 'valid':
+                        self.assertEqual(package(archive, digest, selected_board, public_key=pem), (image, dat))
+                        with self.assertRaises(ValueError):
+                            package(archive, digest, selected_board)
+                    else:
+                        with self.assertRaises(ValueError):
+                            package(archive, digest, selected_board, public_key=pem)
+
     def test_build_rejects_non_test_or_unsupported_profiles(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for label, flags in (
-                ('no-version', []),
-                ('signed', ['-DSIGNED_FW=ON']),
-                ('dualbank', ['-DDUALBANK_FW=ON']),
-                ('recovery', ['-DRECOVERY_ALLOW_ALL_BOARDS=ON']),
+            for label, flags, message in (
+                ('no-version', [], 'SECURE_DFU_TEST requires single-bank'),
+                ('no-key', ['-DSIGNED_FW=ON'], 'SIGNED_FW requires SIGNED_FW_QX and SIGNED_FW_QY'),
+                ('signed-uf2-no-key', ['-DSIGNED_FW=ON', '-DFORCE_UF2=ON'], 'SIGNED_FW requires SIGNED_FW_QX and SIGNED_FW_QY'),
+                ('dualbank', ['-DDUALBANK_FW=ON'], 'SECURE_DFU_TEST requires single-bank'),
+                ('recovery', ['-DRECOVERY_ALLOW_ALL_BOARDS=ON'], 'SECURE_DFU_TEST requires single-bank'),
             ):
                 options = [] if label == 'no-version' else [
                     '-DMOTA_BOOTLOADER_TEST_BUILD=ON', '-DMOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=0x02040709']
@@ -80,7 +124,7 @@ class Targets(unittest.TestCase):
                                          '-DBOARD=heltec_t096', '-DSECURE_DFU_TEST=ON', *options, *flags],
                                         text=True, capture_output=True)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn('SECURE_DFU_TEST requires unsigned single-bank', result.stdout+result.stderr)
+                self.assertIn(message, result.stdout+result.stderr)
 
     def test_real_parser_accepts_own_board_and_rejects_other_board(self):
         # High-bit 32-bit hardware IDs and both SoftDevice generations run through

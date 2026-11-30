@@ -20,6 +20,24 @@ static bool              notifications_enabled;
 static bool              connection_blocked;
 static uint16_t          tx_pending;
 static uint32_t          last_notification_attempt;
+// A client can discover and subscribe to both services. Its first control
+// write selects the receiver, so only that service can operate the flash bank
+// or send notifications in this connection.
+static enum { DFU_UNCLAIMED, DFU_LEGACY, DFU_SECURE } owner;
+
+bool secure_dfu_ble_claim_legacy(void) {
+  if (owner == DFU_SECURE) return false;
+  owner = DFU_LEGACY;
+  return true;
+}
+
+bool secure_dfu_ble_legacy_active(void) {
+  return owner == DFU_LEGACY;
+}
+
+bool secure_dfu_ble_has_session(void) {
+  return session.command_size != 0 && !session.failed;
+}
 
 static void flash_callback(uint32_t packet, uint32_t result, uint8_t *data) {
   (void)packet;
@@ -61,6 +79,9 @@ void secure_dfu_activity(void) {
 }
 
 bool secure_dfu_begin(const secure_dfu_image_t *image) {
+  // All prior commands were RAM-only. Take over the bank callback only once
+  // the Secure receiver has checked the init command and owns this transfer.
+  dfu_register_callback(flash_callback);
   flash_done = false;
   dfu_secure_connection_policy(true);
   uint32_t result = dfu_secure_start(image->size, image->sha256);
@@ -173,7 +194,7 @@ static uint32_t characteristic(ble_dfu_t *service, uint16_t uuid, bool control) 
 uint32_t secure_dfu_ble_init(ble_dfu_t *service) {
   secure_dfu_init(&session);
   connection_blocked = true;
-  dfu_register_callback(flash_callback);
+  owner = DFU_UNCLAIMED;
   service->conn_handle     = BLE_CONN_HANDLE_INVALID;
   const ble_uuid128_t base = {
     {0x50, 0xEA, 0xDA, 0x30, 0x88, 0x83, 0xB8, 0x9F, 0x60, 0x4F, 0x15, 0xF3, 0, 0, 0xC9, 0x8E}};
@@ -190,16 +211,16 @@ uint32_t secure_dfu_ble_init(ble_dfu_t *service) {
   if (err != NRF_SUCCESS) {
     return err;
   }
-  err = characteristic(service, 2, false);
-  // Common DIS/cache logic expects the last DFU value handle in this member.
-  service->dfu_rev_handles.value_handle = service->dfu_pkt_handles.value_handle;
-  return err;
+  return characteristic(service, 2, false);
 }
 
 __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_t *event) {
   switch (event->header.evt_id) {
     case BLE_GAP_EVT_CONNECTED:
       service->conn_handle = event->evt.gap_evt.conn_handle;
+      // A partially received command or data object is resumable. A failed
+      // flash transaction also keeps ownership until the bootloader resets.
+      owner = session.command_size ? DFU_SECURE : DFU_UNCLAIMED;
       clear_receipts();
       connection_blocked = false;
       session.prn_count  = 0;
@@ -245,6 +266,10 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       if (w->offset != 0 || (w->op != BLE_GATTS_OP_WRITE_REQ && w->op != BLE_GATTS_OP_WRITE_CMD)) {
         break;
       }
+      if (owner == DFU_LEGACY || !w->len || (!control && owner != DFU_SECURE)) {
+        break;
+      }
+      owner = DFU_SECURE;
       if (queue_count == 8) {
         // Never consume bytes or erase flash when their required receipt cannot
         // be queued. A compliant PRN-limited sender cannot fill this queue.

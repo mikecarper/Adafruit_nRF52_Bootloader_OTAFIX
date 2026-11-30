@@ -113,12 +113,11 @@ void usb_init(bool cdc_only) {
 
   usb_desc_init(cdc_only);
 #if CFG_TUD_MSC
-  uf2_init();
-  uf2_write_session_init();
+  uf2_write_session_reset();
 #endif
   tusb_init();
 
-  #ifdef DISPLAY_PIN_SCK
+  #ifdef DFU_HAS_DISPLAY
   board_display_init();
   screen_draw_drag();
   #endif
@@ -153,6 +152,9 @@ void usb_teardown(void) {
 // tinyusb callbacks
 //--------------------------------------------------------------------+
 void tud_mount_cb(void) {
+#ifdef DFU_WAIT_SCREEN
+  board_display_backlight(false);
+#endif
 #if CFG_TUD_MSC
   // A configured/remounted USB volume is an explicit boundary between UF2
   // copies. Do not infer new sessions from ordinary FAT/SCSI traffic.
@@ -163,6 +165,9 @@ void tud_mount_cb(void) {
 }
 
 void tud_umount_cb(void) {
+#ifdef DFU_WAIT_SCREEN
+  board_display_backlight(true);
+#endif
 #if CFG_TUD_MSC
   // A fully received application is safe to commit when the host physically
   // disconnects. Incomplete or malformed sessions are still discarded.

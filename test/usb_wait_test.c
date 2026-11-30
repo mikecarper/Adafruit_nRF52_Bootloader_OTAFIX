@@ -21,6 +21,13 @@ bool usb_wait_vbus_present(void) {
   return now_ms >= vbus_arrive_at_ms && now_ms < remove_vbus_at_ms;
 }
 
+uint32_t board_millis(void) { return now_ms; }
+
+bool usb_wait_ble_vbus(bool *present) {
+  *present = usb_wait_vbus_present();
+  return true;
+}
+
 void usb_wait_task(void) {
   task_calls++;
 }
@@ -158,7 +165,46 @@ int main(void) {
   vbus_arrive_at_ms = DFU_USB_VBUS_SETTLE_MS + 1u;
   mounted = usb_wait_for_mount(DFU_USB_ENUMERATION_TIMEOUT_MS);
   failures += expect(!mounted && now_ms == DFU_USB_VBUS_SETTLE_MS,
-                     "a later cable connection needs a fresh DFU entry");
+                     "a cable arriving after the initial probe is handled by the BLE monitor");
+  printf("%s\n", failures == before ? "PASS" : "FAIL");
+
+  printf("[13] insertion during BLE startup is debounced and consumed once: ");
+  before = failures;
+  ++now_ms; // Cable appeared just after the no-image probe returned.
+  usb_wait_watch_insert(true);
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "one high sample must not start USB");
+  now_ms += 32;
+  failures += expect(usb_wait_inserted(), "stable late cable must start a new probe");
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "held VBUS must not trigger repeated resets");
+  printf("%s\n", failures == before ? "PASS" : "FAIL");
+
+  printf("[14] a charger cannot re-trigger until a stable unplug and replug: ");
+  before = failures;
+  reset_probe(UINT32_MAX, UINT32_MAX);
+  usb_wait_for_mount(128);
+  usb_wait_watch_insert(true);
+  now_ms += 64;
+  failures += expect(!usb_wait_inserted(), "the charger was already probed");
+  vbus_arrive_at_ms = UINT32_MAX;
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "single low sample");
+  vbus_arrive_at_ms = 0;
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "contact bounce");
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "a bouncing cable must not re-arm");
+  vbus_arrive_at_ms = UINT32_MAX;
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "first low sample");
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "a stable unplug only re-arms");
+  vbus_arrive_at_ms = 0;
+  now_ms += 32;
+  failures += expect(!usb_wait_inserted(), "first new high sample");
+  now_ms += 32;
+  failures += expect(usb_wait_inserted(), "a fresh cable should start recovery");
   printf("%s\n", failures == before ? "PASS" : "FAIL");
 
   printf("\n%s (%d failure%s)\n", failures ? "SUITE FAILED" : "SUITE PASSED", failures,

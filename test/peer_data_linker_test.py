@@ -15,8 +15,18 @@ LINKERS = [
         "nrf52833_debug.ld",
         "nrf52840.ld",
         "nrf52840_debug.ld",
+        "nrf52840_packed.ld",
     )
 ]
+
+
+def read_linker(path):
+    return re.sub(
+        r'^[ \t]*INCLUDE[ \t]+"?([\w.-]+)"?[ \t]*$',
+        lambda match: read_linker(path.parent / match[1]),
+        path.read_text(),
+        flags=re.MULTILINE,
+    )
 
 
 class PeerDataLinkerTest(unittest.TestCase):
@@ -33,7 +43,7 @@ class PeerDataLinkerTest(unittest.TestCase):
     def test_every_nrf52_linker_pins_the_writer_abi(self):
         for path in LINKERS:
             with self.subTest(linker=path.name):
-                text = path.read_text()
+                text = read_linker(path)
                 region = re.search(
                     r"NOINIT\s*\([^)]*\)\s*:\s*ORIGIN\s*=\s*(0x[0-9A-Fa-f]+)\s*,\s*LENGTH\s*=\s*(0x[0-9A-Fa-f]+)",
                     text,

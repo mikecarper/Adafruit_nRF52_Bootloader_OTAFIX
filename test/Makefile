@@ -234,9 +234,9 @@ dfu_init_bounds_test: dfu_init_bounds_test.c $(SRC)/dfu_init.c
 		dfu_init_bounds_test.c $(SRC)/dfu_init.c -o $@
 
 dfu_init_signed_bounds_test: dfu_init_bounds_test.c dfu_init_signed_under_test.c \
-                             $(SRC)/dfu_init.c
+                             $(SRC)/dfu_init.c $(SRC)/sha256.c
 	$(CC) $(CFLAGS) $(DFU_INIT_HOST_WARNINGS) -DSIGNED_FW $(DFU_INIT_FLAGS) $(DFU_INIT_INC) \
-		dfu_init_bounds_test.c dfu_init_signed_under_test.c -o $@
+		dfu_init_bounds_test.c dfu_init_signed_under_test.c $(SRC)/sha256.c -o $@
 
 qspi_alignment_test: qspi_alignment_test.c $(SRC)/ota_qspi_alignment.h
 	$(CC) $(CFLAGS) -I $(SRC) qspi_alignment_test.c -o $@
@@ -251,12 +251,15 @@ dfu_timeout_test: dfu_timeout_test.c $(SRC)/dfu_timeout.h
 	$(CC) $(CFLAGS) -I $(SRC) dfu_timeout_test.c -o $@
 
 uf2_write_state_test: uf2_write_state_test.c $(SRC)/usb/uf2/uf2_app_flash.h \
-                      $(SRC)/usb/uf2/uf2_transfer_state.h \
-                      $(SRC)/usb/uf2/uf2_current_echo.h
+                      $(SRC)/usb/uf2/uf2_transfer_state.h
 	$(CC) $(CFLAGS) -I $(SRC)/usb/uf2 uf2_write_state_test.c -o $@
 
 uf2_volume_test: UF2_VOLUME_FLAGS = -DMOTA_QSPI_BOOTLOADER_UPDATE
-uf2_volume_test uf2_volume_standard_test: uf2_volume_test.c $(SRC)/usb/uf2/ghostfat.c $(wildcard uf2_stubs/*.h) \
+uf2_volume_empty_test: UF2_VOLUME_FLAGS = -DDFU_COMPACT_UI
+uf2_volume_signed_test: UF2_VOLUME_FLAGS = -DSIGNED_FW -DFORCE_UF2 -DDFU_COMPACT_UI
+uf2_volume_signed_cdc_test: UF2_VOLUME_FLAGS = -DSIGNED_FW
+UF2_VOLUME_TESTS = uf2_volume_test uf2_volume_standard_test uf2_volume_empty_test uf2_volume_signed_test uf2_volume_signed_cdc_test
+$(UF2_VOLUME_TESTS): uf2_volume_test.c $(SRC)/usb/tusb_config.h $(SRC)/usb/uf2/ghostfat.c $(wildcard uf2_stubs/*.h) \
                  $(wildcard $(SRC)/usb/uf2/*.h)
 	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -DNRF52840_XXAA $(UF2_VOLUME_FLAGS) \
 		-I uf2_stubs -I . -I $(SRC) -I $(SRC)/usb/uf2 uf2_volume_test.c -o $@
@@ -334,10 +337,15 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test bootloade
 	python3 lfclk_source_test.py
 	python3 svc_ipa_guard_test.py
 	python3 legacy_dfu_bounds_test.py
+	python3 hci_dfu_wire_test.py
 	python3 secure_dfu_test.py
 	python3 secure_dfu_ble_test.py
+	python3 dual_ble_dfu_test.py
 	python3 secure_dfu_uploader_test.py
+	python3 rak4631_battery_dfu_test.py
+	python3 pack_boot_code_test.py
 	python3 secure_dfu_target_test.py
+	python3 signed_secure_dfu_test.py
 	python3 legacy_ble_dfu_host_test.py
 	python3 signed_legacy_package_test.py
 	python3 usb_descriptor_test.py
@@ -443,6 +451,9 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test bootloade
 	./uf2_write_state_test
 	./uf2_volume_test
 	./uf2_volume_standard_test
+	./uf2_volume_empty_test
+	./uf2_volume_signed_test
+	./uf2_volume_signed_cdc_test
 	@echo
 	./bootloader_settings_guard_test
 	@echo
@@ -471,7 +482,7 @@ clean:
 	rm -f bootloader_mota_rak_auto_3401_test bootloader_mota_rak_auto_4631_test
 	rm -f bootloader_mota_rak_recovery_3401_test bootloader_mota_rak_recovery_4631_test
 	rm -f rak_auto_apply_4631_test rak_auto_apply_3401_test rak_auto_hybrid_4631_test rak_auto_hybrid_3401_test
-	rm -f uf2_volume_test uf2_volume_standard_test
+	rm -f $(UF2_VOLUME_TESTS)
 	rm -f bootloader_mota_techo_lite_test
 	rm -f bootloader_mota_qspi_generic_test bootloader_mota_qspi_generic_v7_test
 	rm -f bootloader_image_recovery_test dfu_image_policy_recovery_test bootloader_mota_recovery_test
@@ -503,7 +514,7 @@ check: bootloader_image_recovery_test dfu_image_policy_recovery_test bootloader_
 check: bootloader_mota_qspi_generic_test bootloader_mota_qspi_generic_v7_test bootloader_mota_techo_lite_test
 check: bootloader_mota_rak_auto_3401_test bootloader_mota_rak_auto_4631_test
 check: bootloader_mota_rak_recovery_3401_test bootloader_mota_rak_recovery_4631_test
-check: uf2_volume_test uf2_volume_standard_test
+check: $(UF2_VOLUME_TESTS)
 check: check-tower-dual
 check: check-prepared-bootloader
 check: rak_auto_apply_4631_test rak_auto_apply_3401_test rak_auto_hybrid_4631_test rak_auto_hybrid_3401_test

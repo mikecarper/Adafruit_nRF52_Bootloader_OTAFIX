@@ -190,10 +190,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--expected-qy", required=True)
     parser.add_argument("--dev-type", required=True, type=lambda value: int(value, 0))
     parser.add_argument("--dev-revision", required=True, type=lambda value: int(value, 0))
-    parser.add_argument("--bootloader", required=True, type=Path)
-    parser.add_argument("--softdevice", required=True, type=Path)
+    parser.add_argument("--application", type=Path)
+    parser.add_argument("--bootloader", type=Path)
+    parser.add_argument("--softdevice", type=Path)
+    parser.add_argument("--sd-req", help="comma-separated compatible SoftDevice FWIDs")
     parser.add_argument("output", type=Path)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.application:
+        if args.bootloader or args.softdevice:
+            parser.error("--application cannot be combined with --bootloader or --softdevice")
+    elif not (args.bootloader and args.softdevice):
+        parser.error("provide --application or both --bootloader and --softdevice")
+    return args
 
 
 def main() -> int:
@@ -202,6 +210,12 @@ def main() -> int:
         qx = parse_public_coordinate(args.expected_qx, "SIGNED_FW_QX")
         qy = parse_public_coordinate(args.expected_qy, "SIGNED_FW_QY")
         key = load_signing_key(args.key_file, qx, qy)
+        if args.application:
+            images = ["--application", str(args.application)]
+        else:
+            images = ["--bootloader", str(args.bootloader), "--softdevice", str(args.softdevice)]
+        if args.sd_req:
+            images.extend(["--sd-req", args.sd_req])
         with tempfile.TemporaryDirectory(prefix="otafix_signed_dfu_") as directory:
             unsigned_zip = Path(directory) / "unsigned.zip"
             subprocess.run(
@@ -215,10 +229,7 @@ def main() -> int:
                     str(args.dev_type),
                     "--dev-revision",
                     str(args.dev_revision),
-                    "--bootloader",
-                    str(args.bootloader),
-                    "--softdevice",
-                    str(args.softdevice),
+                    *images,
                     str(unsigned_zip),
                 ],
                 check=True,

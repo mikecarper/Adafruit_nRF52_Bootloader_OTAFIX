@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared board identity for Secure-only BLE qualification builds/packages.
+"""Shared board identity for the Nordic Secure DFU service and its packages.
 
 This is a compatibility guard, not authentication. Keep the original RAK3401
 lab ID; use the canonical board-name CRC32 for other targets (USB IDs collide).

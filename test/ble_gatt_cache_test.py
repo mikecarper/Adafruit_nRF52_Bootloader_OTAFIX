@@ -184,6 +184,9 @@ static bool m_tear_down_in_progress, m_accum_active;
 static uint16_t m_conn_handle, m_accum_len;
 static unsigned m_direct_adv_cnt;
 static uint32_t m_reported_image_size;
+enum { PKT_TYPE_INVALID };
+static int m_pkt_type;
+static bool m_pkt_rcpt_notif_enabled;
 static unsigned recovery_restarts;
 static __attribute__((unused)) void bootloader_dfu_restart(void) {
     ++recovery_restarts;
@@ -191,6 +194,9 @@ static __attribute__((unused)) void bootloader_dfu_restart(void) {
 static void *mp_final_packet;
 static struct { uint8_t sys_serv_attr[8]; } m_ble_peer_data;
 static struct { uint16_t service_handle; struct { uint16_t value_handle; } dfu_rev_handles; } m_dfu;
+#ifdef SECURE_DFU_TEST
+static struct { struct { uint16_t value_handle; } dfu_pkt_handles; } m_secure_dfu;
+#endif
 static bool dfu_cccd;
 static unsigned sys_calls, usr_calls, indication_calls, attr_fail_flag;
 static uint32_t indication_result;
@@ -204,7 +210,12 @@ static uint32_t sd_ble_gatts_sys_attr_set(uint16_t conn, const uint8_t *data, ui
     return NRF_SUCCESS;
 }
 static uint32_t sd_ble_gatts_service_changed(uint16_t conn, uint16_t first, uint16_t last) {
-    (void)conn; (void)first; (void)last;
+    (void)conn; assert(first == 0x000e);
+#ifdef SECURE_DFU_TEST
+    assert(last == 0x0022);
+#else
+    assert(last == 0x001c);
+#endif
     assert(m_service_attrs_initialized);
     ++indication_calls;
     return indication_result;
@@ -219,6 +230,11 @@ static void link_event(unsigned type) {
 '''
 main = r'''
 int main(void) {
+    m_dfu.service_handle = 0x000e;
+    m_dfu.dfu_rev_handles.value_handle = 0x0015;
+#ifdef SECURE_DFU_TEST
+    m_secure_dfu.dfu_pkt_handles.value_handle = 0x0022;
+#endif
     m_reported_image_size = 0;
     m_ble_peer_data_valid = true;
     indication_result = NRF_ERROR_BUSY;
