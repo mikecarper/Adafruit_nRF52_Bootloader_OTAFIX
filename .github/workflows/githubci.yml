@@ -152,7 +152,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [heltec_t096, heltec_t114]
+        board: [heltec_t096, heltec_t114, lilygo_techo_lite]
     env:
       OTAFIX_REQUIRE_DFU_EMULATOR: '1'
     steps:
@@ -233,6 +233,12 @@ jobs:
             -DSIGNED_FW=ON -DSIGNED_FW_QX="$QX" -DSIGNED_FW_QY="$QY" \
             -DDUALBANK_FW=ON "${mota_cmake_args[@]}"
           cmake --build "cmake-build-signed-dualbank-$board"
+
+      - name: Verify T-Echo Lite packed recovery startup
+        if: ${{ matrix.board == 'lilygo_techo_lite' }}
+        run: |
+          image=cmake-build-recovery-lilygo_techo_lite/R_lilygo_techo_lite_bootloader
+          python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
 
   bootloader-mota:
     if: ${{ (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_build)) && !startsWith(github.ref_name, 'R_') }}

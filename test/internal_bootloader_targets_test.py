@@ -4,11 +4,13 @@ import contextlib
 import importlib.util
 import io
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
 SPEC = importlib.util.spec_from_file_location(
     "check_internal_bootloader_targets", ROOT / "tools/check_internal_bootloader_targets.py")
 checker = importlib.util.module_from_spec(SPEC)
@@ -102,8 +104,9 @@ class InternalBootloaderTargetsTests(unittest.TestCase):
             self.assertIn("1 profiles, 1 unique targets", output)
 
     def test_real_inventory_still_imports_and_validates(self):
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(0, checker.main())
+        self.assertNotIn("NRF_BL_00000000_", output.getvalue())
 
 
 if __name__ == "__main__":

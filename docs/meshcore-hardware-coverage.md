@@ -16,14 +16,15 @@ For exact files and qualification status, use the
 manifest. Dated verification results below retain their historical versions.
 
 Source update 2026-11-11: MeshTracker X1 is supported for the next release,
-following upstream OTAFIX 2.5/2.6.0 X1 support. The current source inventories
-now contain 30 production build profiles, 24 normal profiles / 41 hardware names, 29 recovery profiles and
-eight pending source ports / 11 hardware names. Existing 2.4.12 downloads are
-unchanged. The [X1 profile](meshtracker-x1-qualification.md) remains internal
-staging with S140 7.3.0; this is not a claim of a local physical X1 test.
+following upstream OTAFIX 2.5/2.6.0 X1 support. The
+[X1 profile](meshtracker-x1-qualification.md) uses internal staging with S140 7.3.0.
 This adds bootloader/package support. A matching released internal-staging X1
 application and its LoRa bootloader-update handoff are not enabled by this
 promotion.
+
+The current source inventory has 40 qualification builds, 30 production builds,
+24 normal profiles covering 41 hardware names, 29 recovery profiles, and ten
+pending source ports covering 14 hardware names.
 
 This audit verifies source compatibility and download identity. It does not
 claim that every carrier was physically tested. Sharing an nRF52840 or a
@@ -35,7 +36,7 @@ PlatformIO `board` setting does not establish bootloader compatibility.
 | --- | --- | --- |
 | Ikoka Stick 22/30/33 dBm; Ikoka Nano 22/30/33 dBm; Ikoka Handheld 30 dBm and 096 display | `xiao_nrf52840_ble` | All eight recipes select the Seeed XIAO module and S140 7.3.0. After resolving Arduino pin indices through `g_ADigitalPinMap`, QSPI is P0.21/25/20/24/22/23 and LEDs are P0.26/06/30. Radio PA and display changes do not change those module connections. |
 | SolarXiao 30S / 33S | `xiao_nrf52840_ble` | Both inherit `Xiao_nrf52`; their differences are radio limits and RTC scanning. |
-| WioTrackerL1-1W / WioTrackerL1Eink | `wio_tracker_l1` | Same L1 module, S140 7.3.0, QSPI P0.21/25/20/24/22/23, LED P1.01 and button P0.08. E-Ink uses the original L1 variant. |
+| WioTrackerL1, WioTrackerL1Eink, WioTrackerL1-1W | `wio_tracker_l1` | These boards share S140 7.3.0, QSPI P0.21/25/20/24/22/23, LED P1.01, button P0.08 and bootloader USB ID 2886:1667. |
 
 The ordinary XIAO identity is used for these carriers. A physical XIAO Sense
 module uses the separate Sense bootloader; do not substitute it based only
@@ -45,9 +46,37 @@ Sources: [Ikoka designer](https://github.com/ndoo/ikoka-stick-meshtastic-device)
 [Seeed L1 installation guide](https://wiki.seeedstudio.com/get_started_with_meshtastic_wio_tracker_l1/),
 and [MeshCore board variants](https://github.com/mikecarper/MeshCore/tree/keymindCascade/variants).
 
+### Product variants sharing a bootloader
+
+These product variants use the existing MeshCore hardware keys and bootloader
+filenames. Choose the application firmware for the device and its peripherals.
+
+| Products | MeshCore hardware key | OTAFIX bootloader | Basis |
+| --- | --- | --- | --- |
+| LilyGo T-Echo and T-Echo Plus | `LilyGo_T-Echo` | `lilygo_techo` (`LGTE_DFU`) | LilyGo documents the same pinout and factory bootloader. The Plus keeps the DFU button, LED and six QSPI pins. Its back panel adds sensors, haptics and a buzzer. Physical Plus DFU, application handoff and QSPI update qualification is pending. [LilyGo hardware](https://github.com/Xinyuan-LilyGO/LilyGo-T-Echo#readme), [Plus pin definitions](https://github.com/meshtastic/firmware/blob/develop/variants/nrf52840/t-echo-plus/variant.h) |
+| Original Heltec MeshPocket 5000 and 10000 mAh | `Mesh_pocket` | `heltec_mesh_pocket` (`MESH_POCKET_OTA`) | Both battery capacities use the original board definition and DFU wiring. MeshPocket V2 is a separate hardware design. [Original board definitions](https://github.com/meshtastic/firmware/blob/develop/variants/nrf52840/heltec_mesh_pocket/platformio.ini), [MeshPocket V2](https://wiki.heltec.org/docs/devices/open-source-hardware/nrf52840-series/meshpocket-v2/) |
+| MinewSemi ME25LS01-4Y10TD dev board with or without external e-paper | `Minewsemi_me25ls01` | `minewsemi_mx25le01` (`MX25_DFU`) | Both use the same application layout and DFU button. The e-paper variant adds a separate SPI bus. DFU uses LED status on P1.07. The stock dev board schematic shows D1 on P1.05, which both Meshtastic variants label as a power enable. Factory DFU identity and update tests on the e-paper carrier are pending. [MinewSemi schematic, p. 9](https://store.minewsemi.com/wp-content/uploads/2024/07/Development_Board_MX25LE01_Datasheet_EN.pdf#page=9), [e-paper pin definitions](https://github.com/meshtastic/firmware/blob/develop/variants/nrf52840/ME25LS01-4Y10TD_e-ink/variant.h) |
+| Seeed SenseCAP Solar Node P1 and P1-Pro | `SenseCap_Solar` | `sensecap_solar_p1` (`SCAP_DFU`) | Both use the XIAO nRF52840 Plus controller. The Pro adds a GNSS module and batteries. Seeed specifies a single SenseCAP Solar firmware target. [Seeed hardware comparison](https://wiki.seeedstudio.com/meshtastic_solar_node/), [MeshCore installation](https://wiki.seeedstudio.com/get_started_with_meshcore_solar_node/) |
+
+### Wio Tracker L1 Pro 1W migration
+
+MeshCore's 1W LoRa OTA builds already expect `WTL1_DFU`. Meshtastic tested a
+stock 1W that shipped with the regular `TRACKER L1` bootloader and verified
+that its move to the dedicated `WTLP_DFU` kept the application. Both identities
+use USB ID `2886:1667` and S140 7.3.0. [Meshtastic hardware test](https://github.com/meshtastic/nRF52_Bootloader/pull/66)
+
+For a 1W already on `WTLP_DFU`, use the shared `update-wio_tracker_l1_bootloader-*_mbr.uf2`
+locally over USB. Confirm the DFU drive reports `2886:1667` and S140 7.3.0,
+and save `CURRENT.UF2` when available before installing. Afterward, verify the
+`TRACKER L1` Board-ID and that the original 1W application boots. Use
+`WTL1_DFU` packages for subsequent LoRa bootloader updates. Keep using the
+application build for the exact Tracker model.
+
+OTAFIX still needs a physical 1W migration and QSPI update test.
+
 ## New variants with confirmed need
 
-Eight source ports have `OTAFIX_BOARD_QUALIFICATION_PENDING ON`.
+Ten source ports have `OTAFIX_BOARD_QUALIFICATION_PENDING ON`.
 Qualification CI builds them but production CI, normal release uploads, download
 manifests and signed release bundles exclude them. Recovery release archives
 also exclude pending profiles. Remove
@@ -64,12 +93,20 @@ that marker only after the checks below pass. They remain excluded from
 | `meshtiny` | Manufacturer specifies IS25LP080D and explicitly moves three flash pins away from encoder/buzzer pins. GAT562's flash and second button mappings cannot be reused. | LEDs P1.03/04 active high; side/down buttons P0.09/04; QSPI P0.03/22/27/29/21/02; factory 239A:0029 and `Meshtiny-MT001-Board`; unique `MT001_DFU`. |
 | `thinknode_m8` | V0.3-tested source confirms M1's button is M8's display enable and M1's LED is M8's GPS PPS. | Compile-only draft: no PWM LEDs, button P0.12 active low, QSPI P1.14/15/12/13/P0.07/05; unique `TNM8_DFU`. Factory USB identity is unknown; invalid 0000:0000 fixtures prevent a valid bootloader update identity. |
 | `heltec_mesh_solar` | Conflicting LED/flash BSP definitions cannot be copied safely; author-confirmed watchdog revision needs servicing throughout DFU. | Internal-staging S140 6.1.1 qualification candidate with no LED/QSPI/rail outputs, confirmed button P1.10 and DONE P0.09/1 ms pulse/60-second feed. Preserve factory HT-n5262 239A:0071 with unique `SOLARINT_DFU`; explicit test-mode/version guards. |
+| `heltec_rc52` | Heltec documents the P1.10 active-low button, native USB UF2 entry by double reset and optional T108 display header. | One compile-only `RC52_DFU` internal-staging image checks for the NV3001B ID on display SDA. A matching panel shows USB or BLE DFU, and an absent panel leaves the display rail and backlight off. Stock USB identity, panel readback and physical DFU qualification are pending. [Heltec pin map](https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h) |
+| `thinknode_m4` | The M4 has a bespoke PCB, an active-low P0.04 button, and S140 6.1.1 app layout. Elecrow's published application UF2 starts at `0x26000`. | Compile-only `TNM4_DFU` with internal staging, a zero USB fixture, and no external-flash or rail outputs. External staging needs verified routing for the 2 MB chip. |
 
 Primary references:
 [Watch13 schematic](https://github.com/gat-iot/GAT562-family/blob/main/GAT562%20Mesh%20Watch13%20V1.0%20SCH.pdf),
 [Card factory bootloader and NFC change log](https://github.com/Xinyuan-LilyGO/T-Echo-Card/tree/main/bootloader),
 [T-Impulse Plus factory bootloader](https://github.com/Xinyuan-LilyGO/T-Impulse-Plus/tree/main/bootloader),
 [Muzi manufacturer bootloader](https://github.com/muzi-works/Adafruit_nRF52_Bootloader/tree/master/src/boards/muzi_base).
+
+RC52 and M4 build only with an explicit qualification version. Verify their
+stock USB identity and actual DFU entry before building an image for hardware.
+Their internal-staging candidates exercise the existing internal delta and
+bootloader paths. [Heltec RC52 support](https://github.com/meshcore-dev/MeshCore/pull/3032)
+and [Elecrow M4 firmware](https://github.com/Elecrow-RD/ThinkNode_M4_Power_Bank_LoRa_Device_with_LoRa_Tracker_Function_Powered_By_nRF52840/tree/78f757d324c95a8759f550e06cfe0af2ac0a99f2/factory_firmware).
 
 The follow-up [seven-board pin provenance audit](seven-board-pin-provenance.md)
 records manufacturer references, factory download inspection, git blame,
@@ -149,12 +186,10 @@ and after teardown. Cross-board bootloader packages must be rejected.
 
 ## Other omissions kept explicit
 
-No speculative source variant was added for the following two boards. Their release
-catalog entry has a specific reason instead of silently guessing another board.
+The WM1110 Dev Kit still needs a UART recovery path on nRF52840.
 
 | Hardware | Remaining evidence needed / observed mismatch |
 | --- | --- | --- |
-| ThinkNode M4 | The Meshtastic port author identifies a bespoke PCB rather than M3's module. Manufacturer specifies 2 MB external flash but both application variants omit its routing. Establish that routing, factory bootloader identity and safe rail states before adding a port. |
 | Wio WM1110 | Exact Dev Kit installation is confirmed J-Link/SWD; CH340C UART0 is TX P0.08/RX P0.06. The official blank SES application spans address zero, not an identified Adafruit bootloader layout. Bootloader/SoftDevice identity, UART recovery and NFC configuration remain unresolved; native-USB UF2 reachability is unproven. Tracker 1110/XIAO are not aliases. |
 
 ## Complete released mapping
@@ -179,7 +214,7 @@ catalog entry has a specific reason instead of silently guessing another board.
 | `thinknode_m1` | `ThinkNode_M1` |
 | `thinknode_m3` | `ThinkNode_M3` |
 | `thinknode_m6` | `ThinkNode_M6` |
-| `wio_tracker_l1` | `WioTrackerL1`, `WioTrackerL1-1W`, `WioTrackerL1Eink` |
+| `wio_tracker_l1` | `WioTrackerL1`, `WioTrackerL1Eink`, `WioTrackerL1-1W` |
 | `wiscore_rak3401_auto` | `RAK_3401` |
 | `wiscore_rak4631_auto` | `RAK_4631`, `R1Neo` |
 | `wismesh_tag` | `RAK_WisMesh_Tag` |
@@ -193,6 +228,7 @@ catalog entry has a specific reason instead of silently guessing another board.
 | `heltec_mesh_tower_v2` (retired; local migration only) | `Heltec_tower_v2` |
 | `gat562_mesh_watch13` | `GAT562_Mesh_Watch13` |
 | `heltec_mesh_solar` | `Heltec_mesh_solar` |
+| `heltec_rc52` | `heltec_rc52`, `heltec_rc52_without_display` |
 | `lilygo_t_impulse_plus` | `LilyGo_T_Impulse_Plus` |
 | `lilygo_techo_card` | `LilyGo_T-Echo_Card` |
 | `meshtiny` | `Meshtiny` |

@@ -34,6 +34,11 @@ power-cut checks.
 Firmware pickers can use the release's [exact-board JSON download manifest](docs/bootloader-download-manifest.md)
 for individual bootloader UF2, DFU ZIP and SWD HEX links, sizes and checksums.
 
+To find the bootloader for a model in this source tree, run
+`python3 tools/check_board_coverage.py --product "LilyGo T-Echo Plus"`.
+Models that share hardware resolve to one profile. Use the application
+firmware for the exact device you own.
+
 The [MeshCore hardware coverage audit](docs/meshcore-hardware-coverage.md)
 includes verified XIAO/Ikoka/SolarXiao and Wio L1 carrier aliases. New Watch13,
 T-Echo Card, T-Impulse Plus and Muzi Base source ports build with Make and
@@ -84,10 +89,12 @@ UF2 uses its own board and address checks. For build dependencies and package ch
 see the [DFU guide](docs/secure-dfu-all-boards-test.md).
 
 In development builds with a UF2 drive, copy the board's application or
-bootloader UF2 onto the drive to install it. `CURRENT.UF2` is a zero-byte
-marker. The drive no longer exports the installed firmware for backup.
-Standard builds still identify the board in `INFO_UF2.TXT`. Compact builds
-also leave that file empty. See the [USB recovery qualification](docs/secure-dfu-all-boards-test.md#usb-recovery).
+bootloader UF2 onto the drive to install it. Save `CURRENT.UF2` to back up
+the installed application and SoftDevice. With the same SoftDevice
+installed, copy the backup onto the drive as a new file to restore the
+application. Standard builds populate `INFO_UF2.TXT` and `INDEX.HTM`.
+Compact builds leave INFO empty and omit INDEX. See the
+[USB recovery qualification](docs/secure-dfu-all-boards-test.md#usb-recovery).
 
 ## Development build qualification
 
@@ -619,7 +626,7 @@ candidates are not release artifacts.
 - RAK WisMesh Tag
 - Seeed Studio SenseCAP Card Tracker T1000-E
 - Seeed SenseCAP Solar Node P1
-- Seeed Studio Wio Tracker L1
+- Seeed Studio Wio Tracker L1, L1 E-Ink, and L1 Pro 1W ([1W migration](docs/meshcore-hardware-coverage.md#wio-tracker-l1-pro-1w-migration))
 - Seeed Studio XIAO nRF52840 BLE ([See note](#notes-on-xiao-nrf52840-ble))
 - Seeed Studio XIAO nRF52840 BLE SENSE
 
@@ -653,7 +660,7 @@ update; neither a name nor a shared USB VID/PID alone identifies an exact board.
 | RAK WisMesh Tag | `RTAG_DFU` |
 | Seeed SenseCAP Solar Node P1 | `SCAP_DFU` |
 | Seeed T1000e | `T1KE_DFU` |
-| Seeed WioTracker L1 | `WTL1_DFU` |
+| Seeed Wio Tracker L1, L1 E-Ink, and L1 Pro 1W | `WTL1_DFU` |
 | XIAO NRF52 BLE / SENSE | `XIAO_DFU` |
 
 ---

@@ -24,7 +24,7 @@
 
 #include "boards.h"
 
-#if defined(DISPLAY_PIN_SCK)
+#if defined(DISPLAY_PIN_SCK) && !defined(DISPLAY_CONTROLLER_SSD1681)
 
   #ifdef DFU_WAIT_SCREEN
     #include "dfu_wait_labels.h"
@@ -275,7 +275,7 @@ static void draw_screen(const uint8_t *fb) {
 // lines. This preserves the useful recovery information without an indexed
 // framebuffer, palette or icon decoder in internal-update builds.
 __attribute__((noinline, noclone)) static void draw_dfu(bool ble) {
-    #if defined(SIGNED_FW) && defined(DUALBANK_FW)
+    #if defined(SIGNED_FW) && defined(DUALBANK_FW) && !defined(DISPLAY_CONTROLLER_NV3001B)
   // This optional combination uses the board status LED. Normal releases and
   // signed-only or dual-only builds retain the recovery information.
   (void)ble;

@@ -58,11 +58,16 @@ jobs:
       - id: boards
         working-directory: src/boards
         run: |
-          # M8 has no verified factory USB identity; keep it compile-only.
-          boards=$(ls -d */ | sed 's/\/$//')
-          if [[ "$RECOVERY_PRODUCTION" == "true" ]]; then
-            boards=$(echo "$boards" | grep -v '^thinknode_m8$')
-          fi
+          # Production excludes compile-only fixtures on current and older tags.
+          boards=$(
+            for board in */; do
+              if [[ "$RECOVERY_PRODUCTION" == "true" ]] &&
+                grep -Eq '^#define[[:blank:]]+USB_DESC_VID[[:blank:]]+0x0000[[:space:]]*$' "${board}board.h"; then
+                continue
+              fi
+              printf '%s\n' "${board%/}"
+            done
+          )
           echo "boards=$(echo "$boards" | jq -R -s -c 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
           echo "source_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install ARM GCC for recovery regression
@@ -115,7 +120,11 @@ jobs:
         with:
           release: ${{ steps.compiler.outputs.release }}
       - name: Install packaging tools
-        run: pip3 install adafruit-nrfutil intelhex setuptools
+        run: |
+          pip3 install adafruit-nrfutil intelhex setuptools
+          if [[ -f tools/requirements-packed.txt ]]; then
+            pip3 install -r tools/requirements-packed.txt
+          fi
       - name: Build recovery bridge
         shell: bash
         run: |

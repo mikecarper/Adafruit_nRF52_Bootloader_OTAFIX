@@ -304,9 +304,33 @@ pstorage_busy_test: pstorage_busy_test.c $(PSTORAGE_SRC) $(wildcard pstorage_stu
 ota_rollback_record_test: ota_rollback_record_test.c $(SRC)/ota_rollback_record.h
 	$(CC) $(CFLAGS) $(INC) $< -o $@
 
-check: ota_rollback_record_test
+t114_display_probe_test: DISPLAY_PROBE_BOARD = heltec_t114
+techo_lite_display_probe_test: DISPLAY_PROBE_BOARD = lilygo_techo_lite
+rc52_display_probe_test: DISPLAY_PROBE_BOARD = heltec_rc52
+rc52_display_probe_test: CFLAGS += -DOTAFIX_RC52_COMPILE_ONLY=1
+DISPLAY_PROBE_TESTS = t114_display_probe_test techo_lite_display_probe_test rc52_display_probe_test
+$(DISPLAY_PROBE_TESTS): display_probe_test.c $(SRC)/boards/display_probe.h \
+  $(SRC)/boards/heltec_t114/board.h $(SRC)/boards/lilygo_techo_lite/board.h $(SRC)/boards/heltec_rc52/board.h
+	$(CC) $(CFLAGS) $(INC) -I $(SRC)/boards/$(DISPLAY_PROBE_BOARD) -DOTAFIX_PACKED_CODE=1 $< -o $@
+
+rak_oled_test: rak_oled_test.c $(SRC)/boards/rak_oled.c $(SRC)/boards/oled_twim.h \
+  $(SRC)/boards/wisblock_oled.h $(SRC)/boards/wiscore_rak3401_auto/board.h \
+  $(SRC)/boards/wiscore_rak3401/board.h $(SRC)/dfu_wait_labels.h
+	$(CC) $(CFLAGS) $(INC) -I ../lib/nrfx/hal -I $(SRC)/boards/wiscore_rak3401_auto -DOTAFIX_PACKED_CODE=1 $< -o $@
+
+muzi_superio_test: muzi_superio_test.c $(SRC)/boards/muzi_base/superio_oled.c \
+  $(SRC)/boards/muzi_base/board.h $(SRC)/dfu_wait_labels.h
+	$(CC) $(CFLAGS) $(INC) -I $(SRC)/boards $< -o $@
+
+check: ota_rollback_record_test rak_oled_test muzi_superio_test
+check: $(DISPLAY_PROBE_TESTS)
 check: apply_sim readback_test readback_test_v7 readback_internal_test bootloader_image_test sd_apply_test qspi_apply_test bootloader_mota_test bootloader_mota_internal_test bootloader_mota_sd_test softdevice_fwid_test dfu_init_bounds_test dfu_init_signed_bounds_test qspi_alignment_test qspi_wake_test usb_wait_test dfu_timeout_test uf2_write_state_test bootloader_settings_guard_test dfu_image_policy_test dfu_entry_test peer_data_layout_test peer_data_layout_nrf52_test peer_data_layout_nrf52833_test pstorage_busy_test
 	./ota_rollback_record_test
+	./rak_oled_test
+	./muzi_superio_test
+	./t114_display_probe_test
+	./techo_lite_display_probe_test
+	./rc52_display_probe_test
 	python3 version_derivation_test.py
 	python3 startup_vector_test.py
 	python3 bootloader_write_policy_test.py
@@ -475,7 +499,7 @@ sanitize:
 clean:
 	rm -f bootloader_mota_raw_x1_test bootloader_mota_raw_qspi_test bootloader_mota_raw_sd_test bootloader_mota_raw_only_rak_test
 	rm -f readback_qspi_internal_test
-	rm -f ota_rollback_record_test
+	rm -f ota_rollback_record_test rak_oled_test muzi_superio_test
 	rm -f readback_x1_internal_v7_test bootloader_mota_x1_internal_v7_test
 	rm -f readback_solar_internal_test bootloader_mota_solar_internal_test
 	rm -f tower_dual_sd_test tower_dual_internal_test tower_dual_boot_sd_test tower_dual_boot_internal_test

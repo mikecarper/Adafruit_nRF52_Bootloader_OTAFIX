@@ -2,14 +2,7 @@
 #define _WISCORE_RAK4631_AUTO_H
 
 #include "../wiscore_rak4631_board/board.h"
-
-// Optional 128x64 WisBlock OLED on WB_I2C1, powered by WB_IO2.
-#if defined(OTAFIX_PACKED_CODE) && !defined(DFU_HEADLESS)
-#define DFU_RAK_OLED 1
-#define DISPLAY_PIN_SDA _PINNUM(0, 13)
-#define DISPLAY_PIN_SCL _PINNUM(0, 14)
-#define DISPLAY_VSENSOR_PIN _PINNUM(1, 2)
-#endif
+#include "../wisblock_oled.h"
 
 // RAK15001 Slot C uses the WisBlock SPI bus. A header-wired W25Q16 uses
 // TX1/RX1/IO1 for its bus; both layouts have distinct handoff markers.

@@ -26,6 +26,9 @@ LEGACY_RAK_PROFILES = frozenset((
 # image now that the SD-primary profile supports both storage backends.
 RETIRED_NORMAL_PROFILES = frozenset(("heltec_mesh_tower_v2",))
 
+# These test targets have intentionally invalid factory USB identities.
+COMPILE_ONLY_BOARDS = frozenset(("heltec_rc52", "thinknode_m4", "thinknode_m8"))
+
 
 def source_directories(root: Path) -> tuple[Path, ...]:
     """Ignore empty directories left by Git branch switches, never partial ports."""
@@ -46,6 +49,9 @@ def release_boards(root: Path = Path(__file__).resolve().parents[1] / "src" / "b
     for directory in source_directories(root):
         cmake = (directory / "board.cmake").read_text(encoding="ascii")
         make = (directory / "board.mk").read_text(encoding="ascii")
+        if (directory.name in COMPILE_ONLY_BOARDS and
+                "set(OTAFIX_BOARD_QUALIFICATION_PENDING ON)" not in cmake):
+            raise ValueError(f"{directory.name}: compile-only board requires a pending marker")
         # The reviewed RAK4631 exception keeps the historical adaptive identity
         # and adds SD only through its supplemental runtime capability marker.
         # Source inventory admission is not proof that an older release image
@@ -329,8 +335,9 @@ defaults SD on; set sdcard off followed by reboot disables card use and selects
 internal staging. Never cross-flash a .mota based only on the shared target ID.
 
 For USB recovery, copy the board's UF2 onto the drive as a new file.
-A zero-byte CURRENT.UF2 is a drive marker. On builds with populated USB
-information files, INFO_UF2.TXT identifies the bootloader, board and SoftDevice.
+Save CURRENT.UF2 to back up the installed application and SoftDevice.
+On builds with populated USB information files, INFO_UF2.TXT identifies
+the bootloader, board and SoftDevice.
 For USB and Bluetooth update options, see the README for this release.
 https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/blob/{args.tag}/README.md
 

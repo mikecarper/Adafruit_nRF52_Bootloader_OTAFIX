@@ -119,11 +119,14 @@ bool is_ota(void);
 //--------------------------------------------------------------------+
 // Display
 //--------------------------------------------------------------------+
-#if defined(DISPLAY_PIN_SCK) || defined(DFU_RAK_OLED)
+#if defined(DISPLAY_PIN_SCK) || defined(DFU_RAK_OLED) || defined(DFU_MUZI_SH1107)
 #define DFU_HAS_DISPLAY 1
-void board_display_init(void);
+bool board_display_init(void);
 void board_display_teardown(void);
-#ifdef DISPLAY_PIN_SCK
+#if defined(DISPLAY_PIN_SCK) && defined(DISPLAY_CONTROLLER_SSD1681)
+#define DFU_POLL_DISPLAY 1
+void board_display_poll(void);
+#elif defined(DISPLAY_PIN_SCK)
 void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes);
 #endif
 void screen_draw_drag(void);

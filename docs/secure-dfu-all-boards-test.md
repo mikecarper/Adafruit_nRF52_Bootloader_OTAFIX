@@ -52,17 +52,20 @@ also support Nordic's generated-CRC descriptor and both DFU package formats.
 ## USB recovery
 
 Copy the board's application or bootloader UF2 onto the recovery drive as a
-new file. In every development build with a UF2 drive, `CURRENT.UF2` is a
-zero-byte marker with no allocated clusters. The bootloader no longer exports
-the installed firmware. It still checks incoming UF2 data before activation.
-Standard builds retain populated `INFO_UF2.TXT` and `INDEX.HTM` files and
-use a new FAT serial number to invalidate cached firmware sectors.
+new file. `CURRENT.UF2` is a read-only backup of the installed application
+and SoftDevice. The filesystem records its size when USB starts, using the
+bounded application region if the recorded size is missing or invalid.
+Cached writes to the backup's clusters are ignored. With the same SoftDevice
+installed, copy the backup onto the drive as a new file to restore the
+application. Standard builds populate `INFO_UF2.TXT` and `INDEX.HTM`.
+The restored filesystem uses a new FAT serial number so the host reloads
+the directory and cluster chain.
 
 Set `DFU_COMPACT_UI=ON` in CMake or `DFU_COMPACT_UI=1` in Make for a
-smaller waiting screen and a drive containing just the empty `INFO_UF2.TXT`
-and `CURRENT.UF2` markers. USB serial and drag-and-drop recovery remain available.
+smaller waiting screen and a drive with an empty `INFO_UF2.TXT` and a
+populated `CURRENT.UF2`. USB serial and drag-and-drop recovery remain available.
 
-Before adding both BLE services, removing UF2 firmware export saved 256
+In an earlier sizing trial, removing UF2 firmware export saved 256
 executable flash bytes in each of these builds. Windows CMake and Linux Make
 produced the same totals with both USB information files populated.
 
@@ -73,9 +76,22 @@ produced the same totals with both USB information files populated.
 | Heltec Mesh Tower V2 SD, unsigned Secure | 40,734 | 40,478 | 256 | 306 |
 
 The Heltec T096, T114, and T1 show **USB DFU** or **BLE DFU** while waiting.
-The backlight turns off when the USB host configures the device or a BLE
-client connects. `DFU_HEADLESS=ON` or `DFU_HEADLESS=1` omits the bootloader
-display driver entirely.
+In compact display builds, the backlight turns off when a USB host
+configures the device or a BLE client connects.
+The T114 probes its optional ST7789V2 over the panel's SPI data line and
+turns off panel power when it gets no valid reply. [T114 panel specification](https://resource.heltec.cn/download/Mesh_Node_T114/1.14inch%20LH114T-IF03%20VER%20C.pdf)
+
+The T-Echo Lite detects the optional SSD1681 e-paper panel and refreshes
+the DFU label in the background. Its release builds, including keyed,
+dual-bank, and recovery profiles, pack the bootloader code with a Thumb
+call filter and DEFLATE to fit the display in flash.
+`DFU_HEADLESS=ON` or `DFU_HEADLESS=1` omits the display driver.
+[T-Echo Lite display specification](https://wiki.lilygo.cc/datasheet/GDEM0122T61.pdf)
+
+The RC52 qualification image checks the optional T108 controller ID before
+turning on the backlight. The Muzi Base Uno/Duo qualification image checks for
+the SuperIO SH1107 before enabling its 12 V OLED supply. Each family uses the
+same image with or without the accessory. Physical qualification is pending.
 
 On boards with native USB, plugging a data cable into an unlocked board with
 no bootable application starts USB recovery if Bluetooth DFU is idle. A phone
@@ -162,7 +178,7 @@ python test/packed_startup_test.py --elf _build-rak-packed/bootloader.elf \
   --image _build-rak-packed/bootloader.bin
 ```
 
-The packed RAK4631 Auto build also shows **USB DFU** or **BLE DFU** on an
+The packed RAK3401 Auto and RAK4631 Auto builds show **USB DFU** or **BLE DFU** on an
 optional 128×64 WisBlock I²C OLED. It tries addresses 0x3C and 0x3D, blanks
 the display on connection, and releases the I²C peripheral before application
 startup. A missing or unresponsive screen leaves recovery available.

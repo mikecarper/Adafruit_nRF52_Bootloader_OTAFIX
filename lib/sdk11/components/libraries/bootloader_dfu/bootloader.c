@@ -243,6 +243,9 @@ static void wait_for_events(void)
     // Retry from foreground only; the RTC timer must never invoke flash or
     // owner callbacks from interrupt context.
     pstorage_process();
+#ifdef DFU_POLL_DISPLAY
+    board_display_poll();
+#endif
 #ifdef NRF_USBD
     if (m_update_status == BOOTLOADER_UPDATING) dfu_poll_usb_hotplug();
 #endif

@@ -1,0 +1,13 @@
+set(MCU_VARIANT nrf52840)
+set(SD_VERSION 6.1.1)
+set(DEVICE_NAME TNM4_DFU)
+set(MOTA_INTERNAL_BOOTLOADER_UPDATE ON)
+set(OTAFIX_BOARD_QUALIFICATION_PENDING ON)
+
+if(NOT MOTA_BOOTLOADER_TEST_BUILD)
+  message(FATAL_ERROR "ThinkNode M4 requires an explicit qualification build")
+endif()
+if(NOT DEFINED MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE OR MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE STREQUAL "")
+  message(FATAL_ERROR "ThinkNode M4 requires an explicit test version")
+endif()
+add_compile_definitions(OTAFIX_M4_COMPILE_ONLY=1)

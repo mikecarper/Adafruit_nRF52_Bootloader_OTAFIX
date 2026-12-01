@@ -70,6 +70,11 @@ void USBD_IRQHandler(void) {
 
 //------------- IMPLEMENTATION -------------//
 void usb_init(bool cdc_only) {
+#ifdef DFU_HAS_DISPLAY
+  // Panel reset and power-up can take hundreds of milliseconds. Finish the
+  // synchronous part before asserting the USB pull-up and starting enumeration.
+  if (board_display_init()) screen_draw_drag();
+#endif
   _usb_transport_active = true;
 
   // 0, 1 is reserved for SD
@@ -113,14 +118,10 @@ void usb_init(bool cdc_only) {
 
   usb_desc_init(cdc_only);
 #if CFG_TUD_MSC
+  uf2_init();
   uf2_write_session_reset();
 #endif
   tusb_init();
-
-  #ifdef DFU_HAS_DISPLAY
-  board_display_init();
-  screen_draw_drag();
-  #endif
 }
 
 void usb_teardown(void) {

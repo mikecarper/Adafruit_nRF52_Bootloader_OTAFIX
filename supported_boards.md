@@ -5,7 +5,9 @@ provides 23 normal profiles. Use its
 [exact-board download manifest](docs/bootloader-download-manifest.md) for
 files and checksums. The separate recovery archive contains 28 profiles.
 The source tree additionally supports MeshTracker X1 for the next release:
-24 normal and 29 recovery profiles, with eight source ports still pending.
+24 normal and 29 recovery profiles, with ten source ports still pending.
+The Wio Tracker L1 Pro 1W uses the shared L1 profile in the next download
+manifest. Heltec RC52 and ThinkNode M4 are qualification ports.
 This does not add files to the already-published 2.4.12 release.
 See the [release notes](docs/release-2.4.12.md) for hardware-test limits.
 
@@ -19,24 +21,24 @@ See the [release notes](docs/release-2.4.12.md) for hardware-test limits.
 | Board | Name | VID PID | URL |
 | --- | --- | --- | --- |
 | gat562 | MTools Tec GAT562 | 0x239A:0x0029 | https://github.com/gat-iot/GAT562-family |
-| heltec_mesh_pocket | Heltec Mesh Pocket | 0x239A:0x0071 | https://heltec.org/project/mesh-pocket/ |
+| heltec_mesh_pocket | Heltec MeshPocket original, 5000 and 10000 mAh | 0x239A:0x0071 | https://heltec.org/project/mesh-pocket/ |
 | heltec_mesh_tower_v2_sdcard | Heltec MeshTower V2, default combined SD/internal profile | 0x239A:0x0071 | https://heltec.org/project/meshtower/ |
 | heltec_t096 | HT-n5262G | 0x239A:0x0071 | https://heltec.org/project/t096/ |
 | heltec_t1 | Heltec Mesh Node T1 | 0x239A:0x0071 | https://heltec.org/project/mesh-node-t1/ |
 | heltec_t114 | HT-n5262 | 0x239A:0x0071 | https://heltec.org/project/mesh-node-t114/ |
 | keepteen_lt1 | Keepteen LT1 | 0x239A:0x00B3 | https://www.keepteen.com/ |
-| lilygo_techo | LilyGo T-Echo | 0x239A:0x0029 | https://lilygo.cc/products/t-echo-lilygo |
+| lilygo_techo | LilyGo T-Echo and T-Echo Plus (Plus hardware test pending) | 0x239A:0x0029 | https://github.com/Xinyuan-LilyGO/LilyGo-T-Echo |
 | lilygo_techo_lite | LilyGo T-Echo Lite | 0x239A:0x00DA | https://lilygo.cc/products/t-echo-lite |
 | meshtracker_x1 (next release) | Seeed MeshTracker X1, internal staging | 0x2886:0x0057 | https://wiki.seeedstudio.com/sensecap_meshtracker_x1_meshcore/ |
-| minewsemi_mx25le01 | MinewSemi MX25LE01 | 0x239A:0x0029 | https://www.minewsemi.com |
+| minewsemi_mx25le01 | MinewSemi MX25LE01 dev board (ME25LS01-4Y10TD), with or without external e-paper (e-paper carrier test pending) | 0x239A:0x0029 | https://www.minewsemi.com |
 | pca10056 | Nordic nRF52840 DK | 0x239A:0x00DA | https://www.nordicsemi.com/Products/Development-hardware/nRF52840-DK |
 | promicro_nrf52840 | ProMicro NRF52840 | 0x239A:0x00B3 | https://www.nologo.tech/product/otherboard/NRF52840.html |
-| sensecap_solar_p1 | Seeed Solar Node P1 | 0x2886:0x0044 | https://www.seeedstudio.com/ |
+| sensecap_solar_p1 | Seeed SenseCAP Solar Node P1 and P1-Pro | 0x2886:0x0044 | https://wiki.seeedstudio.com/meshtastic_solar_node/ |
 | t1000_e | Seeed T1000-E for Meshtastic | 0x2886:0x0057 | https://www.seeedstudio.com/SenseCAP-Card-Tracker-T1000-E-for-Meshtastic-p-5913.html |
 | thinknode_m1 | ELECROW ThinkNodeM1 | 0x239A:0x00DA | https://www.elecrow.com |
 | thinknode_m3 | ELECROW ThinkNode-M3 | 0x239A:0x00DA | https://www.elecrow.com |
 | thinknode_m6 | ELECROW ThinkNodeM6 | 0x239A:0x00DA | https://www.elecrow.com |
-| wio_tracker_l1 | Seeed TRACKER L1 | 0x2886:0x1667 | https://www.seeedstudio.com/ |
+| wio_tracker_l1 | Seeed Wio Tracker L1, Lite, Pro, E-Ink, and Pro 1W | 0x2886:0x1667 | https://wiki.seeedstudio.com/get_started_with_meshtastic_wio_tracker_l1/ |
 | wiscore_rak3401_auto | WisBlock RAK3401, compatible adaptive internal/NOR | 0x239A:0x0029 | https://docs.rakwireless.com/product-categories/wisblock/rak3401/overview/ |
 | wiscore_rak4631_auto | WisBlock RAK4631, compatible internal/NOR/RAK15002 application storage | 0x239A:0x0029 | https://docs.rakwireless.com/product-categories/wisblock/rak4631/overview/ |
 | wismesh_tag | WisMesh Tag | 0x239A:0x0029 | https://store.rakwireless.com/products/wismesh-tag-meshtastic-gps-lora-tracker-ip66 |

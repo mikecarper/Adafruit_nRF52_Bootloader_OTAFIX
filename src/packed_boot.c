@@ -4,9 +4,28 @@
 #include "watchdog.h"
 #include "tinf.h"
 #include "nrf.h"
+#include "board.h"
 
 extern uint8_t __ram_code_start[], __ram_code_end[];
 extern const uint8_t __packed_start[], __packed_limit[];
+
+#ifdef OTAFIX_PACK_THUMB_CALLS
+// The packer selects the Thumb BCJ filter when this decoder is linked.
+// Reconstruct PC-relative BL immediates in-place before checking the raw CRC.
+static __attribute__((noinline, used)) void packed_boot_restore_thumb_calls(uint16_t *code,
+                                                                           unsigned halfwords) {
+  for (unsigned i = 0; i + 1 < halfwords; ++i) {
+    // A matched call advances by two halfwords and can skip a boundary.
+    if ((i & 2047u) < 2u) otafix_watchdog_feed();
+    if ((code[i] & 0xf800u) != 0xf000u || (code[i + 1] & 0xf800u) != 0xf800u) continue;
+    unsigned target = ((code[i] & 0x7ffu) << 11) | (code[i + 1] & 0x7ffu);
+    unsigned offset = target - (i + 2u); // Thumb PC is four bytes ahead.
+    code[i] = 0xf000u | ((offset >> 11) & 0x7ffu);
+    code[i + 1] = 0xf800u | (offset & 0x7ffu);
+    ++i;
+  }
+}
+#endif
 
 void packed_boot_init(void) {
   const uint8_t *input = __packed_start;
@@ -24,6 +43,9 @@ void packed_boot_init(void) {
       tinf_uncompress(__ram_code_start, &decoded, input, stored) != TINF_OK || decoded != size)
     goto invalid;
 
+#ifdef OTAFIX_PACK_THUMB_CALLS
+  packed_boot_restore_thumb_calls((uint16_t *)__ram_code_start, size / 2);
+#endif
   uint32_t crc = 0;
   for (unsigned int offset = 0; offset < size; offset += 4096u) {
     unsigned int count = size - offset;

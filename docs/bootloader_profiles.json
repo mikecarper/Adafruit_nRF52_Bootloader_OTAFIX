@@ -2,27 +2,27 @@
   "schemaVersion": 1,
   "repository": "mikecarper/Adafruit_nRF52_Bootloader_OTAFIX",
   "profiles": [
-    {"id": "gat562", "label": "MTools Tec GAT562", "meshcoreHardware": ["GAT562_30S_Mesh_Kit", "GAT562_Mesh_EVB_Pro", "GAT562_Mesh_Tracker_Pro"]},
-    {"id": "heltec_mesh_pocket", "label": "Heltec MeshPocket", "meshcoreHardware": ["Mesh_pocket"]},
+    {"id": "gat562", "label": "MTools Tec GAT562", "productNames": ["GAT562 30S Mesh Kit", "GAT562 Mesh EVB Pro", "GAT562 Mesh Tracker Pro"], "meshcoreHardware": ["GAT562_30S_Mesh_Kit", "GAT562_Mesh_EVB_Pro", "GAT562_Mesh_Tracker_Pro"]},
+    {"id": "heltec_mesh_pocket", "label": "Heltec MeshPocket original 5000 / 10000 mAh", "productNames": ["Heltec MeshPocket 5000 mAh", "Heltec MeshPocket 10000 mAh"], "meshcoreHardware": ["Mesh_pocket"]},
     {"id": "heltec_mesh_tower_v2_sdcard", "label": "Heltec MeshTower V2 - microSD + internal (SD primary)", "meshcoreHardware": ["Heltec_tower_v2_sdcard"]},
     {"id": "heltec_t096", "label": "Heltec T096", "meshcoreHardware": ["Heltec_t096"]},
     {"id": "heltec_t1", "label": "Heltec T1", "meshcoreHardware": ["Heltec_t1"]},
-    {"id": "heltec_t114", "label": "Heltec T114", "meshcoreHardware": ["Heltec_t114", "Heltec_t114_without_display"]},
+    {"id": "heltec_t114", "label": "Heltec T114", "productNames": ["Heltec Mesh Node T114", "Heltec T114 with display", "Heltec T114 without display", "T114", "T114 with display", "T114 without display"], "meshcoreHardware": ["Heltec_t114", "Heltec_t114_without_display"]},
     {"id": "keepteen_lt1", "label": "Keepteen LT1", "meshcoreHardware": ["KeepteenLT1"]},
-    {"id": "lilygo_techo", "label": "LilyGo T-Echo", "meshcoreHardware": ["LilyGo_T-Echo"]},
-    {"id": "lilygo_techo_lite", "label": "LilyGo T-Echo Lite", "meshcoreHardware": ["LilyGo_T-Echo-Lite", "LilyGo_T-Echo-Lite_non_shell"]},
+    {"id": "lilygo_techo", "label": "LilyGo T-Echo / T-Echo Plus (Plus hardware test pending)", "productNames": ["LilyGo T-Echo", "LilyGo T-Echo Plus", "T-Echo", "T-Echo Plus"], "meshcoreHardware": ["LilyGo_T-Echo"]},
+    {"id": "lilygo_techo_lite", "label": "LilyGo T-Echo Lite", "productNames": ["T-Echo Lite", "LilyGo T-Echo Lite with shell", "LilyGo T-Echo Lite without shell", "T-Echo Lite with shell", "T-Echo Lite without shell"], "meshcoreHardware": ["LilyGo_T-Echo-Lite", "LilyGo_T-Echo-Lite_non_shell"]},
     {"id": "meshtracker_x1", "label": "MeshTracker X1", "meshcoreHardware": ["MeshTracker_X1"]},
-    {"id": "minewsemi_mx25le01", "label": "MinewSemi MX25LE01", "meshcoreHardware": ["Minewsemi_me25ls01"]},
+    {"id": "minewsemi_mx25le01", "label": "MinewSemi MX25LE01 dev board (ME25LS01-4Y10TD) / external e-paper (e-paper carrier test pending)", "productNames": ["MinewSemi MX25LE01", "MinewSemi ME25LS01-4Y10TD", "MinewSemi ME25LS01-4Y10TD e-ink"], "meshcoreHardware": ["Minewsemi_me25ls01"]},
     {"id": "pca10056", "label": "Nordic nRF52840 DK PCA10056", "meshcoreHardware": ["PCA10056"]},
     {"id": "promicro_nrf52840", "label": "ProMicro nRF52840", "meshcoreHardware": ["ProMicro"]},
-    {"id": "sensecap_solar_p1", "label": "SenseCAP Solar Node P1", "meshcoreHardware": ["SenseCap_Solar"]},
+    {"id": "sensecap_solar_p1", "label": "SenseCAP Solar Node P1 / P1-Pro", "productNames": ["SenseCAP Solar Node P1", "SenseCAP Solar Node P1-Pro"], "meshcoreHardware": ["SenseCap_Solar"]},
     {"id": "t1000_e", "label": "Seeed Tracker T1000-E", "meshcoreHardware": ["t1000e"]},
     {"id": "thinknode_m1", "label": "ThinkNode M1", "meshcoreHardware": ["ThinkNode_M1"]},
     {"id": "thinknode_m3", "label": "ThinkNode M3", "meshcoreHardware": ["ThinkNode_M3"]},
     {"id": "thinknode_m6", "label": "ThinkNode M6", "meshcoreHardware": ["ThinkNode_M6"]},
-    {"id": "wio_tracker_l1", "label": "Seeed Wio Tracker L1", "meshcoreHardware": ["WioTrackerL1", "WioTrackerL1-1W", "WioTrackerL1Eink"]},
-    {"id": "wiscore_rak3401_auto", "label": "RAK3401 - adaptive internal / W25Q16 / RAK15001", "meshcoreHardware": ["RAK_3401"]},
-    {"id": "wiscore_rak4631_auto", "label": "RAK4631 - adaptive internal / W25Q16 / RAK15001", "meshcoreHardware": ["RAK_4631", "R1Neo"]},
+    {"id": "wio_tracker_l1", "label": "Seeed Wio Tracker L1 / L1 E-Ink / L1 Pro 1W", "productNames": ["Seeed Wio Tracker L1", "Seeed Wio Tracker L1 Lite", "Seeed Wio Tracker L1 Pro", "Seeed Wio Tracker L1 E-Ink", "Seeed Wio Tracker L1 Pro 1W", "Wio Tracker L1", "Wio Tracker L1 Lite", "Wio Tracker L1 Pro", "Wio Tracker L1 E-Ink", "Wio Tracker L1 Pro 1W"], "meshcoreHardware": ["WioTrackerL1", "WioTrackerL1Eink", "WioTrackerL1-1W"]},
+    {"id": "wiscore_rak3401_auto", "label": "RAK3401 - adaptive internal / W25Q16 / RAK15001", "productNames": ["RAK3401", "RAK WisBlock RAK3401"], "meshcoreHardware": ["RAK_3401"]},
+    {"id": "wiscore_rak4631_auto", "label": "RAK4631 - adaptive internal / W25Q16 / RAK15001", "productNames": ["RAK4631", "RAK WisBlock RAK4631", "Muzi Works R1 Neo", "R1 Neo"], "meshcoreHardware": ["RAK_4631", "R1Neo"]},
     {"id": "wismesh_tag", "label": "RAK WisMesh Tag", "meshcoreHardware": ["RAK_WisMesh_Tag"]},
     {"id": "xiao_nrf52840_ble", "label": "Seeed XIAO nRF52840 BLE", "meshcoreHardware": ["Xiao_nrf52", "ikoka_handheld_nrf_e22_30dbm", "ikoka_handheld_nrf_e22_30dbm_096", "ikoka_nano_nrf_22dbm", "ikoka_nano_nrf_30dbm", "ikoka_nano_nrf_33dbm", "ikoka_stick_nrf_22dbm", "ikoka_stick_nrf_30dbm", "ikoka_stick_nrf_33dbm", "solarxiao_30S", "solarxiao_33S"]},
     {"id": "xiao_nrf52840_ble_sense", "label": "Seeed XIAO nRF52840 BLE Sense", "meshcoreHardware": ["Xiao_nrf52_Sense"]}
@@ -44,12 +44,17 @@
       "qualification": {"status": "source-pending", "sourceBoard": "heltec_mesh_solar", "storage": "internal", "factoryIdentity": "verified", "hardwareQualified": false, "blockers": ["Carrier revision, factory entry, power/reset and long DFU/apply watchdog waveform qualification.", "Matching internal-staging S140 6.1.1 exact-base delta and signed self-update failure/power-loss qualification.", "External staging remains unsupported: actual flash/rail routing conflicts with BSP BMS/indicator definitions."], "evidence": ["https://resource.heltec.cn/download/MeshSolar/Pin_map/MeshSolar_pinmap.jpg", "https://github.com/meshtastic/firmware/pull/9337", "https://github.com/HelTecAutomation/Heltec_nRF52/pull/8"]}
     },
     {
+      "id": "heltec_rc52", "label": "Heltec RadioCore RC52", "productNames": ["Heltec RC52", "Heltec RC52 with display", "Heltec RC52 without display", "RC52", "RC52 with display", "RC52 without display"], "meshcoreHardware": ["heltec_rc52", "heltec_rc52_without_display"],
+      "reason": "The compile-only RC52 profile detects the optional T108 display for USB/BLE DFU status and supports operation with the panel disconnected. Its factory DFU identity and hardware qualification are pending.",
+      "qualification": {"status": "source-pending", "sourceBoard": "heltec_rc52", "storage": "internal", "factoryIdentity": "unverified", "hardwareQualified": false, "blockers": ["Capture stock DFU USB VID/PID and INFO_UF2 board identity.", "Verify app-preserving USB/BLE DFU, internal staging, and power behavior with and without the optional display."], "evidence": ["https://github.com/meshcore-dev/MeshCore/pull/3032", "https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h", "https://wiki.heltec.org/docs/devices/open-source-hardware/radio_core_series/meshtastic"]}
+    },
+    {
       "id": "lilygo_t_impulse_plus", "label": "LilyGo T-Impulse Plus", "meshcoreHardware": ["LilyGo_T_Impulse_Plus"],
       "reason": "A dedicated QSPI source port preserves T-Impulse Plus flash wiring, rail and controls. Physical flash, power, DFU and update qualification is still required; no verified download is available.",
       "qualification": {"status": "source-pending", "sourceBoard": "lilygo_t_impulse_plus", "storage": "qspi", "factoryIdentity": "verified", "hardwareQualified": false, "blockers": ["Physical flash-rail, button, USB/BLE and power-loss update qualification."], "evidence": ["https://github.com/Xinyuan-LilyGO/T-Impulse-Plus"]}
     },
     {
-      "id": "lilygo_techo_card", "label": "LilyGo T-Echo Card", "meshcoreHardware": ["LilyGo_T-Echo_Card"],
+      "id": "lilygo_techo_card", "label": "LilyGo T-Echo Card", "productNames": ["T-Echo Card"], "meshcoreHardware": ["LilyGo_T-Echo_Card"],
       "reason": "A Card-specific QSPI source port preserves its NFC configuration, flash rail and controls. Physical flash, USB/BLE and update qualification is still required; no verified download is available.",
       "qualification": {"status": "source-pending", "sourceBoard": "lilygo_techo_card", "storage": "qspi", "factoryIdentity": "verified", "hardwareQualified": false, "blockers": ["Physical NFC, flash-rail, button, USB/BLE and power-loss update qualification."], "evidence": ["https://github.com/Xinyuan-LilyGO/T-Echo-Card"]}
     },
@@ -59,7 +64,7 @@
       "qualification": {"status": "source-pending", "sourceBoard": "meshtiny", "storage": "qspi", "factoryIdentity": "verified", "hardwareQualified": false, "blockers": ["Physical side/top-button entry, flash and power-loss update qualification.", "Matching application must use external raw staging; application flash macros cannot be inferred from the bootloader."], "evidence": ["https://shop.mtoolstec.com/bootloader-update-on-meshtiny.html", "https://dl.mtoolstec.com/meshtiny/bootloader.uf2"]}
     },
     {
-      "id": "muzi_base", "label": "Muzi Base", "meshcoreHardware": ["muzi_base_duo", "muzi_base_duo_superIO", "muzi_base_uno", "muzi_base_uno_superIO"],
+      "id": "muzi_base", "label": "Muzi Base", "productNames": ["Muzi Base Uno", "Muzi Base Duo", "Muzi Base Uno SuperIO", "Muzi Base Duo SuperIO"], "meshcoreHardware": ["muzi_base_duo", "muzi_base_duo_superIO", "muzi_base_uno", "muzi_base_uno_superIO"],
       "reason": "A Muzi Base QSPI source port covers the four carrier variants with the real factory identity, LED polarity and flash pins. Physical DFU, flash and update qualification remains pending; no verified download is available.",
       "qualification": {"status": "source-pending", "sourceBoard": "muzi_base", "storage": "qspi", "factoryIdentity": "verified", "hardwareQualified": false, "blockers": ["Physical carrier-variant, flash, USB/BLE and power-loss update qualification."], "evidence": ["https://github.com/muzi-works/Adafruit_nRF52_Bootloader/tree/master/src/boards/muzi_base"]}
     },
@@ -70,8 +75,8 @@
     },
     {
       "id": "thinknode_m4", "label": "ThinkNode M4", "meshcoreHardware": ["ThinkNode_M4"],
-      "reason": "M4 has a bespoke PCB and manufacturer-specified 2 MB external flash, but verified flash routing, factory bootloader identity and safe power/reset behavior are missing. An M3 profile or guessed internal-only definition is unsafe.",
-      "qualification": {"status": "source-blocked", "sourceBoard": null, "storage": "unknown", "factoryIdentity": "unverified", "hardwareQualified": false, "blockers": ["Factory USB descriptor, INFO_UF2 board identity and bootloader installation route.", "Actual 2 MB external-flash pin routing.", "Safe power/reset/rail behavior."], "evidence": ["https://github.com/meshcore-dev/MeshCore/pull/3463", "https://github.com/meshtastic/firmware/pull/8754", "https://static-cdn.elecrow.com/wiki/ThinkNode-M4_Power_Bank_LoRa_Device_with_Meshtastic_Function_Powered_By_nRF52840.html"]}
+      "reason": "The compile-only M4 profile uses the documented user button and S140 6.1.1 application layout. Its test staging uses internal flash and leaves the board's 2 MB external flash untouched. Its USB identity is a compiler fixture.",
+      "qualification": {"status": "source-pending", "sourceBoard": "thinknode_m4", "storage": "internal", "factoryIdentity": "unverified", "hardwareQualified": false, "blockers": ["Capture the stock DFU USB descriptor and INFO_UF2 board identity and verify the bootloader installation route.", "Verify safe entry, power/reset behavior, and app-preserving internal staging.", "For external staging, verify the 2 MB flash pin routing."], "evidence": ["https://github.com/meshcore-dev/MeshCore/pull/3463", "https://github.com/meshtastic/firmware/pull/8754", "https://static-cdn.elecrow.com/wiki/ThinkNode-M4_Power_Bank_LoRa_Device_with_Meshtastic_Function_Powered_By_nRF52840.html"]}
     },
     {
       "id": "thinknode_m8", "label": "ThinkNode M8", "meshcoreHardware": ["ThinkNode_M8"],

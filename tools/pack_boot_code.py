@@ -14,11 +14,29 @@ except ImportError as exc:
                      "Install them with python -m pip install -r tools/requirements-packed.txt") from exc
 
 
-def pack(raw):
+def encode_thumb_calls(raw):
+    """ARM Thumb BCJ filter. Equal call targets get equal 22-bit immediates."""
+    encoded = bytearray(raw)
+    pos = 0
+    while pos + 4 <= len(encoded):
+        first, second = struct.unpack_from("<HH", encoded, pos)
+        if first & 0xf800 == 0xf000 and second & 0xf800 == 0xf800:
+            offset = ((first & 0x7ff) << 11) | (second & 0x7ff)
+            target = offset + pos // 2 + 2
+            struct.pack_into("<HH", encoded, pos, 0xf000 | ((target >> 11) & 0x7ff),
+                             0xf800 | (target & 0x7ff))
+            pos += 4
+        else:
+            pos += 2
+    return bytes(encoded)
+
+
+def pack(raw, *, thumb_calls=False):
     # Zopfli returns an RFC 1950 stream. Only its DEFLATE payload goes to
     # tinf, so strip the two-byte header and four-byte Adler-32 trailer.
-    compressed = compress(raw, numiterations=1000)[2:-4]
-    if not 0 < len(compressed) <= 0xffff or zlib.decompress(compressed, wbits=-15) != raw:
+    filtered = encode_thumb_calls(raw) if thumb_calls else raw
+    compressed = compress(filtered, numiterations=1000)[2:-4]
+    if not 0 < len(compressed) <= 0xffff or zlib.decompress(compressed, wbits=-15) != filtered:
         raise ValueError("invalid raw DEFLATE stream for packed bootloader")
     return struct.pack("<IH", zlib.crc32(raw), len(compressed)) + compressed
 
@@ -42,10 +60,11 @@ def pack_elf(path, objcopy):
         expected = load_sections(elf)
         _, raw = expected.pop(".ram_code")
         symbols = elf.get_section_by_name(".symtab")
+        thumb_calls = bool(symbols.get_symbol_by_name("packed_boot_restore_thumb_calls"))
         start, limit = (symbols.get_symbol_by_name(name)[0]["st_value"]
                         for name in ("__packed_start", "__packed_limit"))
         boot = elf.get_section_by_name(".flash_entry")["sh_addr"]
-    payload = pack(raw)
+    payload = pack(raw, thumb_calls=thumb_calls)
     end = start + len(payload)
     if not raw or end > limit:
         raise ValueError(f"invalid packed image: {len(raw)} code bytes, {end - boot} flash bytes "

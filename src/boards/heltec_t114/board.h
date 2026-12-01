@@ -55,6 +55,7 @@
 #define DISPLAY_VSENSOR_ON    0 
 
 #define DISPLAY_CONTROLLER_ST7789
+#define DISPLAY_AUTO_DETECT 1
 
 #define DISPLAY_PIN_SCK       _PINNUM(1,  8)
 #define DISPLAY_PIN_MOSI      _PINNUM(1,  9)

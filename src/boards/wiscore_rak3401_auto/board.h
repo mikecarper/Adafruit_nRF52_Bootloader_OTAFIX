@@ -2,6 +2,10 @@
 #define _WISCORE_RAK3401_AUTO_H
 
 #include "../wiscore_rak3401/board.h"
+#include "../wisblock_oled.h"
+
+// Fit the optional OLED with both BLE services and a trusted P-256 key.
+#define OTAFIX_PACK_THUMB_CALLS 1
 
 // The W25Q16 uses P0.31; P0.26 is the RAK13302 radio NSS and stays high.
 #define MOTA_RAK_AUTO_STORE 1

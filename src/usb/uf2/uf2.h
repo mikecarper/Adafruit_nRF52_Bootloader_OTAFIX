@@ -97,6 +97,7 @@ typedef struct {
 } UF2_Block;
 
 void uf2_poll_app_completion(void);
+void uf2_init(void);
 void uf2_write_session_reset(void);
 void uf2_write_session_close(void);
 bool uf2_write_session_busy(void);

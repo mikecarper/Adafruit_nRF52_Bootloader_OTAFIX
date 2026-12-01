@@ -26,6 +26,7 @@
 // Source-verified port; hardware qualification is pending.
 // See docs/meshcore-hardware-coverage.md for the pin and identity evidence.
 #define UICR_REGOUT0_VALUE UICR_REGOUT0_VOUT_3V3
+#define OTAFIX_PACK_THUMB_CALLS 1
 
 #define LEDS_NUMBER 2
 #define LED_PRIMARY_PIN PINNUM(1, 4)
@@ -35,6 +36,13 @@
 #define BUTTON_DFU PINNUM(0, 10)
 #define BUTTON_DFU_OTA PINNUM(0, 10)
 #define BUTTON_PULL NRF_GPIO_PIN_PULLUP
+
+#ifndef DFU_HEADLESS
+  #define DFU_MUZI_SH1107 1
+  #define DISPLAY_PIN_SDA PINNUM(0, 24)
+  #define DISPLAY_PIN_SCL PINNUM(0, 25)
+  #define DISPLAY_PIN_BOOST PINNUM(0, 23)
+#endif
 
 // Physical Nordic pin numbers; not Arduino pin indices.
 #define MOTA_QSPI_SCK_PIN PINNUM(0, 3)

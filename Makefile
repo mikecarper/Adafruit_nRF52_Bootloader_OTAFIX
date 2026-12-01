@@ -374,14 +374,18 @@ endif
 endif
 endif
 
-ifeq ($(OTAFIX_DUAL_BLE),1)
+ifneq ($(filter 1 lilygo_techo_lite muzi_base,$(OTAFIX_DUAL_BLE) $(BOARD)),)
 ifneq ($(DEBUG),1)
 OTAFIX_PACKED_CODE := 1
 LD_FILE = linker/nrf52840_packed.ld
 C_SRC += src/packed_boot.c src/boards/rak_oled.c lib/tinf/tinflate.c
 IPATH += lib/tinf
 CFLAGS += -DOTAFIX_PACKED_CODE=1
-else ifeq ($(SIGNED_FW)$(FORCE_UF2),11)
+endif
+endif
+
+ifeq ($(OTAFIX_DUAL_BLE),1)
+ifeq ($(DEBUG)$(SIGNED_FW)$(FORCE_UF2),111)
 $(error Signed BLE DFU with UF2 requires the standard flash layout)
 endif
 SECURE_DFU_HW_VERSION := $(shell $(PYTHON) tools/secure_dfu_target.py $(BOARD) --hw-version)

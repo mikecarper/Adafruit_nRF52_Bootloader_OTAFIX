@@ -247,6 +247,12 @@ void board_teardown(void) {
 #ifdef DISPLAY_PIN_SCK
 #include "nrf_spim.h"
 
+#ifdef DISPLAY_AUTO_DETECT
+#include "display_probe.h"
+static bool display_probed;
+static bool display_present;
+#endif
+
 #define TFT_MADCTL_MY  0x80  ///< Page addr order: Bottom to top
 #define TFT_MADCTL_MX  0x40  ///< Column addr order: Right to left
 #define TFT_MADCTL_MV  0x20  ///< Page/Column order: Reverse Mode ( X <-> Y )
@@ -270,7 +276,9 @@ static void spi_write(NRF_SPIM_Type *p_spim, uint8_t const *tx_buf, size_t tx_le
   while (!nrf_spim_event_check(p_spim, NRF_SPIM_EVENT_END)){}
 }
 
+#ifndef DISPLAY_CONTROLLER_SSD1681
 static void tft_controller_init(void);
+#endif
 
 static inline void tft_cs(bool state) {
   nrf_gpio_pin_write(DISPLAY_PIN_CS, state);
@@ -296,7 +304,15 @@ static void tft_cmd(uint8_t cmd, uint8_t const* data, size_t narg) {
   tft_cs(true);
 }
 
-void board_display_init(void) {
+bool board_display_init(void) {
+#ifdef DISPLAY_AUTO_DETECT
+  if (display_probed) return display_present;
+  display_probed = true;
+  nrf_spim_disable(_spim);
+  display_present = display_probe();
+  if (!display_present) return false;
+#endif
+
   //------------- SPI init -------------//
   // highspeed SPIM should set SCK and MOSI to high drive
   nrf_gpio_cfg(DISPLAY_PIN_SCK, NRF_GPIO_PIN_DIR_OUTPUT, NRF_GPIO_PIN_INPUT_CONNECT,
@@ -316,6 +332,8 @@ void board_display_init(void) {
   //------------- Display Init -------------//
   nrf_gpio_cfg_output(DISPLAY_PIN_DC);
 
+#ifndef DISPLAY_CONTROLLER_SSD1681
+#ifndef DISPLAY_AUTO_DETECT
 #if defined(DISPLAY_VSENSOR_PIN) && DISPLAY_VSENSOR_PIN >= 0
   nrf_gpio_cfg_output(DISPLAY_VSENSOR_PIN);
   nrf_gpio_pin_write(DISPLAY_VSENSOR_PIN, DISPLAY_VSENSOR_ON);
@@ -334,20 +352,115 @@ void board_display_init(void) {
   nrf_gpio_pin_write(DISPLAY_PIN_BL, DISPLAY_BL_ON);
 #endif
 
+#endif
   tft_controller_init();
+#ifdef DISPLAY_AUTO_DETECT
+  nrf_gpio_pin_write(DISPLAY_PIN_BL, DISPLAY_BL_ON);
+#endif
+#endif
+  return true;
 }
 
+#ifdef DISPLAY_CONTROLLER_SSD1681
+#include "dfu_wait_labels.h"
+
+enum { EPD_WIDTH = 192, EPD_HEIGHT = 176, EPD_ROW_BYTES = EPD_WIDTH / 8 };
+static uint8_t epd_pending;
+static uint32_t epd_refresh_started;
+static bool epd_refreshing;
+
+static bool epd_busy(void) {
+  // Allow BUSY to assert after Master Activation before another command.
+  return (epd_refreshing && board_millis() - epd_refresh_started < 5) ||
+         nrf_gpio_pin_read(DISPLAY_PIN_BUSY);
+}
+
+void screen_draw_drag(void) { epd_pending = 1; }
+void screen_draw_ble(void) { epd_pending = 2; }
+
+void board_display_poll(void) {
+  if (!epd_pending || epd_busy()) return;
+
+  const uint8_t *label = dfu_wait_labels[epd_pending - 1];
+  epd_pending = 0;
+  // Keep SPIM EasyDMA command data in RAM.
+  uint8_t output[] = {0xc7, 0, 0};
+  uint8_t columns[] = {0, EPD_ROW_BYTES - 1};
+  uint8_t rows[] = {0, 0, EPD_HEIGHT - 1, 0};
+  uint8_t origin[] = {0, 0};
+  const uint8_t entry_mode = 3, border = 5, temperature = 0x80, full_refresh = 0xf7;
+  tft_cmd(0x01, output, sizeof(output));
+  tft_cmd(0x3c, &border, 1);
+  tft_cmd(0x18, &temperature, 1);
+  tft_cmd(0x11, &entry_mode, 1);
+  tft_cmd(0x44, columns, sizeof(columns));
+  tft_cmd(0x45, rows, sizeof(rows));
+
+  enum { SCALE = 3, TEXT_WIDTH = sizeof(dfu_wait_labels[0]) * SCALE,
+         LEFT = (EPD_WIDTH - TEXT_WIDTH) / 2, TOP = (EPD_HEIGHT - 7 * SCALE) / 2 };
+  // Initialize both RAM planes before the full refresh, using one row at a time.
+  for (uint8_t command = 0x24; command <= 0x26; command += 2) {
+    tft_cmd(0x4e, origin, 1);
+    tft_cmd(0x4f, origin, 2);
+    tft_cs(false);
+    tft_dc(false);
+    spi_write(_spim, &command, 1);
+    tft_dc(true);
+    for (unsigned y = 0; y < EPD_HEIGHT; ++y) {
+      uint8_t line[EPD_ROW_BYTES];
+      memset(line, 0xff, sizeof(line));
+      if (y - TOP < 7 * SCALE) {
+        uint8_t const mask = 1u << ((y - TOP) / SCALE);
+        for (unsigned x = 0; x < TEXT_WIDTH; ++x) {
+          if (label[x / SCALE] & mask)
+            line[(LEFT + x) / 8] &= ~(0x80u >> ((LEFT + x) % 8));
+        }
+      }
+      spi_write(_spim, line, sizeof(line));
+    }
+    tft_cs(true);
+  }
+
+  // F7 powers down the analog section at the end of the refresh.
+  tft_cmd(0x22, &full_refresh, 1);
+  tft_cmd(0x20, NULL, 0);
+  epd_refresh_started = board_millis();
+  epd_refreshing = true;
+}
+#endif
+
 void board_display_teardown(void) {
+#ifdef DISPLAY_AUTO_DETECT
+  if (!display_present) return;
+#endif
+#ifdef DISPLAY_CONTROLLER_SSD1681
+  if (!epd_busy()) {
+    const uint8_t sleep = 1;
+    tft_cmd(0x10, &sleep, 1);
+  }
+#endif
   nrf_spim_disable(_spim);
+#if defined(DISPLAY_AUTO_DETECT) && !defined(DISPLAY_CONTROLLER_SSD1681)
+  display_probe_park();
+#endif
 }
 
 #ifdef DFU_WAIT_SCREEN
 void board_display_backlight(bool on) {
+#ifdef DISPLAY_AUTO_DETECT
+  if (!display_present) return;
+#endif
   nrf_gpio_pin_write(DISPLAY_PIN_BL, on ? DISPLAY_BL_ON : !DISPLAY_BL_ON);
 }
 #endif
 
+#ifndef DISPLAY_CONTROLLER_SSD1681
 void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes) {
+#ifdef DISPLAY_CONTROLLER_NV3001B
+  // The renderer emits one vertical line at a time, in landscape coordinates.
+  uint32_t xa32 = __builtin_bswap32(((uint32_t)y << 16) | y);
+  uint32_t ya32 = __builtin_bswap32(DISPLAY_HEIGHT - 1);
+#else
   // column and row address set
   uint32_t xa32 = DISPLAY_COL_OFFSET << 16 | DISPLAY_WIDTH;
   xa32 = __builtin_bswap32(xa32);
@@ -355,6 +468,7 @@ void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes) {
   y += DISPLAY_ROW_OFFSET;
   uint32_t ya32 = (y << 16) | (y + 1);
   ya32 = __builtin_bswap32(ya32);
+#endif
 
   tft_cmd(0x2A, (uint8_t*) &xa32, 4);
   tft_cmd(0x2B, (uint8_t*) &ya32, 4);
@@ -362,6 +476,7 @@ void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes) {
   // command: memory write
   tft_cmd(0x2C, buf, nbytes);
 }
+#endif
 
 #endif
 
@@ -748,6 +863,64 @@ void neopixel_write (uint8_t *pixels) {
 //--------------------------------------------------------------------+
 // Display controller
 //--------------------------------------------------------------------+
+
+#ifdef DISPLAY_CONTROLLER_NV3001B
+static void tft_controller_init(void) {
+  // Heltec RadioCore T108 NV3001B panel setup (command, length, arguments).
+  static const uint8_t init[] = {
+    0xFF, 1, 0xA5,  0x41, 1, 0x00,  0x50, 1, 0x02,
+    0x52, 1, 0x6E,  0x57, 1, 0x02,  0x46, 1, 0x11,
+    0x47, 2, 0x00, 0x01,  0x8F, 2, 0x22, 0x03,  0x9A, 1, 0x78,
+    0x9B, 1, 0x78,  0x9C, 1, 0xA0,  0x9D, 1, 0x17,
+    0x9E, 1, 0xC1,  0x83, 1, 0x5A,  0x84, 1, 0xB6,
+    0xFF, 1, 0xA5,  0x85, 1, 0x5F,  0x6E, 1, 0x0F,
+    0x7E, 1, 0x0F,  0x60, 1, 0x00,  0x70, 1, 0x00,
+    0x6D, 1, 0x33,  0x7D, 1, 0x37,  0x61, 1, 0x09,
+    0x71, 1, 0x0A,  0x6C, 1, 0x2A,  0x7C, 1, 0x36,
+    0x62, 1, 0x11,  0x72, 1, 0x10,  0x68, 1, 0x4E,
+    0x78, 1, 0x4E,  0x66, 1, 0x36,  0x76, 1, 0x3C,
+    0x1A, 1, 0x1C,  0x7B, 1, 0x14,  0x63, 1, 0x0D,
+    0x73, 1, 0x0A,  0x6A, 1, 0x16,  0x7A, 1, 0x12,
+    0x64, 1, 0x0B,  0x74, 1, 0x0A,  0x69, 1, 0x08,
+    0x79, 1, 0x0A,  0x65, 1, 0x06,  0x75, 1, 0x07,
+    0x67, 1, 0x23,  0x77, 1, 0x44,  0xE0, 1, 0x00,
+    0xE9, 1, 0x30,  0xEB, 1, 0xB7,  0xEC, 1, 0x00,
+    0xED, 1, 0x11,  0xF0, 1, 0xB7,  0x53, 1, 0x04,
+    0x54, 1, 0x04,  0x55, 1, 0x40,  0x56, 1, 0x40,
+    0xA0, 2, 0x60, 0x01,  0xA1, 1, 0x84,  0xA2, 1, 0x85,
+    0xAB, 2, 0x00, 0x02,  0xAC, 2, 0x00, 0x06,  0xAD, 2, 0x00, 0x03,
+    0xAE, 2, 0x00, 0x07,  0xC7, 1, 0x01,  0xB9, 1, 0x82,
+    0xBA, 1, 0x83,  0xBB, 1, 0x00,  0xBC, 1, 0x81,
+    0xBD, 1, 0x02,  0xBE, 1, 0x01,  0xBF, 1, 0x04,
+    0xC0, 1, 0x03,  0xC8, 1, 0x55,  0xC9, 1, 0xC9,
+    0xCA, 1, 0xC8,  0xCB, 1, 0xCB,  0xCC, 1, 0xCA,
+    0xCD, 1, 0x55,  0xCE, 1, 0xCE,  0xCF, 1, 0xCD,
+    0xD0, 1, 0xD0,  0xD1, 1, 0xCF,  0xF2, 1, 0x46,
+    0xA8, 1, 0x04,  0xA9, 1, 0xB0,  0xAA, 1, 0xA3,
+    0xB6, 1, 0x00,  0xB7, 1, 0xB0,  0xB8, 1, 0xA3,
+    0xC4, 1, 0x03,  0xC5, 1, 0xB0,  0xC6, 1, 0xA3,
+    0x80, 1, 0x10,  0xFF, 1, 0x00,  0x35, 1, 0x00,
+  };
+  tft_cmd(0x01, NULL, 0); // Software reset
+  NRFX_DELAY_MS(120);
+  for (size_t i = 0; i < sizeof(init);) {
+    uint8_t command = init[i++];
+    uint8_t count = init[i++];
+    uint8_t args[2]; // SPIM EasyDMA reads command arguments from RAM.
+    memcpy(args, init + i, count);
+    tft_cmd(command, args, count);
+    i += count;
+  }
+  tft_cmd(0x11, NULL, 0); // Sleep out
+  NRFX_DELAY_MS(120);
+  uint8_t pixel_format = 0x05; // RGB565
+  uint8_t orientation = 0xa0;  // Landscape 220 x 128
+  tft_cmd(0x3a, &pixel_format, 1);
+  tft_cmd(0x36, &orientation, 1);
+  tft_cmd(0x29, NULL, 0); // Display on
+  NRFX_DELAY_MS(10);
+}
+#endif
 
 #if defined(DISPLAY_CONTROLLER_ST7789) || defined(DISPLAY_CONTROLLER_ST7735)
 

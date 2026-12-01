@@ -94,6 +94,10 @@ def main() -> None:
     ghostfat = GHOSTFAT_SOURCE.read_text()
     uf2_header = UF2_HEADER.read_text()
 
+    # A panel reset or an unanswered probe must finish before USB can enumerate.
+    usb = (ROOT / "src/usb/usb.c").read_text().split("void usb_init(bool cdc_only) {", 1)[1]
+    assert usb.index("screen_draw_drag()") < usb.index("_usb_transport_active = true")
+
     # The generic device scheduler must retain upstream drain-to-empty
     # semantics; MSC pacing belongs to MSC.
     assert "CFG_TUD_MAX_EVENTS_PER_TASK" not in config

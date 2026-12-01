@@ -26,6 +26,21 @@ generator checks that it covers every normal profile in
 verifying its physical bootloader compatibility. A hardware name absent from
 the mapping has no automatic download recommendation.
 
+Look up an exact profile ID, MeshCore hardware name, catalog label or documented
+retail model with `python3 tools/check_board_coverage.py --product "R1 Neo"`.
+The lookup ignores letter case. Multiple names in one profile can match the
+same image. For example, `R1 Neo` resolves to `wiscore_rak4631_auto` and
+`LilyGo T-Echo Lite without shell` resolves to `lilygo_techo_lite`. The
+returned `meshcoreHardware` array lists the distinct application targets.
+
+The lookup reports `normal` for current normal source profiles. Use a
+published release manifest to find files for a particular version. An
+unavailable profile returns its exact ID, its `source-pending`, `source-blocked`
+or `retired` qualification status, and the reason. Looking up the historical
+`Heltec_tower_v2` identity therefore reports the local migration requirement.
+The five dedicated historical RAK IDs return `historical-recovery-only`.
+These results carry no file links. Unknown names yield a command-line error.
+
 The [MeshCore hardware audit](meshcore-hardware-coverage.md) records carrier
 aliases, physical pin differences and genuine gaps in released coverage.
 Optional `unavailableProfiles` describe boards without a released download;

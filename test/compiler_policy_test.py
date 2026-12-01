@@ -232,7 +232,7 @@ class CompilerPolicyTests(unittest.TestCase):
             self.assertIn("release: ${{ steps.compiler.outputs.release }}", workflow)
             self.assertNotIn("matrix.board == 'wiscore_rak4631_auto' &&", workflow)
         workflow = (ROOT / ".github/workflows/githubci.yml").read_text()
-        self.assertIn("board: [heltec_t096, heltec_t114]", workflow)
+        self.assertIn("board: [heltec_t096, heltec_t114, lilygo_techo_lite]", workflow)
         self.assertEqual(2, workflow.count("release: ${{ steps.compiler.outputs.release }}"))
         self.assertIn("ARG ARM_GNU_RELEASE=14.2.rel1", (ROOT / "Dockerfile").read_text())
 

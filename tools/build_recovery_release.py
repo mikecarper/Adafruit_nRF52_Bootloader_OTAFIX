@@ -13,7 +13,7 @@ import zipfile
 from intelhex import IntelHex
 
 from build_bootloader_mota_release import (
-    RETIRED_NORMAL_PROFILES, add_to_zip, parse_package, pending_boards,
+    COMPILE_ONLY_BOARDS, RETIRED_NORMAL_PROFILES, add_to_zip, parse_package, pending_boards,
     sha256, source_directories, version_from_tag,
 )
 from patch_bootloader_manifest import find_manifest, verify_manifest
@@ -22,7 +22,8 @@ from recovery_release_provenance import validate as validate_provenance
 ROOT = Path(__file__).resolve().parents[1]
 RAK_RECOVERY_BOARDS = ("wiscore_rak3401_auto", "wiscore_rak4631_auto")
 RELEASE_BLOCKED_BOARDS = {
-    "thinknode_m8": "Compile-only: factory USB identity is not verified.",
+    board: "Compile-only: factory USB identity is not verified."
+    for board in sorted(COMPILE_ONLY_BOARDS)
 }
 
 

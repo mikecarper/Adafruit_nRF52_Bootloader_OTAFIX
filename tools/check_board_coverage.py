@@ -9,11 +9,49 @@ from pathlib import Path
 import re
 
 from build_bootloader_mota_release import (
-    PENDING_BOARDS, QUALIFIED_BOARDS, RETIRED_NORMAL_PROFILES,
+    LEGACY_RAK_PROFILES, PENDING_BOARDS, QUALIFIED_BOARDS, RETIRED_NORMAL_PROFILES,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARDS = ROOT / "src/boards"
+
+
+def product_index(mapping):
+    """Index exact catalog names. A name can identify only one bootloader profile."""
+    index = {}
+    for item in mapping["profiles"] + mapping.get("unavailableProfiles", []):
+        names = item.get("productNames", [])
+        if not isinstance(names, list):
+            raise ValueError(f"{item['id']}: productNames must be a list")
+        hardware = item.get("meshcoreHardware")
+        if not isinstance(hardware, list):
+            raise ValueError(f"{item['id']}: meshcoreHardware must be a list")
+        for name in [item["id"], item["label"], *hardware, *names]:
+            if not isinstance(name, str) or not name.strip() or name.strip() != name:
+                raise ValueError(f"{item['id']}: invalid lookup name")
+            key = name.casefold()
+            if key in LEGACY_RAK_PROFILES or (key in index and index[key] is not item):
+                raise ValueError(f"ambiguous product name: {name}")
+            index[key] = item
+        if len(names) != len({name.casefold() for name in names}):
+            raise ValueError(f"{item['id']}: duplicate retail name")
+    return index
+
+
+def lookup_product(mapping, name):
+    """Return source catalog status without substituting a download for an old identity."""
+    key = name.strip().casefold()
+    index = product_index(mapping)
+    if key in LEGACY_RAK_PROFILES:
+        return {"id": key, "status": "historical-recovery-only",
+                "reason": "Historical dedicated RAK profile retained for local recovery."}
+    item = index.get(key)
+    if item is None:
+        return None
+    result = {field: item[field] for field in ("id", "label", "meshcoreHardware")}
+    if "qualification" in item:
+        return {**result, "status": item["qualification"]["status"], "reason": item["reason"]}
+    return {**result, "status": "normal"}
 
 
 def validate_coverage(mapping: dict) -> dict[str, int]:
@@ -28,6 +66,7 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
     if (len(available) != len(QUALIFIED_BOARDS) or
             {item.get("id") for item in available} != set(QUALIFIED_BOARDS)):
         raise ValueError("mapping must cover every normal release profile exactly once")
+    product_index(mapping)
     hardware = [name for item in available + unavailable
                 for name in item.get("meshcoreHardware", [])]
     if (not hardware or any(not isinstance(name, str) or not name for name in hardware) or
@@ -124,6 +163,7 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mapping", type=Path, default=ROOT / "docs/bootloader_profiles.json")
+    parser.add_argument("--product", help="look up an exact profile ID, hardware alias, label or retail name (case-insensitive)")
     parser.add_argument("--hardware-json", type=Path,
                         help="optional JSON list of MeshCore hardware names that must all be classified")
     args = parser.parse_args()
@@ -138,7 +178,13 @@ def main() -> int:
         missing = sorted(set(hardware) - classified)
         if missing:
             raise ValueError("unclassified MeshCore hardware: " + ", ".join(missing))
-    print(json.dumps(counts, sort_keys=True))
+    if args.product is not None:
+        item = lookup_product(mapping, args.product)
+        if item is None:
+            parser.error(f"unknown product name: {args.product}")
+        print(json.dumps(item))
+    else:
+        print(json.dumps(counts, sort_keys=True))
     return 0
 
 

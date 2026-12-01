@@ -20,7 +20,8 @@ class PendingBoardTests(unittest.TestCase):
     def test_pending_ports_have_no_released_download(self):
         expected = {"gat562_mesh_watch13", "lilygo_techo_card", "lilygo_t_impulse_plus",
                     "muzi_base", "meshtiny", "nano_g2_ultra", "thinknode_m8",
-                    "heltec_mesh_solar"}
+                    "heltec_mesh_solar",
+                    "heltec_rc52", "thinknode_m4"}
         self.assertEqual(expected, PENDING_BOARDS)
         self.assertFalse(expected.intersection(QUALIFIED_BOARDS))
         mapping = json.loads((ROOT / "docs/bootloader_profiles.json").read_text())
@@ -33,13 +34,26 @@ class PendingBoardTests(unittest.TestCase):
             directory = ROOT / "src/boards" / board
             cmake = (directory / "board.cmake").read_text()
             make = (directory / "board.mk").read_text()
-            backend = "INTERNAL" if board == "heltec_mesh_solar" else "QSPI"
+            backend = "INTERNAL" if board in {"heltec_mesh_solar", "heltec_rc52", "thinknode_m4"} else "QSPI"
             self.assertIn(f"set(MOTA_{backend}_BOOTLOADER_UPDATE ON)", cmake)
             self.assertIn(f"-DMOTA_{backend}_BOOTLOADER_UPDATE=1", make)
             # NFC must survive both build systems on the Card.
             if board == "lilygo_techo_card":
                 self.assertIn("set(USE_NFCT yes)", cmake)
                 self.assertIn("USE_NFCT = yes", make)
+
+    def test_minew_external_display_keeps_shared_supply_out_of_led_pwm(self):
+        pins = '''
+#include "board.h"
+_Static_assert(LEDS_NUMBER == 1 && LED_PRIMARY_PIN == 39, "Use D2 on P1.07");
+#ifdef LED_SECONDARY_PIN
+#error "P1.05 may control carrier power"
+#endif
+_Static_assert(BUTTON_DFU == 27 && BUTTON_DFU_OTA == 11, "Keep stock K3/K4 entry");
+'''
+        subprocess.run(["cc", "-std=c11", "-Werror", "-fsyntax-only", "-x", "c", "-",
+                        "-I", str(ROOT / "src/boards/minewsemi_mx25le01")],
+                       input=pins, text=True, check=True)
 
     def test_compiled_pin_contracts(self):
         expected = {
@@ -50,6 +64,7 @@ class PendingBoardTests(unittest.TestCase):
             "meshtiny": [2, 1, 9, 4, 3, 22, 27, 29, 21, 2, 0x239A0029],
             "nano_g2_ultra": [0, 0, 38, 38, 8, 39, 6, 26, 36, 34, 0x42518695],
             "thinknode_m8": [0, 1, 12, 12, 46, 47, 44, 45, 7, 5, 0],
+            "wio_tracker_l1": [1, 1, 8, 8, 21, 25, 20, 24, 22, 23, 0x28861667],
         }
         source = '''#include <stdio.h>
 #define PINNUM(p,n) ((p)*32+(n))
@@ -128,7 +143,7 @@ int main(void) {
                     recovery_release.build(artifacts, root / "output", "v0.11.0-OTAFIX2.4.13")
 
     def test_internal_candidates_require_qualification_build_and_version(self):
-        for board in ("heltec_mesh_solar",):
+        for board in ("heltec_mesh_solar", "heltec_rc52", "thinknode_m4"):
             for options, reason in (([], "explicit qualification build"),
                                     (["MOTA_BOOTLOADER_TEST_BUILD=1"], "explicit test version")):
                 with self.subTest(board=board, options=options):
@@ -142,11 +157,11 @@ int main(void) {
                                                text=True, capture_output=True)
                         self.assertNotEqual(cmake.returncode, 0)
                         self.assertIn(reason, cmake.stdout + cmake.stderr)
-        header = subprocess.run(["cc", "-x", "c", "-", "-fsyntax-only", "-I",
-                                 str(ROOT / "src/boards/heltec_mesh_solar")],
-                                input='#include "board.h"\n', text=True, capture_output=True)
-        self.assertNotEqual(header.returncode, 0)
-        self.assertIn("explicit qualification build", header.stderr)
+            header = subprocess.run(["cc", "-x", "c", "-", "-fsyntax-only", "-I",
+                                     str(ROOT / "src/boards" / board)],
+                                    input='#include "board.h"\n', text=True, capture_output=True)
+            self.assertNotEqual(header.returncode, 0)
+            self.assertIn("explicit qualification build", header.stderr)
 
     def test_solar_preview_is_explicit_and_requires_an_exact_preview_tag(self):
         with tempfile.TemporaryDirectory() as temp:

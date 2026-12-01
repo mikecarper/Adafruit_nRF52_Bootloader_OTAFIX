@@ -30,9 +30,9 @@
 /*------------------------------------------------------------------*/
 /* LED
  *------------------------------------------------------------------*/
-#define LEDS_NUMBER           2
+// D2 is available on both carriers. Leave P1.05 (D1 / 3V3_EN) to the application.
+#define LEDS_NUMBER           1
 #define LED_PRIMARY_PIN       _PINNUM(1, 7)
-#define LED_SECONDARY_PIN     _PINNUM(1, 5)
 #define LED_STATE_ON          1
 
 /*------------------------------------------------------------------*/

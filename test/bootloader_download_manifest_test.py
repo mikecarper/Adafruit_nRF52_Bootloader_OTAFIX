@@ -10,6 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from build_bootloader_download_manifest import build_manifest
+from build_bootloader_mota_release import LEGACY_RAK_PROFILES
+from check_board_coverage import lookup_product, product_index
 
 
 class DownloadManifestTests(unittest.TestCase):
@@ -21,7 +23,8 @@ class DownloadManifestTests(unittest.TestCase):
                         "draft": False, "prerelease": False, "assets": []}
         for profile in self.mapping["profiles"]:
             prefix = profile["id"] + "_bootloader-" + tag
-            sd_version = "7.3.0" if profile["id"] == "meshtracker_x1" else "6.1.1"
+            cmake = (ROOT / "src/boards" / profile["id"] / "board.cmake").read_text()
+            sd_version = "7.3.0" if "set(SD_VERSION 7.3.0)" in cmake else "6.1.1"
             for name in ("update-" + prefix + "_mbr.uf2", prefix + "_s140_" + sd_version + ".zip",
                          prefix + "_s140_" + sd_version + ".hex"):
                 self.release["assets"].append({"name": name, "size": 100,
@@ -47,6 +50,82 @@ class DownloadManifestTests(unittest.TestCase):
         manifest = build_manifest(self.release, self.mapping)
         self.assertNotIn("update-R_", manifest["profiles"][0]["files"]["uf2"]["name"])
 
+    def test_retail_variants_share_one_download_set_and_application_key(self):
+        products = product_index(build_manifest(self.release, self.mapping))
+        groups = (
+            ("LilyGo T-Echo", "LilyGo T-Echo Plus", "lilygo_techo", "LilyGo_T-Echo", "6.1.1"),
+            ("Heltec MeshPocket 5000 mAh", "Heltec MeshPocket 10000 mAh",
+             "heltec_mesh_pocket", "Mesh_pocket", "6.1.1"),
+            ("SenseCAP Solar Node P1", "SenseCAP Solar Node P1-Pro",
+             "sensecap_solar_p1", "SenseCap_Solar", "7.3.0"),
+            ("MinewSemi ME25LS01-4Y10TD", "MinewSemi ME25LS01-4Y10TD e-ink",
+             "minewsemi_mx25le01", "Minewsemi_me25ls01", "7.3.0"),
+        )
+        for name, variant, board, key, sd in groups:
+            with self.subTest(variant=variant):
+                profile = products[name.casefold()]
+                self.assertIs(profile, products[variant.casefold()])
+                self.assertEqual(profile["id"], board)
+                self.assertEqual(profile["meshcoreHardware"], [key])
+                self.assertTrue(profile["files"]["uf2"]["name"].startswith(f"update-{board}_bootloader-"))
+                self.assertTrue(profile["files"]["zip"]["name"].endswith(f"_s140_{sd}.zip"))
+        self.assertNotIn("heltec meshpocket v2", products)
+
+    def test_case_insensitive_duplicate_retail_names_are_rejected(self):
+        self.mapping["profiles"][0]["productNames"] = ["LILYGO T-ECHO PLUS"]
+        with self.assertRaisesRegex(ValueError, "ambiguous product name"):
+            build_manifest(self.release, self.mapping)
+
+    def test_lookup_by_id_label_hardware_and_retail_alias(self):
+        catalog = build_manifest(self.release, self.mapping)
+        for section in ("profiles", "unavailableProfiles"):
+            for profile in catalog[section]:
+                for name in (profile["id"], profile["label"], *profile["meshcoreHardware"],
+                             *profile.get("productNames", [])):
+                    with self.subTest(name=name):
+                        result = lookup_product(catalog, name.upper())
+                        self.assertEqual(profile["id"], result["id"])
+                        self.assertEqual(profile["meshcoreHardware"], result["meshcoreHardware"])
+                        self.assertNotIn("files", result)
+                        if section == "profiles":
+                            self.assertEqual("normal", result["status"])
+                        else:
+                            self.assertEqual(profile["qualification"]["status"], result["status"])
+                            self.assertEqual(profile["reason"], result["reason"])
+        for product, board in (
+                ("Heltec T114 without display", "heltec_t114"),
+                ("LilyGo T-Echo Lite without shell", "lilygo_techo_lite"),
+                ("Seeed Wio Tracker L1 Pro 1W", "wio_tracker_l1"),
+                ("Wio Tracker L1 Lite", "wio_tracker_l1"),
+                ("Wio Tracker L1 Pro", "wio_tracker_l1"),
+                ("T-Echo Plus", "lilygo_techo"),
+                ("T-Echo Card", "lilygo_techo_card"),
+                ("GAT562 Mesh Tracker Pro", "gat562"),
+                ("RAK3401", "wiscore_rak3401_auto"),
+                ("R1 Neo", "wiscore_rak4631_auto"),
+                ("Heltec RC52 with display", "heltec_rc52"),
+                ("Muzi Base Duo SuperIO", "muzi_base")):
+            self.assertEqual(lookup_product(catalog, product)["id"], board)
+
+    def test_historical_ids_and_unknown_products_have_no_normal_recommendation(self):
+        for board in LEGACY_RAK_PROFILES:
+            result = lookup_product(self.mapping, board)
+            self.assertEqual((board, "historical-recovery-only"), (result["id"], result["status"]))
+            self.assertTrue(result["reason"])
+            self.assertNotIn("files", result)
+        self.assertEqual(lookup_product(self.mapping, "Heltec_tower_v2")["status"], "retired")
+        for name in ("RAK", "Heltec MeshPocket V2", "R1 Neo Plus"):
+            self.assertIsNone(lookup_product(self.mapping, name))
+
+    def test_cross_section_names_and_historical_ids_cannot_be_shadowed(self):
+        unavailable = self.mapping["unavailableProfiles"][0]
+        for name in ("LILYGO T-ECHO PLUS", "RAK_4631",
+                     "WISCORE_RAK3401_AUTO", "Heltec T096", "wiscore_rak4631_board"):
+            with self.subTest(name=name):
+                unavailable["productNames"] = [name]
+                with self.assertRaisesRegex(ValueError, "ambiguous product name"):
+                    build_manifest(self.release, self.mapping)
+
     def test_x1_requires_actual_assets_not_a_synthetic_download(self):
         self.release["assets"] = [asset for asset in self.release["assets"]
                                   if not asset["name"].startswith("meshtracker_x1_")]
@@ -70,11 +149,16 @@ class DownloadManifestTests(unittest.TestCase):
         for h in ("ikoka_stick_nrf_33dbm", "ikoka_nano_nrf_30dbm",
                   "ikoka_handheld_nrf_e22_30dbm_096", "solarxiao_33S"):
             self.assertEqual("xiao_nrf52840_ble", aliases[h])
-        for h in ("WioTrackerL1-1W", "WioTrackerL1Eink"):
+        for h in ("WioTrackerL1", "WioTrackerL1Eink", "WioTrackerL1-1W"):
             self.assertEqual("wio_tracker_l1", aliases[h])
+        wio = next(p for p in manifest["profiles"] if p["id"] == "wio_tracker_l1")
+        self.assertEqual("WTL1_DFU", wio["deviceName"])
+        self.assertEqual("qspi", wio["storage"])
+        self.assertTrue(wio["files"]["uf2"]["name"].startswith("update-wio_tracker_l1_bootloader-"))
+        self.assertTrue(wio["files"]["zip"]["name"].endswith("_s140_7.3.0.zip"))
         self.assertEqual("heltec_mesh_tower_v2_sdcard", aliases["Heltec_tower_v2_sdcard"])
         gaps = {h: p for p in manifest["unavailableProfiles"] for h in p["meshcoreHardware"]}
-        self.assertEqual(14, len(gaps))
+        self.assertEqual(16, len(gaps))
         self.assertEqual("meshtracker_x1", aliases["MeshTracker_X1"])
         self.assertEqual("internal", next(p for p in manifest["profiles"]
                                          if p["id"] == "meshtracker_x1")["storage"])
@@ -83,7 +167,8 @@ class DownloadManifestTests(unittest.TestCase):
         self.assertTrue(x1["files"]["zip"]["name"].endswith("_s140_7.3.0.zip"))
         self.assertTrue(x1["files"]["hex"]["name"].endswith("_s140_7.3.0.hex"))
         for h in ("wio_wm1110", "GAT562_Mesh_Watch13", "ThinkNode_M8", "LilyGo_T-Echo_Card",
-                  "Heltec_tower_v2"):
+                  "Heltec_tower_v2", "heltec_rc52",
+                  "heltec_rc52_without_display", "ThinkNode_M4"):
             self.assertNotIn(h, aliases)
             self.assertTrue(gaps[h]["reason"])
             self.assertNotIn("files", gaps[h])

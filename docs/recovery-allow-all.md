@@ -1,17 +1,20 @@
 # Allow-all board recovery release
 
-These are temporary **recovery bridges**, not normal bootloader upgrades.
-`RECOVERY_ALLOW_ALL_BOARDS=1` permits arbitrary manual bootloader installs
-over Legacy serial/BLE DFU and bootloader-family UF2. It is available for every
-board profile; each profile still supports only its normal transports.
+Use normal board packages for routine updates and compatible manual recovery.
+Current normal and `R_` builds use the same manual USB UF2 and Legacy DFU
+compatibility checks. They accept older images with valid bounds and startup
+vectors. Supplied board IDs, manifest checksums and SoftDevice/layout metadata
+are checked. `R_` builds retain a labelled package and the historical
+`3401_AUTO_DFU` and `4631_AUTO_DFU` identities for migration.
+See [bootloader replacement policy](bootloader-open-update-policy.md).
 
 Use `OTAFIX-2.4.12-R_recovery.zip` from the
 [current 2.4.12 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12).
 It contains 28 recovery profiles with inventory and checksums. Nine pending
 source ports and the historical internal-only Tower profile remain excluded.
 The source tree supports MeshTracker X1 for the next release, bringing its
-recovery inventory to 29 profiles and leaving eight pending source ports.
-This does not add an X1 file to the existing 2.4.12 archive.
+recovery inventory to 29 profiles. The pending L1 Pro 1W port is excluded
+from that recovery inventory until it is qualified.
 It includes the narrow Bluetooth handoff fault fallback for older MeshCore
 applications and the current USB fixes. The separate signed bootloader mOTA
 bundle remains board-protected; no Open kit or automatic settings erase is
@@ -25,7 +28,7 @@ tuple and seven compared settings were preserved. That report describes
 qualification images and the historical source-only rebuild tags; use the
 2.4.12 archive for current recovery.
 
-New recovery builds ignore the incoming bootloader's board, name, version,
+The published 2.4.12 recovery builds ignore the incoming bootloader's board, name, version,
 BLMF/BLM2 manifest, manifest CRC and layout declarations. They accept older
 manifest-free binaries and shorter word-aligned bootloader images, including
 the original 39,000-byte RAK4631 OTAFIX 2.3 ZIP, without a host wrapper.
@@ -76,8 +79,8 @@ a successful copy alone does not prove activation. No automatic filesystem
 erase is added. Verify the 2.4.12 packed version (`0x02040CFF`) and installed
 manifest CRC against the selected recovery profile's inventory.
 
-Confirm the physical board manually. Allow-all means the bridge can accept the
-wrong board again. Do not leave it installed for normal use. Back up settings
+Confirm the physical board manually. The 2.4.12 allow-all bridge can accept the
+wrong board again. Finish recovery with the normal image. Back up settings
 where possible and plan for application/settings loss during recovery.
 
 For standard `3401_DFU` / `4631_DFU` devices, the normal 2.4.12 `*_auto`
@@ -119,6 +122,9 @@ On-device recovery text uses `R_` plus the packed version, for example
 `R_0x02040C01`. Full Git descriptions, including dirty/test markers, remain in
 package names without consuming scarce bootloader flash. SoftDevice identity
 remains in the compatibility manifest and package metadata.
+
+For T-Echo Lite recovery, install the code packer dependencies with
+`python3 -m pip install -r tools/requirements-packed.txt`.
 
 For one board:
 

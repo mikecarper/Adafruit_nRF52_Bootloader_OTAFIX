@@ -7,6 +7,8 @@ import hashlib
 import re
 from pathlib import Path
 
+from build_bootloader_mota_release import COMPILE_ONLY_BOARDS
+
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARDS = ROOT / "src" / "boards"
@@ -106,6 +108,8 @@ def main() -> int:
             raise ValueError(f"{board_dir.name}: DEVICE_NAME is not canonical printable ASCII")
         board_h = board_header(board_dir / "board.h")
         board_id = (define_hex(board_h, "USB_DESC_VID") << 16) | define_hex(board_h, "USB_DESC_UF2_PID")
+        if board_dir.name in COMPILE_ONLY_BOARDS and board_id == 0:
+            continue
         if board_id in (0, 0xFFFFFFFF):
             raise ValueError(f"{board_dir.name}: invalid manifest board ID")
 

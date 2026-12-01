@@ -50,6 +50,7 @@
 #include <stdio.h>
 
 #include "bootloader.h"
+#include "bootloader_settings.h"
 
 //--------------------------------------------------------------------+
 //
@@ -211,6 +212,13 @@ STATIC_ASSERT((USER_FLASH_END - USER_FLASH_START) % UF2_FIRMWARE_BYTES_PER_SECTO
 #define FS_START_ROOTDIR_SECTOR   (FS_START_FAT1_SECTOR + BPB_SECTORS_PER_FAT)
 #define FS_START_CLUSTERS_SECTOR  (FS_START_ROOTDIR_SECTOR + ROOT_DIR_SECTOR_COUNT)
 
+#define CURRENT_FIRST_CLUSTER (2u + NUM_INFO_SECTORS)
+#define CURRENT_FIRST_LBA     (FS_START_CLUSTERS_SECTOR + NUM_INFO_SECTORS)
+#define CURRENT_MAX_BLOCKS    ((USER_FLASH_END - USER_FLASH_START) / UF2_FIRMWARE_BYTES_PER_SECTOR)
+STATIC_ASSERT(CURRENT_FIRST_CLUSTER + CURRENT_MAX_BLOCKS <= CLUSTER_COUNT + 2u);
+
+static uint32_t current_blocks;
+
 #if defined(UF2_COMPACT_RECOVERY_VOLUME)
 // Emit fixed FAT metadata as bytes instead of synthesizing many packed-field
 // stores at runtime. Each information file occupies one sector.
@@ -251,11 +259,11 @@ static FAT_BootBlock const BootBlock = {
     .TotalSectors32       = (BPB_TOTAL_SECTORS > 0xFFFF) ? BPB_TOTAL_SECTORS : 0,
     .PhysicalDriveNum     = 0x80, // to match MediaDescriptor of 0xF8
     .ExtendedBootSig      = 0x29,
+    // The firmware export has a different allocation from the marker volume.
 #if defined(UF2_EMPTY_RECOVERY_FILES)
-    .VolumeSerialNumber   = 0x00420043,
+    .VolumeSerialNumber   = 0x00420046,
 #else
-    // Make hosts discard cached sectors from the old, flash-backed volume.
-    .VolumeSerialNumber   = 0x00420044,
+    .VolumeSerialNumber   = 0x00420045,
 #endif
     .VolumeLabel          = UF2_VOLUME_LABEL,
     .FilesystemIdentifier = "FAT16   ",
@@ -290,6 +298,22 @@ static inline bool in_uicr_space(uint32_t addr)
 //--------------------------------------------------------------------+
 //
 //--------------------------------------------------------------------+
+
+void uf2_init(void) {
+  bootloader_settings_t const* settings;
+  bootloader_util_settings_get(&settings);
+  uint32_t const app_start = DFU_BANK_0_REGION_START;
+  uint32_t const app_size = settings->bank_0_size;
+
+  // Freeze the allocation when USB starts. Settings can be invalidated by a
+  // new copy, but the host still has the old read-only cluster chain cached.
+  current_blocks = CURRENT_MAX_BLOCKS;
+  if (app_start - USER_FLASH_START < USER_FLASH_END - USER_FLASH_START &&
+      app_size - 1u < USER_FLASH_END - app_start) {
+    current_blocks = (app_start - USER_FLASH_START + app_size + UF2_FIRMWARE_BYTES_PER_SECTOR - 1u) /
+                     UF2_FIRMWARE_BYTES_PER_SECTOR;
+  }
+}
 
 /*------------------------------------------------------------------*/
 /* Read the recovery volume
@@ -326,10 +350,15 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
         if (sectionIdx == 0) {
             // first FAT entry must match BPB MediaDescriptor
             data[0] = BPB_MEDIA_DESCRIPTOR_BYTE;
-            // FAT16 reserves entries 0 and 1. Each populated text file uses
-            // one cluster. All other clusters are free for the host to write.
-            uint32_t const end = (2u + NUM_INFO_SECTORS) * FAT_ENTRY_SIZE;
-            memset(data + 1, 0xff, end - 1u);
+            // FAT16 reserves entries 0 and 1. Each text file ends after one cluster.
+            memset(data + 1, 0xff, CURRENT_FIRST_CLUSTER * FAT_ENTRY_SIZE - 1u);
+        }
+        uint32_t const first = sectionIdx * FAT_ENTRIES_PER_SECTOR;
+        uint32_t const end = CURRENT_FIRST_CLUSTER + current_blocks;
+        uint32_t const start = first < CURRENT_FIRST_CLUSTER ? CURRENT_FIRST_CLUSTER : first;
+        for (uint32_t cluster = start; cluster - first < FAT_ENTRIES_PER_SECTOR && cluster < end; ++cluster) {
+            uint16_t const next = cluster + 1u == end ? 0xffffu : cluster + 1u;
+            memcpy(data + (cluster - first) * FAT_ENTRY_SIZE, &next, sizeof(next));
         }
     } else if (block_no < FS_START_CLUSTERS_SECTOR) { // Requested root directory sector
 
@@ -371,6 +400,12 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
             }
         }
 #endif
+        if (sectionIdx == 0) {
+            DirEntry* current = (DirEntry*)data + NUM_FILES;
+            current->attrs = 0x01; // FAT read-only attribute
+            current->startCluster = CURRENT_FIRST_CLUSTER;
+            current->size = current_blocks * BPB_SECTOR_SIZE;
+        }
 
 #if !defined(UF2_EMPTY_RECOVERY_FILES)
     } else if (block_no < FS_START_CLUSTERS_SECTOR + NUM_INFO_SECTORS) {
@@ -385,6 +420,19 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
         }
 #endif
 #endif
+    } else if (block_no - CURRENT_FIRST_LBA < current_blocks) {
+        uint32_t const index = block_no - CURRENT_FIRST_LBA;
+        UF2_Block* block = (void*)data;
+        block->magicStart0 = UF2_MAGIC_START0;
+        block->magicStart1 = UF2_MAGIC_START1;
+        block->magicEnd = UF2_MAGIC_END;
+        block->flags = UF2_FLAG_FAMILYID;
+        block->targetAddr = USER_FLASH_START + index * UF2_FIRMWARE_BYTES_PER_SECTOR;
+        block->payloadSize = UF2_FIRMWARE_BYTES_PER_SECTOR;
+        block->blockNo = index;
+        block->numBlocks = current_blocks;
+        block->familyID = CFG_UF2_BOARD_APP_ID;
+        memcpy(block->data, (void const*)(uintptr_t)block->targetAddr, block->payloadSize);
     }
 }
 
@@ -462,14 +510,15 @@ static bool prepare_app_block(UF2_Block const* block, WriteState* state) {
 
 // Keep the UF2 state machine outside TinyUSB's transfer-event stack frame.
 __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, WriteState* state) {
-  (void)block_no;
   UF2_Block* block = (void*)data;
 
   if (state->aborted) {
     return -1;
   }
 
-  if (!is_uf2_block(block)) {
+  // A host can replay cached CURRENT.UF2 sectors in the same WRITE10 as a
+  // new file. Skip the synthetic extent before it can set transfer geometry.
+  if (block_no - CURRENT_FIRST_LBA < current_blocks || !is_uf2_block(block)) {
     return -1;
   }
 

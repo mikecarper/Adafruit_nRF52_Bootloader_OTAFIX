@@ -174,6 +174,10 @@ excludes pending ports; qualification CI can still check the draft compiles.
 
 ## ThinkNode M4
 
+The current source includes an internal-staging, compile-only candidate
+with the verified user button and an invalid USB identity. The investigation
+below records the remaining hardware facts for a flashable port.
+
 - MeshCore `0a15c487d8b8`,
   [PR 3463](https://github.com/meshcore-dev/MeshCore/pull/3463).
 - Meshtastic `233e6acc8510`,

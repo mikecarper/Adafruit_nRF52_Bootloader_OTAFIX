@@ -544,8 +544,7 @@ static void check_dfu_mode(void) {
 
     if (_ota_dfu) {
       #ifdef DFU_HAS_DISPLAY
-        board_display_init();
-        screen_draw_ble();
+        if (board_display_init()) screen_draw_ble();
       #endif
       led_state(STATE_BLE_DISCONNECTED);
 #if defined(MOTA_RAK_SD_STORE)

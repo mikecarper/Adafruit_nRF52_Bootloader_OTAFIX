@@ -29,6 +29,9 @@
 
 #define PIN_LDO_ENABLE _PINNUM(0, 30)
 
+// Normalize Thumb calls before DEFLATE to fit the keyed build with e-paper.
+#define OTAFIX_PACK_THUMB_CALLS 1
+
 /*------------------------------------------------------------------*/
 /* LED
  *------------------------------------------------------------------*/
@@ -54,6 +57,18 @@
 #define MOTA_QSPI_IO3_PIN      _PINNUM(0, 26)
 #define MOTA_QSPI_POWER_PIN    PIN_LDO_ENABLE
 #define MOTA_QSPI_POWER_ACTIVE 1
+
+#ifndef DFU_HEADLESS
+  #define DISPLAY_CONTROLLER_SSD1681
+  #define DISPLAY_AUTO_DETECT 1
+  #define DISPLAY_PIN_SCK _PINNUM(0, 19)
+  #define DISPLAY_PIN_MOSI _PINNUM(0, 20)
+  #define DISPLAY_PIN_CS _PINNUM(0, 22)
+  #define DISPLAY_PIN_DC _PINNUM(0, 21)
+  #define DISPLAY_PIN_RST _PINNUM(0, 28)
+  #define DISPLAY_PIN_BUSY _PINNUM(0, 3)
+  #define DISPLAY_PIN_BS1 _PINNUM(1, 12)
+#endif
 
 //--------------------------------------------------------------------+
 // BLE OTA
