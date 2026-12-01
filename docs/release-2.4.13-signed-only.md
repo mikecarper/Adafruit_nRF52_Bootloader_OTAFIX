@@ -14,7 +14,9 @@ trust list and admin approval.
 
 Choose the exact nRF52840 board. **Standard OTAFIX bootloader** loads the
 regular release ZIP. **Signed-only OTAFIX bootloader** accepts a generated
-key, an imported private PEM, or an imported public PEM. The flasher
+key, an imported private or public PEM, or a passphrase and recovery ID.
+Leave the ID empty for a new passphrase-derived key. Save the displayed
+ID and the phrase to recreate the key. The flasher
 downloads a private PEM backup when it generates a key and stores a
 non-exportable signing key in the browser.
 
@@ -43,7 +45,13 @@ Generate a private key or import your own P-256 PEM.
 ```sh
 python3 otafix_bootloader.py --board heltec_t114 --signed-only --generate-key owner.pem
 python3 otafix_bootloader.py --board heltec_t114 --signed-only --key owner.pem
+python3 otafix_bootloader.py --board heltec_t114 --signed-only --passphrase-key owner.pem
 ```
+
+The passphrase option prompts in the terminal and prints the recovery ID.
+Pass the original ID with `--recovery-id` to recreate a key. The browser and
+CLI use the same derivation. Common passwords make signing keys easier to
+guess.
 
 Use the prepared ZIP with the normal DFU review and install flow, or pass
 `--port` to invoke `adafruit-nrfutil` against an explicitly selected DFU port.

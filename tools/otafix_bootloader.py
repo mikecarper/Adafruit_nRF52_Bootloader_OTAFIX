@@ -3,6 +3,7 @@
 
 import argparse
 import binascii
+from getpass import getpass
 import hashlib
 import io
 import json
@@ -12,6 +13,7 @@ import re
 import struct
 import subprocess
 import tempfile
+import unicodedata
 from urllib.request import Request, urlopen
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 import zlib
@@ -26,6 +28,8 @@ CODE_LIMIT = 0x9F50
 MANIFEST = 0x9FB4
 CRC = 0x9FDC
 KEY_MARKER = b"DFUPK256"
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+RECOVERY_ID = re.compile(r"v1:([a-f0-9]{32})", re.IGNORECASE)
 
 
 def fetch(url, limit=4 << 20):
@@ -191,18 +195,46 @@ def sign_application(source, key_path):
     return output.getvalue()
 
 
+def derive_dfu_key(phrase, recovery_id):
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    password = unicodedata.normalize("NFC", phrase).encode("utf-8")
+    if not 1 <= len(password) <= 4096:
+        raise ValueError("enter a passphrase of 1 to 4096 UTF-8 bytes")
+    recovery_id = recovery_id or "v1:" + os.urandom(16).hex()
+    match = RECOVERY_ID.fullmatch(recovery_id)
+    if not match:
+        raise ValueError("expected v1: followed by 32 hexadecimal characters")
+    salt = b"OTAFIX P-256 phrase v1" + bytes.fromhex(match[1])
+    material = hashlib.scrypt(password, salt=salt, n=65536, r=8, p=2, dklen=32, maxmem=96 << 20)
+    scalar = int.from_bytes(material, "big") % (P256_ORDER - 1) + 1
+    return ec.derive_private_key(scalar, ec.SECP256R1()), "v1:" + match[1].lower()
+
+
 def public_key(args):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
 
-    if args.generate_key:
-        key = ec.generate_private_key(ec.SECP256R1())
-        fd = os.open(args.generate_key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    destination = args.generate_key or args.passphrase_key
+    if destination:
+        if args.passphrase_key:
+            if not os.isatty(0):
+                raise ValueError("passphrase entry requires an interactive terminal")
+            phrase = getpass("Passphrase: ")
+            if phrase != getpass("Confirm passphrase: "):
+                raise ValueError("passphrases differ")
+            key, recovery_id = derive_dfu_key(phrase, args.recovery_id)
+        else:
+            key = ec.generate_private_key(ec.SECP256R1())
+            recovery_id = None
+        fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as stream:
             stream.write(key.private_bytes(serialization.Encoding.PEM,
                                            serialization.PrivateFormat.PKCS8,
                                            serialization.NoEncryption()))
-        print(f"Saved private key to {args.generate_key}")
+        print(f"Saved private key to {destination}")
+        if recovery_id:
+            print(f"Keep this recovery ID with your records: {recovery_id}")
     else:
         data = args.key.read_bytes()
         try:
@@ -233,6 +265,8 @@ def main():
     keys = parser.add_mutually_exclusive_group()
     keys.add_argument("--key", type=Path, help="P-256 private or public PEM")
     keys.add_argument("--generate-key", type=Path, help="create a new owner-only P-256 PEM")
+    keys.add_argument("--passphrase-key", type=Path, help="derive the P-256 key and write its private PEM")
+    parser.add_argument("--recovery-id", help="existing v1: recovery ID for --passphrase-key")
     parser.add_argument("--output", type=Path, help="output DFU ZIP, or .mota with --mota-sign-key")
     parser.add_argument("--mota-sign-key", type=Path, help="trusted Ed25519 seed for a LoRa recovery package")
     parser.add_argument("--motatool", default="motatool", help="motatool executable for LoRa recovery")
@@ -242,11 +276,13 @@ def main():
         parser.error("--tag must be an exact standard OTAFIX tag")
     if args.board and not re.fullmatch(r"[a-z0-9_]+", args.board):
         parser.error("invalid board profile")
+    if args.recovery_id and not args.passphrase_key:
+        parser.error("--recovery-id requires --passphrase-key")
     if args.sign_application and (not args.key or args.signed_only or args.mota_sign_key or args.tag):
         parser.error("--sign-application requires --key with a P-256 private PEM")
-    if not args.sign_application and (args.signed_only != bool(args.key or args.generate_key)
+    if not args.sign_application and (args.signed_only != bool(args.key or args.generate_key or args.passphrase_key)
                                      or (args.signed_only and args.list)):
-        parser.error("--signed-only requires --key or --generate-key and an exact board")
+        parser.error("--signed-only requires --key, --generate-key or --passphrase-key and an exact board")
     if args.mota_sign_key and (not args.signed_only or args.port):
         parser.error("--mota-sign-key is for signed-only LoRa recovery")
     try:
