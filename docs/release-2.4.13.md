@@ -46,7 +46,14 @@ is `0x02040DFF`.
 All 40 source profiles built locally. Ten hardware-pending profiles, including
 Heltec RC52 and Muzi Base, are excluded from downloads. Physical update tests
 on T-Echo Plus and the Minew e-paper carrier and the Wio L1 Pro 1W migration
-remain pending.
+remain pending. Physical display detection on the T114 and T-Echo Lite
+remains unqualified on this release image.
+
+The exact release image on the Mercerwood RAK3401 passed mounted USB
+enumeration, application and SoftDevice readback against SWD, and restore
+from a new UF2 file. The CDC transport acknowledged a no-write probe.
+The wired lock selected Legacy BLE DFU. Wireless unlock restored USB
+access and the original application and SoftDevice matched readback.
 
 On the earlier `7d98ed5` qualification build, a combined RAK4631 on
 header-wired W25Q16 confirmed a healthy application and restored the original

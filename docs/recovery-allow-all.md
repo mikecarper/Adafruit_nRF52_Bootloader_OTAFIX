@@ -156,7 +156,7 @@ recovery packages. A blank `release_tag` produces test artifacts only.
 Production builds use no test-version override. Their inventory records the
 source and distribution tag objects/commits, each installed manifest CRC and
 artifact checksums. Recovery-only publication remains a non-latest prerelease;
-the normal 2.4.12 release is the stable latest release.
+the normal OTAFIX release remains the latest stable download.
 
 Historical standalone 2.4.11 recovery assets included pending ports using
 `--include-pending`. That is not the current normal-release archive policy.

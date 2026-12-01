@@ -205,7 +205,7 @@ The WM1110 Dev Kit still needs a UART recovery path on nRF52840.
 | `keepteen_lt1` | `KeepteenLT1` |
 | `lilygo_techo` | `LilyGo_T-Echo` |
 | `lilygo_techo_lite` | `LilyGo_T-Echo-Lite`, `LilyGo_T-Echo-Lite_non_shell` |
-| `meshtracker_x1` (next release) | `MeshTracker_X1` |
+| `meshtracker_x1` | `MeshTracker_X1` |
 | `minewsemi_mx25le01` | `Minewsemi_me25ls01` |
 | `pca10056` | `PCA10056` |
 | `promicro_nrf52840` | `ProMicro` |
