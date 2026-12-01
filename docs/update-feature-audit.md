@@ -1,9 +1,12 @@
-# Update feature audit: OTAFIX 2.4.12
+# OTAFIX 2.4.12 update feature audit
 
-The [current 2.4.12 release](release-2.4.12.md) contains 23 normal profiles
+The [2.4.12 release](release-2.4.12.md) contains 23 normal profiles
 and a separate 28-profile recovery archive. Nine source ports remain pending
 and excluded. This is an inventory of compiled update capabilities and
 package coverage, not physical qualification of every storage module.
+
+For the current profile list and new features, see the
+[2.4.13 release notes](release-2.4.13.md).
 
 ## Findings
 

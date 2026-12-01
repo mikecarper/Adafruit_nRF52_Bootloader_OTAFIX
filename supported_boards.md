@@ -1,15 +1,11 @@
 # Supported Boards
 
-The current [OTAFIX 2.4.12 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12)
-provides 23 normal profiles. Use its
-[exact-board download manifest](docs/bootloader-download-manifest.md) for
-files and checksums. The separate recovery archive contains 28 profiles.
-The source tree additionally supports MeshTracker X1 for the next release:
-24 normal and 29 recovery profiles, with ten source ports still pending.
-The Wio Tracker L1 Pro 1W uses the shared L1 profile in the next download
-manifest. Heltec RC52 and ThinkNode M4 are qualification ports.
-This does not add files to the already-published 2.4.12 release.
-See the [release notes](docs/release-2.4.12.md) for hardware-test limits.
+The [OTAFIX 2.4.13 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13)
+provides 24 normal profiles, including MeshTracker X1 and the shared Wio
+Tracker L1 profile. Use the [download manifest](docs/bootloader-download-manifest.md)
+for exact files and checksums. The recovery archive contains 29 profiles.
+Ten source ports, including Heltec RC52 and ThinkNode M4, await hardware
+qualification. See the [release notes](docs/release-2.4.13.md) for test coverage.
 
 ## Adafruit Boards
 
@@ -29,7 +25,7 @@ See the [release notes](docs/release-2.4.12.md) for hardware-test limits.
 | keepteen_lt1 | Keepteen LT1 | 0x239A:0x00B3 | https://www.keepteen.com/ |
 | lilygo_techo | LilyGo T-Echo and T-Echo Plus (Plus hardware test pending) | 0x239A:0x0029 | https://github.com/Xinyuan-LilyGO/LilyGo-T-Echo |
 | lilygo_techo_lite | LilyGo T-Echo Lite | 0x239A:0x00DA | https://lilygo.cc/products/t-echo-lite |
-| meshtracker_x1 (next release) | Seeed MeshTracker X1, internal staging | 0x2886:0x0057 | https://wiki.seeedstudio.com/sensecap_meshtracker_x1_meshcore/ |
+| meshtracker_x1 | Seeed MeshTracker X1, internal staging | 0x2886:0x0057 | https://wiki.seeedstudio.com/sensecap_meshtracker_x1_meshcore/ |
 | minewsemi_mx25le01 | MinewSemi MX25LE01 dev board (ME25LS01-4Y10TD), with or without external e-paper (e-paper carrier test pending) | 0x239A:0x0029 | https://www.minewsemi.com |
 | pca10056 | Nordic nRF52840 DK | 0x239A:0x00DA | https://www.nordicsemi.com/Products/Development-hardware/nRF52840-DK |
 | promicro_nrf52840 | ProMicro NRF52840 | 0x239A:0x00B3 | https://www.nologo.tech/product/otherboard/NRF52840.html |
@@ -50,7 +46,7 @@ before changing a Tower's storage profile. The historical internal-only target
 is source-only; current downloads use the combined SD-primary profile. Its
 shared identity does not authorize cross-profile LoRa installation.
 
-The five historical dedicated RAK profiles remain in the 2.4.12 recovery
+The five historical dedicated RAK profiles remain in the 2.4.13 recovery
 archive for installed-identity migration. They are not competing normal
 downloads. The historical internal-only Tower is excluded from that archive.
 See [recovery instructions](docs/recovery-allow-all.md).

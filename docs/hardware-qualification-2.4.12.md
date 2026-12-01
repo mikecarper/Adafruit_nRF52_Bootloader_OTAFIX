@@ -1,6 +1,6 @@
 # OTAFIX 2.4.12 qualification
 
-[Current release: OTAFIX 2.4.12](release-2.4.12.md).
+[OTAFIX 2.4.12 release](release-2.4.12.md).
 
 Qualification completed on 2026-10-22, America/Los_Angeles. Production artifacts
 use clean exact tag `v0.11.0-OTAFIX2.4.12`, packed version `0x02040CFF`; the

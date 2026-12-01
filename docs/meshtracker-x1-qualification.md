@@ -1,15 +1,11 @@
 # MeshTracker X1 supported internal-staging profile
 
-Current release: [OTAFIX 2.4.12](release-2.4.12.md). [Download 2.4.12](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12).
+Current release: [OTAFIX 2.4.13](release-2.4.13.md). [Download 2.4.13](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
 
-MeshTracker X1 is supported in the source tree and included in the next normal,
-recovery and signed bootloader-mOTA release inventories. This promotion follows
-the upstream [OTAFIX 2.5 X1 release](https://github.com/meshtastic/nRF52_Bootloader/releases/tag/0.9.2-OTAFIX2.5)
-and [2.6.0 release](https://github.com/meshtastic/nRF52_Bootloader/releases/tag/2.6.0),
-which reports X1 testing. Our exact profile retains the factory identity and
-internal staging described below. Existing 2.4.12 assets and their manifest are
-unchanged; a new release must publish the X1 files before remote downloaders
-can offer them. No local physical X1 test is claimed by this promotion.
+OTAFIX 2.4.13 includes MeshTracker X1 in the normal, recovery and signed
+bootloader mOTA inventories. The profile retains the factory USB identity
+and uses internal staging. Local testing covers Linux BLE application DFU
+and wired application preservation.
 
 The matching MeshCore Repeater and Room builds use the internal OTA staging
 profile. Existing external-staging X1 applications cannot supply this handoff.

@@ -1,13 +1,10 @@
 # Bootloader download manifest
 
-The current stable release is [OTAFIX 2.4.12](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12).
-Download its [manifest](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.12/bootloader-manifest.json)
-and [SHA-256 sidecar](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.12/bootloader-manifest.json.sha256)
-for the 23 normal profiles.
-
-The source tree also supports MeshTracker X1 for the next release (24 normal
-profiles). Its exact files must be uploaded by that new release before the
-generator can add an X1 download; existing 2.4.12 metadata is unchanged.
+The OTAFIX 2.4.13 release publishes a manifest for 24 normal profiles,
+including MeshTracker X1. Use the
+[manifest](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.13/bootloader-manifest.json)
+and [SHA-256 sidecar](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.13/bootloader-manifest.json.sha256)
+to verify the exact files.
 
 Every normal release publishes `bootloader-manifest.json` and its SHA-256
 sidecar. This is download metadata, not the Nordic DFU manifest inside each
@@ -60,7 +57,7 @@ combined SD/internal profile, `heltec_mesh_tower_v2_sdcard`. Its historical
 internal-only profile has no normal download and needs a one-time local
 migration. Old RAK identities still need the documented recovery bridge
 before installing a normal compatible image. See the
-[2.4.12 release notes](release-2.4.12.md) for capability and qualification limits.
+[2.4.13 release notes](release-2.4.13.md) for capability and qualification limits.
 
 To add metadata to an existing release without rebuilding its binaries:
 

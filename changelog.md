@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## OTAFIX 2.4.13
+
+See the [release notes](docs/release-2.4.13.md).
+
 - Allow manual USB/Legacy BLE bootloader replacement without a separate recovery
   image or OTAFIX manifest. Retain bounds/vectors and recognizable compatibility
   checks; accept compatible XIAO nRF52840 Sense/non-Sense identities interchangeably.

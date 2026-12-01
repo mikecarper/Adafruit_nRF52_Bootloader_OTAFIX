@@ -1,6 +1,6 @@
 # MeshCore bootloader coverage audit
 
-Current release: [OTAFIX 2.4.12](release-2.4.12.md). [Download 2.4.12](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12).
+Current release: [OTAFIX 2.4.13](release-2.4.13.md). [Download 2.4.13](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
 
 Release mapping checked on 2026-10-22: **55 explicit nRF52 hardware names**,
 including PCA10056 and XIAO Sense beyond the 53-name 1.17.1.7 picker audit.
@@ -15,7 +15,7 @@ For exact files and qualification status, use the
 [supported-board inventory](../supported_boards.md) and the release download
 manifest. Dated verification results below retain their historical versions.
 
-Source update 2026-11-11: MeshTracker X1 is supported for the next release,
+Source update 2026-11-11: MeshTracker X1 is included in 2.4.13,
 following upstream OTAFIX 2.5/2.6.0 X1 support. The
 [X1 profile](meshtracker-x1-qualification.md) uses internal staging with S140 7.3.0.
 This adds bootloader/package support. A matching released internal-staging X1
@@ -81,7 +81,7 @@ Qualification CI builds them but production CI, normal release uploads, download
 manifests and signed release bundles exclude them. Recovery release archives
 also exclude pending profiles. Remove
 that marker only after the checks below pass. They remain excluded from
-2.4.12 downloads until physically qualified.
+2.4.13 downloads until physically qualified.
 
 | New target | Confirmed difference from existing targets | Source contract |
 | --- | --- | --- |

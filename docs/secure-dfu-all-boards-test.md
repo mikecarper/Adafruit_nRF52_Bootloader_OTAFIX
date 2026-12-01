@@ -1,6 +1,6 @@
 # Secure and Legacy BLE DFU on nRF52840
 
-Current release: [OTAFIX 2.4.12](release-2.4.12.md). [Download 2.4.12](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12).
+Current release: [OTAFIX 2.4.13](release-2.4.13.md). [Download 2.4.13](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
 
 Standard single-bank nRF52840 builds from this source advertise
 both Nordic Secure DFU (`FE59`) and Legacy DFU

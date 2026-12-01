@@ -1,6 +1,6 @@
 # Mercer USB investigation - 10 September 2026
 
-Current release: [OTAFIX 2.4.12](release-2.4.12.md). [Download 2.4.12](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12). Historical versions and qualification evidence below are retained as recorded.
+Current release: [OTAFIX 2.4.13](release-2.4.13.md). [Download 2.4.13](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13). Historical versions and qualification evidence below are retained as recorded.
 
 Two different failure layers were found. The RAK3401 has a directly observed
 application-side USB wait hang. The Pi also lost its hub tree unattended;
