@@ -14,11 +14,10 @@ trust list and admin approval.
 
 Choose the exact nRF52840 board. **Standard OTAFIX bootloader** loads the
 regular release ZIP. **Signed-only OTAFIX bootloader** accepts a generated
-key, an imported private or public PEM, or a passphrase and recovery ID.
-Leave the ID empty for a new passphrase-derived key. Save the displayed
-ID and the phrase to recreate the key. The flasher
-downloads a private PEM backup when it generates a key and stores a
-non-exportable signing key in the browser.
+key, an imported private or public PEM, or a password. The same password
+recreates the same key in the browser or CLI. The flasher downloads a private
+PEM backup when it creates a key and stores a non-exportable signing key in
+the browser.
 
 Prepare the signed-only bootloader and review the usual board and reinstall
 checks. After installing the bootloader, sign the matching application ZIP
@@ -45,13 +44,13 @@ Generate a private key or import your own P-256 PEM.
 ```sh
 python3 otafix_bootloader.py --board heltec_t114 --signed-only --generate-key owner.pem
 python3 otafix_bootloader.py --board heltec_t114 --signed-only --key owner.pem
-python3 otafix_bootloader.py --board heltec_t114 --signed-only --passphrase-key owner.pem
+python3 otafix_bootloader.py --board heltec_t114 --signed-only --password
 ```
 
-The passphrase option prompts in the terminal and prints the recovery ID.
-Pass the original ID with `--recovery-id` to recreate a key. The browser and
-CLI use the same derivation. Common passwords make signing keys easier to
-guess.
+The CLI prompts for a password or sentence in the terminal. Use a unique
+sentence. A shared or easily guessed password gives someone else the same
+signing key. Use `--passphrase-key owner.pem` in place of `--password` to save
+a PEM backup.
 
 Use the prepared ZIP with the normal DFU review and install flow, or pass
 `--port` to invoke `adafruit-nrfutil` against an explicitly selected DFU port.
@@ -61,6 +60,7 @@ ZIP with the same private key before transfer.
 
 ```sh
 python3 otafix_bootloader.py --sign-application application.zip --key owner.pem
+python3 otafix_bootloader.py --sign-application application.zip --password
 ```
 
 For LoRa key replacement, add `--mota-sign-key trusted-ed25519.key` to prepare
