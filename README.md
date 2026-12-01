@@ -25,6 +25,9 @@ release includes 24 normal profiles with signed LoRa bootloader updates and
 29 recovery profiles. See the [2.4.13 release notes](docs/release-2.4.13.md)
 for installation and hardware qualification.
 
+The [signed-only companion](docs/release-2.4.13-signed-only.md) uses an
+owner-provisioned key for Nordic DFU.
+
 ## Update capabilities by board
 
 Firmware pickers can use the release's [exact-board JSON download manifest](docs/bootloader-download-manifest.md)

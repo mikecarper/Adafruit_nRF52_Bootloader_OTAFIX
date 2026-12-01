@@ -126,7 +126,20 @@ static void dfu_sha256(const uint8_t *data, size_t size, uint8_t digest[DFU_SHA2
 
 #endif
 
+#if defined(DFU_KEY_TEMPLATE) && (!defined(SIGNED_FW) || !defined(DFU_VERIFY_SIGNATURES) || defined(FORCE_UF2))
+#error A browser DFU key template must enforce signatures on every Nordic DFU path
+#endif
+
 #ifdef DFU_VERIFY_SIGNATURES
+#ifdef DFU_KEY_TEMPLATE
+// This record is filled by the browser from a verified board-specific
+// template. An unpersonalized image has an invalid P-256 public key.
+static const uint8_t pk[] = {
+  'D', 'F', 'U', 'P', 'K', '2', '5', '6',
+  // The remaining 64 bytes (X || Y) are initially zero.
+  [71] = 0
+};
+#else
 #if !defined(SIGNED_FW_QX) || !defined(SIGNED_FW_QY)
 # error Missing definitions for SIGNED_FW_QX and/or SIGNED_FW_QY required for signed firmware verification
 #endif
@@ -134,14 +147,21 @@ static void dfu_sha256(const uint8_t *data, size_t size, uint8_t digest[DFU_SHA2
 static const uint8_t pk[] = {SIGNED_FW_QX, SIGNED_FW_QY};
 _Static_assert(sizeof((uint8_t[]){SIGNED_FW_QX}) == 32, "Public key X coordinate must be 32 bytes");
 _Static_assert(sizeof((uint8_t[]){SIGNED_FW_QY}) == 32, "Public key Y coordinate must be 32 bytes");
+#endif
 
 bool dfu_signature_verify(const uint8_t *data, size_t size, const uint8_t signature[64])
 {
   uint8_t digest[DFU_SHA256_DIGEST_LENGTH];
   dfu_sha256(data, size, digest);
   const struct uECC_Curve_t *curve = uECC_secp256r1();
-  return uECC_valid_public_key(pk, curve) == 0 &&
-         uECC_verify(pk, digest, sizeof(digest), signature, curve) == 1;
+  const uint8_t *key = pk;
+#ifdef DFU_KEY_TEMPLATE
+  // Prevent LTO from folding the zero template key or dropping the prefix.
+  __asm__ ("" : "+r"(key));
+  key += 8;
+#endif
+  return uECC_valid_public_key(key, curve) == 0 &&
+         uECC_verify(key, digest, sizeof(digest), signature, curve) == 1;
 }
 
 #endif

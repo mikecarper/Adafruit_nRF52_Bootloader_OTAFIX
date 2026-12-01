@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   set-matrix:
-    if: ${{ !startsWith(github.ref_name, 'R_') }}
+    if: ${{ !startsWith(github.ref_name, 'R_') && !startsWith(github.ref_name, 'S_') }}
     runs-on: ubuntu-26.04
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
@@ -147,7 +147,7 @@ jobs:
         if-no-files-found: error
 
   feature-builds:
-    if: ${{ !startsWith(github.ref_name, 'R_') }}
+    if: ${{ !startsWith(github.ref_name, 'R_') && !startsWith(github.ref_name, 'S_') }}
     runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
@@ -241,7 +241,7 @@ jobs:
           python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
 
   bootloader-mota:
-    if: ${{ (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_build)) && !startsWith(github.ref_name, 'R_') }}
+    if: ${{ (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_build)) && !startsWith(github.ref_name, 'R_') && !startsWith(github.ref_name, 'S_') }}
     needs: build
     runs-on: ubuntu-22.04
     steps:
@@ -313,7 +313,7 @@ jobs:
             _mota-release/*.py
 
   recovery-bundle:
-    if: ${{ (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_build)) && !startsWith(github.ref_name, 'R_') }}
+    if: ${{ (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_build)) && !startsWith(github.ref_name, 'R_') && !startsWith(github.ref_name, 'S_') }}
     needs: build
     runs-on: ubuntu-26.04
     steps:
@@ -337,7 +337,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: ${{ github.event_name == 'release' && !startsWith(github.ref_name, 'R_') }}
+    if: ${{ github.event_name == 'release' && !startsWith(github.ref_name, 'R_') && !startsWith(github.ref_name, 'S_') }}
     needs: [build, feature-builds, bootloader-mota, recovery-bundle]
     runs-on: ubuntu-26.04
     permissions:

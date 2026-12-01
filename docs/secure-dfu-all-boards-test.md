@@ -123,6 +123,24 @@ the same powered DFU session. Reconnecting resumes at the saved byte offset.
 The idle timeout preserves a resumable transfer. Reset or power loss clears it.
 No heap allocation or change to the 64 KiB mOTA arena is involved.
 
+### Browser-owned signing keys
+
+The release build can export a 40 KiB signed-only template for each normal
+nRF52840 profile. `DFU_KEY_TEMPLATE=1 SIGNED_FW=1` (Make) or
+`-DDFU_KEY_TEMPLATE=ON -DSIGNED_FW=ON` (CMake) builds the empty P-256
+public-key slot. The empty slot rejects signatures. The flasher checks the
+released asset hash and exact board, fills the slot and recomputes the
+whole-image CRC. The CF2 record and SoftDevice stay byte-identical.
+The resulting bootloader requires signatures on Nordic DFU and omits USB
+mass-storage firmware writes.
+
+The browser can generate a key with a private PEM backup, import a P-256
+private key, or use a public key for a signer kept elsewhere. If the signing
+key is lost, the flasher can package a bootloader containing a replacement
+public key as a signed format-3 `.mota`. A MeshCore admin with working LoRa
+access can trust the package's one-time Ed25519 signer, install the board-bound
+image, and remove that temporary signer after verification.
+
 ### RAK4631 Auto with signed Bluetooth updates and USB drag-and-drop
 
 Use Arm GNU 15.3.Rel1 and install the pinned packer dependencies with

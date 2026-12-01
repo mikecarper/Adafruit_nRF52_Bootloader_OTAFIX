@@ -142,7 +142,7 @@ else
 endif
 
 GIT_VERSION := $(shell git describe --dirty --always --tags)
-MOTA_BOOTLOADER_VERSION := $(shell $(PYTHON) tools/derive_otafix_version.py "$(GIT_VERSION)" --hex $(RECOVERY_VERSION_ARG) 2>$(NULL_DEVICE))
+MOTA_BOOTLOADER_VERSION := $(shell $(PYTHON) tools/derive_otafix_version.py "$(GIT_VERSION)" --hex $(RECOVERY_VERSION_ARG) $(if $(filter 1,$(DFU_KEY_TEMPLATE)),--signed-only) 2>$(NULL_DEVICE))
 ifneq ($(MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE),)
   ifneq ($(MOTA_BOOTLOADER_TEST_BUILD),1)
     $(error MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE requires MOTA_BOOTLOADER_TEST_BUILD=1)
@@ -408,9 +408,19 @@ CFLAGS += -DDFU_COMPACT_UI=1
 endif
 
 # A trusted public key enables verification. SIGNED_FW separately makes it mandatory.
-ifneq ($(strip $(SIGNED_FW_QX)$(SIGNED_FW_QY)$(filter 1,$(SIGNED_FW))),)
+ifneq ($(strip $(SIGNED_FW_QX)$(SIGNED_FW_QY)$(filter 1,$(SIGNED_FW) $(DFU_KEY_TEMPLATE))),)
+ifeq ($(DFU_KEY_TEMPLATE),1)
+ifneq ($(SIGNED_FW)$(OTAFIX_DUAL_BLE)$(filter 1,$(FORCE_UF2) $(RECOVERY_ALLOW_ALL_BOARDS) $(DEBUG)),11)
+$(error DFU_KEY_TEMPLATE needs SIGNED_FW=1 and disables UF2, recovery builds and DEBUG)
+endif
+ifneq ($(strip $(SIGNED_FW_QX)$(SIGNED_FW_QY)$(SIGNED_FW_KEY)),)
+$(error DFU_KEY_TEMPLATE cannot include a supplied signing key)
+endif
+CFLAGS += -DDFU_KEY_TEMPLATE=1
+else
 ifeq ($(and $(strip $(SIGNED_FW_QX)),$(strip $(SIGNED_FW_QY))),)
 $(error Signed DFU verification requires both SIGNED_FW_QX and SIGNED_FW_QY)
+endif
 endif
 DFU_VERIFY_SIGNATURES := 1
 C_SRC += \
@@ -646,7 +656,7 @@ endif
 #   1.2.3
 #   1.2.3-147-gd71abcd
 # If the version string does not match MAJOR.MINOR.PATCH, defaults to 0.0.0.
-_VER3 := $(shell printf '%s\n' "$(patsubst R_%,%,$(GIT_VERSION))" | sed -n \
+_VER3 := $(shell printf '%s\n' "$(patsubst S_%,%,$(patsubst R_%,%,$(GIT_VERSION)))" | sed -n \
 	's/^v\{0,1\}\([0-9][0-9]*\)\.\([0-9][0-9]*\)\.\([0-9][0-9]*\).*/\1 \2 \3/p')
 _VER3 := $(if $(_VER3),$(_VER3),0 0 0)
 
@@ -765,6 +775,7 @@ MOTA_SOFTDEVICE_FWID=$(MOTA_SOFTDEVICE_FWID)
 MOTA_APP_BASE=$(MOTA_APP_BASE)
 MOTA_RAM_ARENA_SIZE=$(MOTA_RAM_ARENA_SIZE)
 SIGNED_FW=$(SIGNED_FW)
+DFU_KEY_TEMPLATE=$(DFU_KEY_TEMPLATE)
 DUAL_BLE_DFU=$(OTAFIX_DUAL_BLE)
 SECURE_DFU_TEST=$(SECURE_DFU_TEST)
 DFU_HEADLESS=$(DFU_HEADLESS)

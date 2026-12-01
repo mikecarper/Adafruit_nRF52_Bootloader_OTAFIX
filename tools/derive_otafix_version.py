@@ -14,9 +14,13 @@ PATTERN = re.compile(
 
 
 def derive(text: str, recovery_allow_all_boards: bool = False,
-           preview_only: bool = False) -> int:
+           preview_only: bool = False, signed_only: bool = False) -> int:
     if recovery_allow_all_boards:
         text = text.removeprefix("R_")
+    if signed_only and text.startswith("S_"):
+        text = text[2:]
+        if "-preview." in text:
+            raise ValueError("signed-only companion tags require a stable base version")
     match = PATTERN.fullmatch(text)
     if not match:
         raise ValueError("version is not an exact canonical [upstream-]OTAFIXX.Y.Z[-preview.N] tag")
@@ -42,11 +46,13 @@ def main() -> int:
     parser.add_argument("--hex", action="store_true")
     parser.add_argument("--recovery-allow-all-boards", action="store_true",
                         help="also accept a separate R_ recovery release tag")
+    parser.add_argument("--signed-only", action="store_true",
+                        help="also accept a separate S_ signed-only companion tag")
     parser.add_argument("--preview-only", action="store_true",
                         help="reject stable tags for experimental board builds")
     args = parser.parse_args()
     try:
-        value = derive(args.version, args.recovery_allow_all_boards, args.preview_only)
+        value = derive(args.version, args.recovery_allow_all_boards, args.preview_only, args.signed_only)
     except ValueError as exc:
         print(f"derive_otafix_version: {exc}: {args.version!r}", file=sys.stderr)
         return 2

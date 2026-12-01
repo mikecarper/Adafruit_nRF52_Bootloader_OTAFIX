@@ -32,6 +32,7 @@ set(TCRYPT_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/tinycrypt/lib)
 
 option(DEFAULT_TO_OTA_DFU "Default to OTA DFU instead of Serial DFU" OFF)
 option(SIGNED_FW "Require signed DFU packages" OFF)
+option(DFU_KEY_TEMPLATE "Build an unpersonalized browser DFU key template" OFF)
 option(DUALBANK_FW "Enable dual bank DFU support" OFF)
 option(FORCE_UF2 "Force UF2 support even with SIGNED_FW" OFF)
 option(RECOVERY_ALLOW_ALL_BOARDS "Historical R_ recovery packaging and wire identity profile" OFF)
@@ -74,7 +75,13 @@ set(SIGNED_FW_QY "" CACHE STRING "Public key Qy (comma-separated bytes)")
 string(STRIP "${SIGNED_FW_QX}" SIGNED_FW_QX)
 string(STRIP "${SIGNED_FW_QY}" SIGNED_FW_QY)
 set(DFU_VERIFY_SIGNATURES OFF)
-if (SIGNED_FW OR NOT SIGNED_FW_QX STREQUAL "" OR NOT SIGNED_FW_QY STREQUAL "")
+if (DFU_KEY_TEMPLATE)
+  if (NOT SIGNED_FW OR NOT OTAFIX_DUAL_BLE OR FORCE_UF2 OR CMAKE_BUILD_TYPE STREQUAL "Debug"
+      OR NOT SIGNED_FW_QX STREQUAL "" OR NOT SIGNED_FW_QY STREQUAL "")
+    message(FATAL_ERROR "DFU_KEY_TEMPLATE requires signed-only nRF52840 DFU with an empty key slot")
+  endif ()
+  set(DFU_VERIFY_SIGNATURES ON)
+elseif (SIGNED_FW OR NOT SIGNED_FW_QX STREQUAL "" OR NOT SIGNED_FW_QY STREQUAL "")
   if (SIGNED_FW_QX STREQUAL "" OR SIGNED_FW_QY STREQUAL "")
     message(FATAL_ERROR "Signed DFU verification requires both SIGNED_FW_QX and SIGNED_FW_QY")
   endif ()
@@ -169,6 +176,9 @@ add_executable(bootloader
   ${STARTUP_SOURCE}
   )
 
+if (DFU_KEY_TEMPLATE)
+  target_compile_definitions(bootloader PRIVATE DFU_KEY_TEMPLATE=1)
+endif ()
 if (DFU_ACCEPT_SIGNED_FORMAT)
   target_compile_definitions(bootloader PRIVATE DFU_ACCEPT_SIGNED_FORMAT=1)
 endif ()
@@ -587,9 +597,13 @@ if(RECOVERY_ALLOW_ALL_BOARDS)
   message(WARNING "R_ recovery profile: manual bootloader replacement retains basic compatibility checks")
 endif()
 
+if(DFU_KEY_TEMPLATE)
+  set(SIGNED_ONLY_VERSION_ARG --signed-only)
+endif()
+
 execute_process(
   COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/tools/derive_otafix_version.py
-          "${GIT_VERSION}" --hex ${RECOVERY_VERSION_ARG}
+          "${GIT_VERSION}" --hex ${RECOVERY_VERSION_ARG} ${SIGNED_ONLY_VERSION_ARG}
   RESULT_VARIABLE MOTA_VERSION_RESULT
   OUTPUT_VARIABLE MOTA_BOOTLOADER_VERSION
   ERROR_VARIABLE MOTA_VERSION_ERROR
@@ -640,7 +654,7 @@ endif()
 #   1.2.3
 #   1.2.3-147-gd71abcd
 # If the version string does not match MAJOR.MINOR.PATCH, defaults to 0.0.0.
-string(REGEX REPLACE "^R_" "" SEMANTIC_GIT_VERSION "${GIT_VERSION}")
+string(REGEX REPLACE "^[RS]_" "" SEMANTIC_GIT_VERSION "${GIT_VERSION}")
 if(SEMANTIC_GIT_VERSION MATCHES "^v?([0-9]+)\\.([0-9]+)\\.([0-9]+)")
   set(RELEASE_VERSION_MAJOR ${CMAKE_MATCH_1})
   set(RELEASE_VERSION_MINOR ${CMAKE_MATCH_2})
