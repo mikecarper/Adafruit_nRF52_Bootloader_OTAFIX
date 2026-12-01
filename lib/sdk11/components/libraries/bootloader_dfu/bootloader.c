@@ -46,7 +46,7 @@
 #include "usb/uf2/uf2.h"
 #endif
 #endif
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
 #endif
 
@@ -115,7 +115,7 @@ void bootloader_dfu_exit_if_idle(void)
 #if defined(CFG_TUD_MSC) && CFG_TUD_MSC
   if (uf2_write_session_busy()) return;
 #endif
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
   if (secure_dfu_ble_has_session()) return;
 #endif
   // Check an invalid image once per idle interval. Transport processing runs
@@ -246,7 +246,7 @@ static void wait_for_events(void)
 #ifdef NRF_USBD
     if (m_update_status == BOOTLOADER_UPDATING) dfu_poll_usb_hotplug();
 #endif
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     // Retry blocked receipts only after scheduler/transport work, and never
     // after the DFU timeout or completion exit above.
     dfu_transport_ble_poll();

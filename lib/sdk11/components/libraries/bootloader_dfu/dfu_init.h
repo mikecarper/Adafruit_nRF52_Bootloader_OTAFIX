@@ -32,10 +32,9 @@
  *              0xFFFE = S110 development (any SoftDevice accepted),
  *          - CRC or hash of firmware image
  *
- * @note This module does not support security features such as image signing, but the corresponding
- *       implementation allows for such extensions.
- *       If the init packet is signed by a trusted source, it must be decrypted before it can be 
- *       processed.
+ * @note Accepted Legacy formats depend on the build. A configured public key
+ *       verifies ECDSA signatures. Without a key, signed-format packages are
+ *       checked for layout, length and image digest.
  */
 
 #ifndef DFU_INIT_H__
@@ -90,18 +89,13 @@ typedef struct
  *           version, and supported SoftDevices. More checks should be added according to 
  *           customer-specific requirements.
  * 
- * @param[in] p_init_data    Pointer to the init packet. If the init packet is encrypted or signed,
- *                           it must first be decrypted before being checked.
+ * @param[in] p_init_data    Pointer to the Legacy DFU init metadata.
  * @param[in] init_data_len  Length of the init data.
  * @param[in] image_type     Requested update component mask.
  * @param[in] image_size     Total image size declared by START.
  *
- * @retval NRF_SUCCESS              If the pre-validation succeeded, that means the image is 
- *                                  supported by the device and it is considered to come from a 
- *                                  trusted source (signing).
- * @retval NRF_ERROR_INVALID_DATA   If the pre-validation failed, that means the image is not 
- *                                  supported by the device or comes from an un-trusted source 
- *                                  (signing).
+ * @retval NRF_SUCCESS              The init metadata passed the configured checks.
+ * @retval NRF_ERROR_INVALID_DATA   An algorithm, target, size or signature check failed.
  * @retval NRF_ERROR_INVALID_LENGTH If the size of the init packet is not within the limits of 
  *                                  the init packet handler.
  */

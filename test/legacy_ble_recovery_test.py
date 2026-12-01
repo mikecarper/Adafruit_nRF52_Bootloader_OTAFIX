@@ -25,6 +25,7 @@ class LegacyBleRecoveryTest(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #include "nrf_error.h"
+#include "dfu_signature.h"
 #define APP_ERROR_CHECK(code) assert((code) == NRF_SUCCESS)
 #define BLE_GAP_EVT_DISCONNECTED 2
 #define BLE_CONN_HANDLE_INVALID 0xffff
@@ -138,7 +139,7 @@ int main(void) {
   assert(resets == 1 && advertising == 0 && m_tear_down_in_progress);
   /* Old flash completions still release their exact owned packet, without sending to a stale peer. */
   dfu_cb_handler(START_PACKET, NRF_SUCCESS, NULL);
-#ifdef SIGNED_FW
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
   dfu_cb_handler(INIT_PACKET, NRF_SUCCESS, NULL);
 #endif
   assert(responses == 0 && flash_owns_buffer && consumed == 0);
@@ -164,9 +165,9 @@ int main(void) {
                 for signed in (False, True):
                     with self.subTest(secure=secure, signed=signed):
                         binary = Path(directory) / ("recovery.exe" if os.name == "nt" else "recovery")
-                        flags = (["-DSECURE_DFU_TEST"] if secure else []) + (["-DSIGNED_FW"] if signed else [])
+                        flags = (["-DDUAL_BLE_DFU"] if secure else []) + (["-DSIGNED_FW"] if signed else [])
                         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                                        "-Werror", *flags, "-I" + str(sdk), "-x", "c", "-", "-o", str(binary)],
+                                        "-Werror", *flags, "-I" + str(ROOT / "src"), "-I" + str(sdk), "-x", "c", "-", "-o", str(binary)],
                                        input=harness, text=True, check=True)
                         subprocess.run([str(binary)], check=True)
 

@@ -35,7 +35,7 @@ class DualBleDfuTests(unittest.TestCase):
                             '-D__STATIC_INLINE=static inline', '-D__REV(value)=__builtin_bswap32(value)',
                             '-DSVCALL_AS_NORMAL_FUNCTION', '-DDFU_APP_DATA_RESERVED=0xA000',
                             '-DBLEGATT_ATT_MTU_MAX=247', '-DTEST_BLE_FLASH_BYTES=10000',
-                            '-DSECURE_DFU_HW_VERSION=0x3401', '-DTEST_DUAL_GATT', '-DSECURE_DFU_TEST',
+                            '-DSECURE_DFU_HW_VERSION=0x3401', '-DTEST_DUAL_GATT', '-DDUAL_BLE_DFU',
                             *['-I' + str(p) for p in includes], str(main), str(legacy/'ble_dfu.c'),
                             str(ROOT/'test/secure_dfu_ble_host.c'), str(ROOT/'src/secure_dfu.c'),
                             str(ROOT/'src/sha256.c'), '-o', str(exe)], check=True)
@@ -46,7 +46,7 @@ class DualBleDfuTests(unittest.TestCase):
         # Use the receiver through INIT and DATA, up to the independent final
         # image validation. The test supplies the flash and an ephemeral key.
         start = bank.index('static bool m_secure_transfer')
-        bank = '#ifdef SECURE_DFU_TEST\n' + bank[start:bank.index('uint32_t dfu_image_validate()')]
+        bank = '#ifdef DUAL_BLE_DFU\n' + bank[start:bank.index('uint32_t dfu_image_validate()')]
         fixture = (ROOT / 'test/fixtures/dual_ble_bank.c').read_text()
         key = ec.generate_private_key(ec.SECP256R1())
         public = key.public_key().public_numbers()
@@ -64,17 +64,24 @@ class DualBleDfuTests(unittest.TestCase):
                     tinycrypt/'include', ROOT/'lib/sdk/components/libraries/crc16']
         with tempfile.TemporaryDirectory(prefix='dual-ble-bank-') as directory:
             exe = Path(directory) / ('bank.exe' if os.name == 'nt' else 'bank')
-            subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2',
-                            '-Wno-pointer-to-int-cast', '-Wno-implicit-function-declaration',
-                            '-DNRF52840_XXAA', '-DS140', '-D__STATIC_INLINE=static inline',
-                            '-D__REV(value)=__builtin_bswap32(value)',
-                            '-DSVCALL_AS_NORMAL_FUNCTION', '-DDFU_APP_DATA_RESERVED=0xA000',
-                            '-DSIGNED_FW', '-DSECURE_DFU_TEST', *key_flags, *['-I' + str(p) for p in includes],
-                            '-x', 'c', '-', str(ROOT/'src/dfu_init.c'), str(ROOT/'src/sha256.c'),
-                            *[str(tinycrypt/'source'/name) for name in ('ecc.c', 'ecc_dsa.c', 'utils.c')],
-                            '-o', str(exe)],
-                           input=fixture.replace('@BANK@', bank), text=True, check=True)
-            subprocess.run([str(exe)], check=True, timeout=10)
+            for policy in ('-DSIGNED_FW', '-DDFU_VERIFY_SIGNATURES', '-DDFU_ACCEPT_SIGNED_FORMAT'):
+                verify = policy != '-DDFU_ACCEPT_SIGNED_FORMAT'
+                defines = key_flags if verify else []
+                crypto = [str(tinycrypt/'source'/name) for name in ('ecc.c', 'ecc_dsa.c', 'utils.c')] if verify else []
+                subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2',
+                                '-Wno-pointer-to-int-cast', '-Wno-implicit-function-declaration',
+                                '-DNRF52840_XXAA', '-DS140', '-D__STATIC_INLINE=static inline',
+                                '-D__REV(value)=__builtin_bswap32(value)',
+                                '-DSVCALL_AS_NORMAL_FUNCTION', '-DDFU_APP_DATA_RESERVED=0xA000',
+                                policy, '-DDUAL_BLE_DFU', '-DSDK_COMMON_H__', '-DCRC16_ENABLED=1',
+                                '-include', 'nordic_common.h',
+                                *defines, *['-I' + str(p) for p in includes],
+                                '-x', 'c', '-', str(ROOT/'src/dfu_init.c'), str(ROOT/'src/sha256.c'),
+                                str(ROOT/'lib/sdk/components/libraries/crc16/crc16.c'),
+                                *crypto,
+                                '-o', str(exe)],
+                               input=fixture.replace('@BANK@', bank), text=True, check=True)
+                subprocess.run([str(exe)], check=True, timeout=10)
 
 
 if __name__ == '__main__':

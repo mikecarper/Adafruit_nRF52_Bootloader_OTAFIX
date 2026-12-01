@@ -6,9 +6,10 @@
 # - SD_VERSION         : SoftDevice version e.g 6.0.0
 # - SD_HEX             : to bootloader hex binary
 # - SIGNED_FW          : if bootloader will ONLY accept signed firmware
-# - SIGNED_FW_QX       : Qx for signed firmware verification
-# - SIGNED_FW_QY       : Qy for signed firmware verification
+# - SIGNED_FW_QX/QY    : trusted P-256 public coordinates. Set both to verify signed
+#                        packages alongside unsigned ones, or require signatures with SIGNED_FW=1.
 # - SIGNED_FW_KEY      : PEM private key used to sign generated Legacy DFU ZIPs
+# - DUAL_BLE_DFU       : enable Secure and Legacy BLE DFU on single-bank nRF52840 targets (default 1)
 # - DUALBANK_FW        : If bootloader will implement a dual bank feature to allow autorecover from failed
 # - FORCE_UF2          : if SIGNED_FW is 1, will force to include UF2 support (UNSECURE, UF2 does NOT validate signature!)
 # - DEFAULT_TO_OTA_DFU : if entering DFU, by default enter OTA DFU instead of Serial DFU
@@ -23,6 +24,7 @@ DFU_USB_ENUMERATION_TIMEOUT_MS ?= 30000
 -include Makefile.user
 
 RECOVERY_ALLOW_ALL_BOARDS ?= 0
+DUAL_BLE_DFU ?= 1
 ifneq ($(RECOVERY_ALLOW_ALL_BOARDS),0)
   ifneq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
     $(error RECOVERY_ALLOW_ALL_BOARDS must be 0 or 1)
@@ -361,6 +363,18 @@ endif
 ifneq ($(filter 1,$(DUALBANK_FW) $(RECOVERY_ALLOW_ALL_BOARDS)),)
 $(error SECURE_DFU_TEST requires single-bank firmware outside the recovery profile)
 endif
+endif
+
+ifeq ($(MCU_SUB_VARIANT),nrf52840)
+ifeq ($(filter 1,$(DUALBANK_FW) $(RECOVERY_ALLOW_ALL_BOARDS)),)
+CFLAGS += -DDFU_ACCEPT_SIGNED_FORMAT=1
+ifneq ($(filter 1,$(DUAL_BLE_DFU) $(SECURE_DFU_TEST)),)
+OTAFIX_DUAL_BLE := 1
+endif
+endif
+endif
+
+ifeq ($(OTAFIX_DUAL_BLE),1)
 ifneq ($(DEBUG),1)
 OTAFIX_PACKED_CODE := 1
 LD_FILE = linker/nrf52840_packed.ld
@@ -374,7 +388,7 @@ SECURE_DFU_HW_VERSION := $(shell $(PYTHON) tools/secure_dfu_target.py $(BOARD) -
 ifeq ($(strip $(SECURE_DFU_HW_VERSION)),)
 $(error Cannot derive Secure DFU target identity)
 endif
-CFLAGS += -DSECURE_DFU_TEST=1 -DHCI_DFU_RECEIVE_ONLY=1 -DSECURE_DFU_HW_VERSION=$(SECURE_DFU_HW_VERSION)
+CFLAGS += -DDUAL_BLE_DFU=1 -DHCI_DFU_RECEIVE_ONLY=1 -DSECURE_DFU_HW_VERSION=$(SECURE_DFU_HW_VERSION)
 C_SRC += src/secure_dfu.c src/secure_dfu_ble.c
 else ifneq ($(filter heltec_mesh_tower_v2_sdcard wiscore_rak4631_auto,$(BOARD)),)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
@@ -389,8 +403,12 @@ ifeq ($(DFU_COMPACT_UI),1)
 CFLAGS += -DDFU_COMPACT_UI=1
 endif
 
-# if using a signed firmware
-ifeq ($(SIGNED_FW), 1)
+# A trusted public key enables verification. SIGNED_FW separately makes it mandatory.
+ifneq ($(strip $(SIGNED_FW_QX)$(SIGNED_FW_QY)$(filter 1,$(SIGNED_FW))),)
+ifeq ($(and $(strip $(SIGNED_FW_QX)),$(strip $(SIGNED_FW_QY))),)
+$(error Signed DFU verification requires both SIGNED_FW_QX and SIGNED_FW_QY)
+endif
+DFU_VERIFY_SIGNATURES := 1
 C_SRC += \
   $(TCRYPT_PATH)/source/ecc.c \
   $(TCRYPT_PATH)/source/ecc_dsa.c \
@@ -489,7 +507,7 @@ IPATH += \
   src/usb \
   $(TUSB_PATH)
 
-ifeq ($(SIGNED_FW), 1)
+ifeq ($(DFU_VERIFY_SIGNATURES),1)
 IPATH += \
   $(TCRYPT_PATH)/include
 endif
@@ -603,6 +621,9 @@ endif
 
 ifeq ($(SIGNED_FW), 1)
 CFLAGS += -DSIGNED_FW
+endif
+ifeq ($(DFU_VERIFY_SIGNATURES),1)
+CFLAGS += -DDFU_VERIFY_SIGNATURES=1
 CFLAGS += -DSIGNED_FW_QX='$(SIGNED_FW_QX)'
 CFLAGS += -DSIGNED_FW_QY='$(SIGNED_FW_QY)'
 endif
@@ -667,7 +688,7 @@ endif
 ifneq ($(filter $(BOARD),heltec_mesh_tower_v2_sdcard wiscore_rak3401_auto),)
 CFLAGS += -fno-code-hoisting -fno-tree-dominator-opts -fno-tree-tail-merge
 endif
-ifeq ($(BOARD):$(SECURE_DFU_TEST),heltec_mesh_tower_v2_sdcard:1)
+ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),heltec_mesh_tower_v2_sdcard:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 # Secure DFU with populated USB information files on the dual-storage MeshTower.
 CFLAGS += -DOTAFIX_SHARED_DELAY=1 -fno-if-conversion -mbranch-cost=2
@@ -679,7 +700,7 @@ CFLAGS += -fno-schedule-insns -fno-schedule-insns2 -fno-code-hoisting \
   -fno-optimize-sibling-calls -fno-if-conversion -mbranch-cost=3 \
   -fno-tree-loop-im -fearly-inlining -fno-move-loop-invariants
 endif
-ifeq ($(BOARD):$(SECURE_DFU_TEST),wiscore_rak4631_auto:1)
+ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 # Unsigned Secure DFU with populated USB information files on the three-backend RAK4631.
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
@@ -740,6 +761,7 @@ MOTA_SOFTDEVICE_FWID=$(MOTA_SOFTDEVICE_FWID)
 MOTA_APP_BASE=$(MOTA_APP_BASE)
 MOTA_RAM_ARENA_SIZE=$(MOTA_RAM_ARENA_SIZE)
 SIGNED_FW=$(SIGNED_FW)
+DUAL_BLE_DFU=$(OTAFIX_DUAL_BLE)
 SECURE_DFU_TEST=$(SECURE_DFU_TEST)
 DFU_HEADLESS=$(DFU_HEADLESS)
 DFU_COMPACT_UI=$(DFU_COMPACT_UI)

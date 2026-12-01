@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 #include "dfu.h"
+#include "dfu_signature.h"
 #include <dfu_types.h>
 #include "dfu_bank_internal.h"
 #include "nrf.h"
@@ -26,7 +27,7 @@
 #include "sdk_common.h"
 
 #include "boards.h"
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
 #include "sha256.h"
 #include "crc16.h"
@@ -79,9 +80,9 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
                 }
 
                 m_functions.cleared();
-#ifdef SIGNED_FW
-                // Every signed transport reaches PREPARING only after INIT
-                // authentication, so this completion belongs to INIT.
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
+                // With both Legacy formats, flash preparation follows INIT
+                // acceptance for both package formats.
                 {
                     m_dfu_state = DFU_STATE_RX_DATA_PKT;
                     if (m_data_pkt_cb != NULL)
@@ -92,7 +93,7 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
 #else
                 {
                     m_dfu_state = DFU_STATE_RDY;
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
                     if (m_secure_transfer) m_dfu_state = DFU_STATE_RX_DATA_PKT;
 #endif
                     if (m_data_pkt_cb != NULL)
@@ -273,7 +274,7 @@ uint32_t dfu_init(void)
 
     m_init_packet_length = 0;
     m_image_crc          = 0;
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     m_secure_transfer = false;
 #endif
 
@@ -337,18 +338,18 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
         m_functions.activate = dfu_activate_app;
     }
 
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     m_secure_transfer = secure_command;
 #else
     (void)secure_command;
 #endif
     bootloader_dfu_activity_mark();
 
-#ifdef SIGNED_FW
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
     if (!secure_command)
     {
         // The START tuple is not authenticated by the Legacy DFU protocol.
-        // Defer all destructive preparation until signed INIT is verified.
+        // Determine the package format and validate INIT before any erase.
         m_dfu_state = DFU_STATE_RDY;
         if (m_data_pkt_cb != NULL)
         {
@@ -368,7 +369,7 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t *p_packet)
     return start_packet(p_packet->params.start_packet, false);
 }
 
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 void dfu_secure_activity(void) { bootloader_dfu_activity_mark(); }
 
 uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32]) {
@@ -491,7 +492,7 @@ uint32_t dfu_init_pkt_complete(void)
                                         m_image_size);
         if (err_code == NRF_SUCCESS)
         {
-#ifdef SIGNED_FW
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
             {
                 m_functions.prepare(m_image_size);
             }
@@ -510,50 +511,34 @@ uint32_t dfu_init_pkt_complete(void)
 }
 
 
+uint32_t dfu_init_bytes_handle(uint8_t const *data, uint32_t length)
+{
+    if ((m_dfu_state != DFU_STATE_RDY && m_dfu_state != DFU_STATE_RX_INIT_PKT) ||
+        IMAGE_WRITE_IN_PROGRESS())
+    {
+        return NRF_ERROR_INVALID_STATE;
+    }
+    if (length == 0 || length > sizeof(m_init_packet) - m_init_packet_length)
+    {
+        return NRF_ERROR_INVALID_LENGTH;
+    }
+    m_dfu_state = DFU_STATE_RX_INIT_PKT;
+    bootloader_dfu_activity_mark();
+    memcpy(&m_init_packet[m_init_packet_length], data, length);
+    m_init_packet_length += length;
+    return NRF_SUCCESS;
+}
+
+// The HCI serial transport reports word counts. BLE writes carry exact byte counts.
 uint32_t dfu_init_pkt_handle(dfu_update_packet_t * p_packet)
 {
-    uint32_t length;
-
-    switch (m_dfu_state)
+    uint32_t const words = p_packet->params.data_packet.packet_length;
+    if (words > sizeof(m_init_packet) / sizeof(uint32_t))
     {
-        case DFU_STATE_RDY:
-            m_dfu_state = DFU_STATE_RX_INIT_PKT;
-            // When receiving init packet in state ready just update and fall through this case.
-            /* FALLTHRU */
-
-        case DFU_STATE_RX_INIT_PKT:
-            // DFU initialization has been done and a start packet has been received.
-            if (IMAGE_WRITE_IN_PROGRESS())
-            {
-                // Image write is already in progress. Cannot handle an init packet now.
-                return NRF_ERROR_INVALID_STATE;
-            }
-
-            if (p_packet->params.data_packet.packet_length >
-                (sizeof(m_init_packet) / sizeof(uint32_t)))
-            {
-                return NRF_ERROR_INVALID_LENGTH;
-            }
-
-            length = p_packet->params.data_packet.packet_length * sizeof(uint32_t);
-            if (m_init_packet_length > (sizeof(m_init_packet) - length))
-            {
-                return NRF_ERROR_INVALID_LENGTH;
-            }
-
-            bootloader_dfu_activity_mark();
-            memcpy(&m_init_packet[m_init_packet_length],
-                   &p_packet->params.data_packet.p_data_packet[0],
-                   length);
-            m_init_packet_length += length;
-            break;
-
-        default:
-            // Either the start packet was not received or dfu_init function was not called before.
-            return NRF_ERROR_INVALID_STATE;
+        return NRF_ERROR_INVALID_LENGTH;
     }
-
-    return NRF_SUCCESS;
+    return dfu_init_bytes_handle((uint8_t const *)p_packet->params.data_packet.p_data_packet,
+                                 words * sizeof(uint32_t));
 }
 
 
@@ -576,7 +561,7 @@ uint32_t dfu_image_validate()
                 m_dfu_state = DFU_STATE_VALIDATE;
 
                 bootloader_dfu_activity_mark();
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
                 if (m_secure_transfer) {
                     sha256_ctx_t sha;
                     uint8_t digest[32];

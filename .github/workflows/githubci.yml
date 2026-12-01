@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_build:
-        description: Build signed production artifacts from an exact tag without publishing
+        description: Build production bootloaders and a signed mOTA bundle from an exact tag without publishing
         type: boolean
         default: false
   pull_request:
@@ -86,8 +86,11 @@ jobs:
       run: |
         pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools -r tools/requirements-packed.txt
 
-    - name: Build
+    - name: Build normal Secure BLE, Legacy BLE and USB bootloaders
       shell: bash
+      env:
+        DFU_PUBLIC_QX: ${{ vars.SIGNED_FW_QX }}
+        DFU_PUBLIC_QY: ${{ vars.SIGNED_FW_QY }}
       run: |
         mota_make_args=()
         mota_cmake_args=()
@@ -100,19 +103,24 @@ jobs:
           mota_cmake_args=(-DMOTA_BOOTLOADER_TEST_BUILD=ON "-DMOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=$OTAFIX_QUALIFICATION_VERSION")
         fi
 
+        mota_make_args+=("SIGNED_FW_QX=$DFU_PUBLIC_QX" "SIGNED_FW_QY=$DFU_PUBLIC_QY")
+        mota_cmake_args+=("-DSIGNED_FW_QX=$DFU_PUBLIC_QX" "-DSIGNED_FW_QY=$DFU_PUBLIC_QY")
+        profile=$(make --silent BOARD=${{ matrix.board }} "${mota_make_args[@]}" print-OTAFIX_DUAL_BLE print-SIGNED_FW print-DFU_VERIFY_SIGNATURES)
+        grep -Fxq 'OTAFIX_DUAL_BLE = 1' <<< "$profile"
+        if [[ -n "$DFU_PUBLIC_QX$DFU_PUBLIC_QY" ]]; then
+          grep -Fxq 'DFU_VERIFY_SIGNATURES = 1' <<< "$profile"
+        fi
+        if grep -Fxq 'SIGNED_FW = 1' <<< "$profile"; then
+          echo "Normal artifacts must accept unsigned application updates" >&2
+          exit 1
+        fi
         make BOARD=${{ matrix.board }} "${mota_make_args[@]}" all
         make BOARD=${{ matrix.board }} "${mota_make_args[@]}" copy-artifact
         cmake -S . -B cmake-build-${{ matrix.board }} -DBOARD=${{ matrix.board }} \
           "${mota_cmake_args[@]}"
+        grep -Fxq 'DUAL_BLE_DFU:BOOL=ON' cmake-build-${{ matrix.board }}/CMakeCache.txt
+        grep -Fxq 'SIGNED_FW:BOOL=OFF' cmake-build-${{ matrix.board }}/CMakeCache.txt
         cmake --build cmake-build-${{ matrix.board }}
-
-    - name: Check Secure and Legacy BLE together with USB recovery
-      if: ${{ env.OTAFIX_RELEASE_BUILD != 'true' }}
-      run: |
-        cmake -S . -B cmake-build-dual-ble -DBOARD=${{ matrix.board }} \
-          -DSECURE_DFU_TEST=ON -DMOTA_BOOTLOADER_TEST_BUILD=ON \
-          "-DMOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=$OTAFIX_QUALIFICATION_VERSION"
-        cmake --build cmake-build-dual-ble --parallel 2
 
     - name: Select normal release profile
       id: release-profile
@@ -129,7 +137,7 @@ jobs:
     - name: Build separately labelled recovery bridge
       if: ${{ env.OTAFIX_RELEASE_BUILD == 'true' && steps.release-profile.outputs.publish_recovery == 'true' }}
       run: |
-        make BOARD=${{ matrix.board }} RECOVERY_ALLOW_ALL_BOARDS=1 SECURE_DFU_TEST=0 all copy-artifact
+        make BOARD=${{ matrix.board }} RECOVERY_ALLOW_ALL_BOARDS=1 all copy-artifact
 
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: ${{ env.OTAFIX_RELEASE_BUILD == 'true' && steps.release-profile.outputs.publish_recovery == 'true' }}
@@ -213,6 +221,11 @@ jobs:
             -DSIGNED_FW=ON -DSIGNED_FW_QX="$QX" -DSIGNED_FW_QY="$QY" \
             "${mota_cmake_args[@]}"
           cmake --build "cmake-build-signed-$board"
+          if [[ "$OTAFIX_RELEASE_BUILD" != "true" ]]; then
+            cmake -S . -B "cmake-build-mixed-$board" -DBOARD="$board" \
+              -DSIGNED_FW_QX="$QX" -DSIGNED_FW_QY="$QY" "${mota_cmake_args[@]}"
+            cmake --build "cmake-build-mixed-$board"
+          fi
           cmake -S . -B "cmake-build-dualbank-$board" -DBOARD="$board" \
             -DDUALBANK_FW=ON "${mota_cmake_args[@]}"
           cmake --build "cmake-build-dualbank-$board"

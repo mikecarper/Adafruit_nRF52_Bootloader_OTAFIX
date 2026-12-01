@@ -78,6 +78,9 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet);
  */
 uint32_t dfu_init_pkt_handle(dfu_update_packet_t * p_packet);
 
+/** Append the exact bytes of a Legacy INIT fragment (Bluetooth writes may split any byte). */
+uint32_t dfu_init_bytes_handle(uint8_t const *data, uint32_t length);
+
 /**@brief Function for validating a transferred image after the transfer has completed.
  * 
  * @return    NRF_SUCCESS on success, an error_code otherwise.

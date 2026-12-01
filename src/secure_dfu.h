@@ -1,5 +1,5 @@
-// Experimental Nordic Secure DFU wire protocol for application updates.
-// SIGNED_FW requires an authenticated init command. All profiles check the
+// Nordic Secure DFU for application updates. A configured public key verifies
+// signed commands. SIGNED_FW makes signatures mandatory. All profiles check the
 // whole-image SHA-256. Resume is within the same powered DFU session.
 #ifndef OTAFIX_SECURE_DFU_H
 #define OTAFIX_SECURE_DFU_H

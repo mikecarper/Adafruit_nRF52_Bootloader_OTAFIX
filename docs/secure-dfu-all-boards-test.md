@@ -2,7 +2,7 @@
 
 Current release: [OTAFIX 2.4.12](release-2.4.12.md). [Download 2.4.12](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.12).
 
-`SECURE_DFU_TEST=ON` builds a single qualification bootloader that advertises
+Standard single-bank nRF52840 builds from this source advertise
 both Nordic Secure DFU (`FE59`) and Legacy DFU
 (`00001530-1212-efde-1523-785feabcd123`). Enter Bluetooth DFU once and
 connect with an updater for the package you have. The first control write
@@ -15,23 +15,39 @@ the Legacy service. The included `tools/otafix_legacy_ble_dfu.py` selects Legacy
 explicitly. Nordic's Android DFU library tries Secure first when it recognizes
 both services. [Nordic Android service selection](https://github.com/NordicSemiconductor/Android-DFU-Library/blob/main/lib/dfu/src/main/java/no/nordicsemi/android/dfu/DfuServiceProvider.java)
 
-The profile requires a single-bank nRF52840 board and an explicit test version.
-Install the pinned build dependencies with
-`python -m pip install -r tools/requirements-packed.txt`. The Secure service
-accepts application updates and checks the image SHA-256 and vectors. The
-Legacy service keeps its existing package and target checks. Enabling
-`SIGNED_FW` requires a correctly signed package on either Bluetooth service.
-The unsigned build includes USB serial DFU, UF2 recovery and LoRa mOTA.
-The ordinary build with `SECURE_DFU_TEST=OFF` uses Legacy BLE. The existing
-`SECURE_DFU_RAK3401_TEST` spelling remains a RAK3401-only alias.
+In a standard single-bank nRF52840 build, Secure BLE accepts signed and unsigned
+Secure application ZIPs. Legacy BLE and USB serial both accept unsigned Legacy
+0.5 and signed Legacy 0.8 application ZIPs. Secure BLE checks the SHA-256 and
+vectors. Legacy DFU checks the CRC or the length and hash in the signed-format
+header. The default build checks package integrity without authenticating
+the signer. UF2 checks the target and flash addresses. The USB lock controls
+both wired paths.
+LoRa bootloader self-updates use a separate authenticated package.
 
-All 38 nRF52840 boards fit the signed dual-service build with USB drag-and-drop
+To authenticate signed ZIPs while also permitting unsigned updates, provide
+both `SIGNED_FW_QX` and `SIGNED_FW_QY` and leave `SIGNED_FW` off. Each coordinate
+is 32 comma-separated public-key bytes in big-endian order. Normal release
+builds can take these values from GitHub Actions repository variables of the
+same names. When a verification key is configured, a bad signature rejects
+the entire signed package. Set `SIGNED_FW` on to require a signature for DFU ZIPs.
+
+Install the packed-build dependencies with
+`python -m pip install -r tools/requirements-packed.txt`. Tagged builds enable
+both Bluetooth services by default. For a Legacy-only build, set
+`DUAL_BLE_DFU=OFF` in CMake or `DUAL_BLE_DFU=0` in Make. The historical
+recovery and dual-bank profiles use Legacy BLE. The `SECURE_DFU_TEST`
+qualification flag and its RAK3401-only alias still require an explicit test version.
+
+In the earlier qualification at `de96001`, all 38 nRF52840 boards fit the signed dual-service build with USB drag-and-drop
 enabled, both with compact USB files and with populated information files.
 The RAK4631 Auto had the smallest flash margin in each run, with 630 bytes
 free in the compact build and 405 bytes free with populated information files.
 Both used the optional OLED waiting screen. Unsigned dual-service builds also
 fit on all 38 boards in both configurations. The RAK4631 Auto had 3,687 bytes
 free with compact USB files and 3,514 bytes free with populated files.
+
+The preceding figures describe that earlier build. Current standard builds
+also support Nordic's generated-CRC descriptor and both DFU package formats.
 
 ## USB recovery
 
@@ -209,6 +225,19 @@ procedure above.
 
 ## Build and package
 
+From a clean release tag, the board name is enough to select the standard
+unsigned build. For example, build the Heltec T096 and package its application
+for the Secure BLE service with these commands.
+
+```sh
+cmake -S . -B cmake-build-t096 -DBOARD=heltec_t096
+cmake --build cmake-build-t096
+python tools/generate_secure_dfu_test.py --board heltec_t096 \
+  --application application.bin --output t096-secure.zip
+```
+
+For qualification on an untagged working tree, specify a test version.
+
 ```sh
 cmake -S . -B cmake-build-secure-t096 -DBOARD=heltec_t096 \
   -DSECURE_DFU_TEST=ON -DMOTA_BOOTLOADER_TEST_BUILD=ON \
@@ -217,9 +246,6 @@ cmake --build cmake-build-secure-t096
 
 python tools/build_all.py --secure-dfu-test --test-version 0x02040709 \
   --build-root _build-secure-test --keep-build --jobs 3
-
-python tools/generate_secure_dfu_test.py --board heltec_t096 \
-  --application application.bin --output t096-secure.zip
 ```
 
 Use the application built for that board and its configured SoftDevice. The

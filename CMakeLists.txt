@@ -31,10 +31,11 @@ set(TINYUSB_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/tinyusb/src)
 set(TCRYPT_DIR ${CMAKE_CURRENT_LIST_DIR}/lib/tinycrypt/lib)
 
 option(DEFAULT_TO_OTA_DFU "Default to OTA DFU instead of Serial DFU" OFF)
-option(SIGNED_FW "Enable signed firmware verification" OFF)
+option(SIGNED_FW "Require signed DFU packages" OFF)
 option(DUALBANK_FW "Enable dual bank DFU support" OFF)
 option(FORCE_UF2 "Force UF2 support even with SIGNED_FW" OFF)
 option(RECOVERY_ALLOW_ALL_BOARDS "Historical R_ recovery packaging and wire identity profile" OFF)
+option(DUAL_BLE_DFU "Enable Secure and Legacy BLE DFU on single-bank nRF52840 targets" ON)
 option(SECURE_DFU_TEST "Qualify Secure and Legacy BLE DFU on the same bootloader" OFF)
 option(DFU_HEADLESS "Use the status LED without the bootloader display" OFF)
 option(DFU_COMPACT_UI "Show a simple waiting screen and omit USB drive information text" OFF)
@@ -48,21 +49,37 @@ if (SECURE_DFU_RAK3401_TEST)
   endif ()
   set(SECURE_DFU_TEST ON)
 endif ()
-if (SECURE_DFU_TEST AND
-    (NOT MCU_VARIANT STREQUAL "nrf52840" OR DUALBANK_FW OR RECOVERY_ALLOW_ALL_BOARDS OR
-     NOT MOTA_BOOTLOADER_TEST_BUILD OR NOT DEFINED MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE))
+set(OTAFIX_DUAL_BLE OFF)
+set(DFU_ACCEPT_SIGNED_FORMAT OFF)
+if (MCU_VARIANT STREQUAL "nrf52840" AND NOT DUALBANK_FW AND NOT RECOVERY_ALLOW_ALL_BOARDS)
+  set(DFU_ACCEPT_SIGNED_FORMAT ON)
+  if (DUAL_BLE_DFU OR SECURE_DFU_TEST)
+    set(OTAFIX_DUAL_BLE ON)
+  endif ()
+endif ()
+if (SECURE_DFU_TEST AND (NOT OTAFIX_DUAL_BLE OR NOT MOTA_BOOTLOADER_TEST_BUILD OR
+    NOT DEFINED MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE))
   message(FATAL_ERROR "SECURE_DFU_TEST requires single-bank nrf52840 and an explicit test version")
 endif ()
 set(OTAFIX_PACKED_CODE OFF)
-if (SECURE_DFU_TEST AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+if (OTAFIX_DUAL_BLE AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
   set(OTAFIX_PACKED_CODE ON)
-elseif (SECURE_DFU_TEST AND SIGNED_FW AND FORCE_UF2)
+elseif (OTAFIX_DUAL_BLE AND SIGNED_FW AND FORCE_UF2)
   message(FATAL_ERROR "Signed BLE DFU with UF2 requires the standard flash layout")
 endif ()
 set(DFU_USB_ENUMERATION_TIMEOUT_MS "30000" CACHE STRING
     "USB grace period for no-valid-image and explicit buttonless recovery, in milliseconds")
 set(SIGNED_FW_QX "" CACHE STRING "Public key Qx (comma-separated bytes)")
 set(SIGNED_FW_QY "" CACHE STRING "Public key Qy (comma-separated bytes)")
+string(STRIP "${SIGNED_FW_QX}" SIGNED_FW_QX)
+string(STRIP "${SIGNED_FW_QY}" SIGNED_FW_QY)
+set(DFU_VERIFY_SIGNATURES OFF)
+if (SIGNED_FW OR NOT SIGNED_FW_QX STREQUAL "" OR NOT SIGNED_FW_QY STREQUAL "")
+  if (SIGNED_FW_QX STREQUAL "" OR SIGNED_FW_QY STREQUAL "")
+    message(FATAL_ERROR "Signed DFU verification requires both SIGNED_FW_QX and SIGNED_FW_QY")
+  endif ()
+  set(DFU_VERIFY_SIGNATURES ON)
+endif ()
 
 # Internal-only, RAK adaptive, and combined Tower nRF52840 bootloaders use the
 # fixed top-of-SRAM mOTA arena. Other QSPI/SD profiles retain full RAM.
@@ -152,7 +169,10 @@ add_executable(bootloader
   ${STARTUP_SOURCE}
   )
 
-if (SECURE_DFU_TEST)
+if (DFU_ACCEPT_SIGNED_FORMAT)
+  target_compile_definitions(bootloader PRIVATE DFU_ACCEPT_SIGNED_FORMAT=1)
+endif ()
+if (OTAFIX_DUAL_BLE)
   execute_process(COMMAND ${Python_EXECUTABLE}
     ${CMAKE_CURRENT_LIST_DIR}/tools/secure_dfu_target.py ${BOARD} --hw-version
     RESULT_VARIABLE SECURE_DFU_TARGET_RESULT OUTPUT_VARIABLE SECURE_DFU_HW_VERSION
@@ -161,7 +181,7 @@ if (SECURE_DFU_TEST)
     message(FATAL_ERROR "Cannot derive Secure DFU target identity")
   endif ()
   target_sources(bootloader PRIVATE src/secure_dfu.c src/secure_dfu_ble.c)
-  target_compile_definitions(bootloader PRIVATE SECURE_DFU_TEST=1 HCI_DFU_RECEIVE_ONLY=1
+  target_compile_definitions(bootloader PRIVATE DUAL_BLE_DFU=1 HCI_DFU_RECEIVE_ONLY=1
     SECURE_DFU_HW_VERSION=${SECURE_DFU_HW_VERSION})
 elseif (NOT SIGNED_FW AND NOT DFU_COMPACT_UI AND
         BOARD MATCHES "^(heltec_mesh_tower_v2_sdcard|wiscore_rak4631_auto)$")
@@ -278,7 +298,7 @@ else ()
   )
 endif ()
 
-if (SIGNED_FW)
+if (DFU_VERIFY_SIGNATURES)
   target_sources(bootloader PUBLIC
     ${TCRYPT_DIR}/source/ecc.c
     ${TCRYPT_DIR}/source/ecc_dsa.c
@@ -383,14 +403,14 @@ if (MOTA_MANUAL_DFU_SIZE_OPTIONS)
   target_compile_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
   target_link_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
 endif ()
-if (MOTA_SD_DUAL_STORE AND SECURE_DFU_TEST AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
+if (MOTA_SD_DUAL_STORE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Sharing the calibrated delay loop and using these branch options saved
   # 160 flash bytes in the MeshTower SD build with USB information files.
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
   target_compile_options(bootloader PRIVATE -fno-if-conversion -mbranch-cost=2)
   target_link_options(bootloader PRIVATE -fno-if-conversion -mbranch-cost=2)
 endif ()
-if (BOARD STREQUAL "wiscore_rak4631_auto" AND SECURE_DFU_TEST AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
+if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Keeping both options at compile and LTO link time saved 32 flash bytes
   # in the unsigned RAK build with USB information files.
   target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
@@ -417,13 +437,13 @@ if (DEFINED DEVICE_NAME)
 endif ()
 
 if (SIGNED_FW)
-  if (SIGNED_FW_QX STREQUAL "" OR SIGNED_FW_QY STREQUAL "")
-    message(FATAL_ERROR "SIGNED_FW requires SIGNED_FW_QX and SIGNED_FW_QY to be set")
-  endif ()
+  target_compile_definitions(bootloader PUBLIC SIGNED_FW)
+endif ()
+if (DFU_VERIFY_SIGNATURES)
   string(REPLACE " " "" SIGNED_FW_QX_STR "${SIGNED_FW_QX}")
   string(REPLACE " " "" SIGNED_FW_QY_STR "${SIGNED_FW_QY}")
   target_compile_definitions(bootloader PUBLIC
-    SIGNED_FW
+    DFU_VERIFY_SIGNATURES=1
     "SIGNED_FW_QX=${SIGNED_FW_QX_STR}"
     "SIGNED_FW_QY=${SIGNED_FW_QY_STR}"
   )

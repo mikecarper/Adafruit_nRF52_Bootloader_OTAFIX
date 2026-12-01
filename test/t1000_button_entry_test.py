@@ -147,10 +147,10 @@ int main(int argc, char **argv) {
 }
 '''
         profiles = {
-            "t1000_e": ("t1000_e", ["-DREQUIRE_SINGLE_BUTTON=1"]),
+            "t1000_e": ("t1000_e", ["-DREQUIRE_SINGLE_BUTTON=1", "-DDUAL_BLE_DFU=1"]),
             "pca10056": ("pca10056", ["-DMOTA_ROLLBACK_ENABLED=1"]),
             "wismesh_tag": ("wismesh_tag", []),
-            "meshtracker_x1": ("meshtracker_x1", []),
+            "meshtracker_x1": ("meshtracker_x1", ["-DDUAL_BLE_DFU=1"]),
             "rak_recovery": ("pca10056", ["-DMOTA_RAK_SD_STORE=1", "-DMOTA_ROLLBACK_ENABLED=1"]),
         }
         for name, (board, flags) in profiles.items():

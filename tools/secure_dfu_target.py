@@ -23,7 +23,7 @@ def target(board):
     hw = hardware_version(board)
     config = (ROOT / 'src/boards' / board / 'board.cmake').read_text()
     if not re.search(r'set\(MCU_VARIANT\s+nrf52840\)', config):
-        raise ValueError('Secure qualification currently supports nRF52840 only')
+        raise ValueError('Secure BLE DFU requires an nRF52840 board')
     version = re.search(r'set\(SD_VERSION\s+([\d.]+)\)', config)
     version = version[1] if version else '6.1.1'
     name = f's140_nrf52_{version}'

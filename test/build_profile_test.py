@@ -81,6 +81,9 @@ class BuildProfileTest(unittest.TestCase):
             "SIGNED_FW_QX",
             "SIGNED_FW_QY",
             "DUALBANK_FW",
+            "DUAL_BLE_DFU",
+            "SECURE_DFU_TEST",
+            "SECURE_DFU_RAK3401_TEST",
             "FORCE_UF2",
             "DEFAULT_TO_OTA_DFU",
             "RECOVERY_ALLOW_ALL_BOARDS",
@@ -172,6 +175,7 @@ class BuildProfileTest(unittest.TestCase):
                 "SIGNED_FW_QY=0x03,0x04",
             ),
             "dual bank": ("DUALBANK_FW=1",),
+            "legacy BLE only": ("DUAL_BLE_DFU=0",),
             "forced UF2": ("FORCE_UF2=1",),
             "default BLE DFU": ("DEFAULT_TO_OTA_DFU=1",),
             "recovery allow-all": ("RECOVERY_ALLOW_ALL_BOARDS=1",),
@@ -209,7 +213,9 @@ class BuildProfileTest(unittest.TestCase):
         self.make(str(main_object))
         self.assertEqual(1, len(self.compiler_events("compile")))
 
-        timeout_profile = ("DFU_USB_ENUMERATION_TIMEOUT_MS=12345",)
+        # The fake linker emits a marker file. Use the unpacked linker path
+        # for link invalidation since the packer requires a real ARM ELF.
+        timeout_profile = ("DFU_USB_ENUMERATION_TIMEOUT_MS=12345", "DUAL_BLE_DFU=0")
         self.make(str(main_object), *timeout_profile)
         self.assertEqual(2, len(self.compiler_events("compile")))
         self.make(str(main_object), *timeout_profile)
@@ -229,10 +235,7 @@ class BuildProfileTest(unittest.TestCase):
         self.make(str(linked_output), *timeout_profile)
         self.assertEqual(1, len(self.compiler_events("link")))
 
-        changed_link_profile = (
-            "DFU_USB_ENUMERATION_TIMEOUT_MS=12345",
-            "LDFLAGS=-Wl,--gc-sections",
-        )
+        changed_link_profile = (*timeout_profile, "LDFLAGS=-Wl,--gc-sections")
         self.make(str(linked_output), *changed_link_profile)
         self.assertEqual(2, len(self.compiler_events("link")))
         self.make(str(linked_output), *changed_link_profile)
@@ -254,7 +257,7 @@ class BuildProfileTest(unittest.TestCase):
         self.assertEqual("65536", self.make_variable("MOTA_RAM_ARENA_SIZE"))
         ldflags = self.make_variable("LDFLAGS")
         arena = "-Wl,--defsym=__mota_ram_arena_size__=65536"
-        script = "-Wl,-T,linker/nrf52840.ld"
+        script = "-Wl,-T,linker/nrf52840_packed.ld"
         self.assertIn(arena, ldflags)
         self.assertIn(script, ldflags)
         self.assertLess(
@@ -387,10 +390,10 @@ class BuildProfileTest(unittest.TestCase):
                 # in compiler_policy_test. Keep the old workaround out of the
                 # global flags, including every other board and release build.
                 rak_guard = (
-                    "ifeq ($(BOARD):$(SECURE_DFU_TEST),wiscore_rak4631_auto:1)\n"
+                    "ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)\n"
                     "ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)"
                     if build_file == MAKEFILE else
-                    'if (BOARD STREQUAL "wiscore_rak4631_auto" AND SECURE_DFU_TEST '
+                    'if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE '
                     'AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)'
                 )
                 before, guard, guarded = contents.partition(rak_guard)

@@ -63,18 +63,33 @@ records its original Nordic nRF Connect and MeshCore Open qualification,
 including unchanged settings and the one-time DFU ZIP bootstrap for older
 applications without `EndF`. The 2.4.12 release retains those protections.
 
-## Development build qualification
+## Updating an application
 
-The nRF52840 development profile with `SECURE_DFU_TEST=ON` advertises both
-Nordic Secure DFU and Legacy DFU over Bluetooth. The updater selects its
-service on connection. Both services also work in the signed profile with a
-package signed for that protocol. See the [combined BLE build instructions](docs/secure-dfu-all-boards-test.md).
+Standard single-bank nRF52840 builds accept signed and unsigned application
+ZIPs on the same radio. Choose the format that matches the updater and board.
+
+| Connection | Application file |
+| --- | --- |
+| Bluetooth, Nordic Secure DFU | Secure DFU application ZIP |
+| Bluetooth, Nordic Legacy DFU | Legacy DFU application ZIP |
+| USB serial | Legacy DFU application ZIP |
+| USB drag-and-drop | Application UF2 for the board |
+
+Both Bluetooth services are available in the same DFU session. The USB lock
+controls access to both wired paths. With the default settings, DFU checks
+the image integrity and accepts either ZIP format without authenticating the
+signer. Set both `SIGNED_FW_QX` and `SIGNED_FW_QY` to verify signed ZIPs
+against a trusted P-256 public key while still accepting unsigned updates.
+UF2 uses its own board and address checks. For build dependencies and package checks,
+see the [DFU guide](docs/secure-dfu-all-boards-test.md).
 
 In development builds with a UF2 drive, copy the board's application or
 bootloader UF2 onto the drive to install it. `CURRENT.UF2` is a zero-byte
 marker. The drive no longer exports the installed firmware for backup.
 Standard builds still identify the board in `INFO_UF2.TXT`. Compact builds
 also leave that file empty. See the [USB recovery qualification](docs/secure-dfu-all-boards-test.md#usb-recovery).
+
+## Development build qualification
 
 Development pushes on `feature/ota-delta-apply`, as well as `master`, pull
 requests, and manual runs, build with packed test version `0x02040A05`
@@ -754,7 +769,7 @@ Python's `cryptography` package and an unencrypted NIST P-256 private key that
 matches `SIGNED_FW_QX`/`SIGNED_FW_QY`:
 
 ```bash
-python3 -m pip install adafruit-nrfutil intelhex cryptography
+python3 -m pip install adafruit-nrfutil intelhex cryptography -r tools/requirements-packed.txt
 make BOARD=heltec_t096 SIGNED_FW=1 \
   SIGNED_FW_QX='<32 comma-separated bytes>' \
   SIGNED_FW_QY='<32 comma-separated bytes>' \

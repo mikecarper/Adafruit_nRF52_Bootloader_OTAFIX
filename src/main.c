@@ -646,7 +646,7 @@ static uint32_t ble_stack_init(void) {
 
   ble_cfg_t blecfg;
 
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
   // Both DFU services have their own packet value, control point and CCCD.
   // Keep the double-reset word and retained bond record above SoftDevice RAM.
   ram_start = DFU_DBL_RESET_MEM;
@@ -695,7 +695,7 @@ static uint32_t ble_stack_init(void) {
 
   // Enable BLE stack.
   // Note: Interrupt state (enabled, forwarding) is not work properly if not enable ble
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
   APP_ERROR_CHECK(sd_ble_enable(&ram_start));
 #else
   sd_ble_enable(&ram_start);

@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include "dfu_transport.h"
 #include "dfu.h"
+#include "dfu_signature.h"
 #include <dfu_types.h>
 #include <stddef.h>
 #include "boards.h"
@@ -33,7 +34,7 @@
 #include "dfu_ble_svc_internal.h"
 #include "nrf_delay.h"
 #include "sdk_common.h"
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
 #endif
 
@@ -101,7 +102,7 @@ typedef enum
 
 static ble_gap_sec_params_t m_sec_params;                                                            /**< Security requirements for this application. */
 static ble_dfu_t            m_dfu;                                                                   /**< Structure used to identify the Device Firmware Update service. */
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 static ble_dfu_t            m_secure_dfu;
 #endif
 static pkt_type_t           m_pkt_type;                                                              /**< Type of packet to be expected from the DFU Controller. */
@@ -163,7 +164,7 @@ static void service_change_try(void) {
   // start and 0xFFFF end made newer SoftDevices reject the indication, and
   // that error used to be discarded. DIS follows DFU with one service plus
   // three declaration/value pairs, so its final value is seven handles on.
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
   // The Secure packet characteristic is the last attribute in the database.
   err_code = sd_ble_gatts_service_changed(m_conn_handle, m_dfu.service_handle, m_secure_dfu.dfu_pkt_handles.value_handle);
 #else
@@ -336,18 +337,18 @@ static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t * p_data)
             break;
 
         case START_PACKET:
-#ifdef SIGNED_FW
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
         case INIT_PACKET:
 #endif
         {
-#ifdef SIGNED_FW
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
             const uint8_t procedure = (packet == INIT_PACKET) ?
                                       BLE_DFU_INIT_PROCEDURE : BLE_DFU_START_PROCEDURE;
 #else
             const uint8_t procedure = BLE_DFU_START_PROCEDURE;
 #endif
 
-            // Signed INIT success is emitted here only after authenticated
+            // INIT success is emitted here only after validated
             // flash preparation reaches its completion callback.
             restore_ble_connection_policy();
             if (!IS_CONNECTED())
@@ -464,36 +465,8 @@ static void start_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
  */
 static void init_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
 {
-    uint32_t            err_code;
-    dfu_update_packet_t dfu_pkt;
-
-    // The DFU module accepts the dfu_pkt.packet_length to be in 'number of words'. And so if the
-    // received data does not have a size which is a multiple of four, it should be padded with
-    // zeros and the packet_length should be incremented accordingly before calling
-    // dfu_init_pkt_handle.
-    if ((p_evt->evt.ble_dfu_pkt_write.len & (sizeof(uint32_t) - 1)) != 0)
-    {
-        uint32_t padding;
-        uint32_t i;
-        uint8_t  pkt_length = p_evt->evt.ble_dfu_pkt_write.len;
-
-        // Find out the number of bytes to be padded.
-        padding = sizeof(uint32_t) - (pkt_length & (sizeof(uint32_t) - 1));
-
-        for (i = 0; i < padding; i++)
-        {
-            p_evt->evt.ble_dfu_pkt_write.p_data[pkt_length++] = 0;
-        }
-
-        p_evt->evt.ble_dfu_pkt_write.len = pkt_length;
-    }
-
-    dfu_pkt.packet_type = INIT_PACKET;
-
-    dfu_pkt.params.data_packet.p_data_packet = (uint32_t *)p_evt->evt.ble_dfu_pkt_write.p_data;
-    dfu_pkt.params.data_packet.packet_length = p_evt->evt.ble_dfu_pkt_write.len / sizeof(uint32_t);
-
-    err_code = dfu_init_pkt_handle(&dfu_pkt);
+    uint32_t err_code = dfu_init_bytes_handle(p_evt->evt.ble_dfu_pkt_write.p_data,
+                                              p_evt->evt.ble_dfu_pkt_write.len);
 
     // Translate the err_code returned by the above function to DFU Response Value.
     if (err_code != NRF_SUCCESS)
@@ -798,8 +771,8 @@ static void on_dfu_evt(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
             {
                 err_code = dfu_init_pkt_complete();
 
-#ifdef SIGNED_FW
-                // Success is reported by dfu_cb_handler after authenticated
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
+                // Success is reported by dfu_cb_handler after validated
                 // flash preparation completes. Authentication errors are
                 // reported immediately and leave flash untouched.
                 if (err_code == NRF_SUCCESS)
@@ -879,7 +852,7 @@ static void advertising_init(ble_gap_adv_data_t *advert, uint8_t adv_flags)
 
   advertising_add(adv_data, BLE_GAP_AD_TYPE_FLAGS, &adv_flags, 1);
   advertising_add(adv_data, BLE_GAP_AD_TYPE_128BIT_SERVICE_UUID_MORE_AVAILABLE, uuid128, 16);
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
   uint8_t const uuid16[2] = {0x59, 0xFE};
   advertising_add(adv_data, BLE_GAP_AD_TYPE_16BIT_SERVICE_UUID_COMPLETE, uuid16, sizeof(uuid16));
   // Passive scanners can see both update services. Put the device name in
@@ -969,7 +942,7 @@ static void advertising_start(void)
 bool dfu_transport_ble_release_for_usb(void)
 {
     if (IS_CONNECTED() || m_tear_down_in_progress) return false;
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     if (secure_dfu_ble_has_session()) return false;
 #endif
     // This SVC also closes the race with a central connecting before its
@@ -1097,7 +1070,7 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
             {
                 err_code = sd_ble_gap_disconnect(m_conn_handle,
                                                  BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
                 // The queued timeout may follow an already terminated link.
                 // Preserve the resumable session until DISCONNECTED is handled.
                 if (err_code == BLE_ERROR_INVALID_CONN_HANDLE || err_code == NRF_ERROR_INVALID_STATE)
@@ -1243,13 +1216,13 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
 /*static*/ void ble_evt_dispatch(ble_evt_t * p_ble_evt)
 {
     ble_dfu_on_ble_evt(&m_dfu, p_ble_evt);
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     secure_dfu_ble_event(&m_secure_dfu, p_ble_evt);
 #endif
     on_ble_evt(p_ble_evt);
 }
 
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 void dfu_transport_ble_poll(void) {
     if (IS_CONNECTED() && !m_tear_down_in_progress) secure_dfu_ble_poll(&m_secure_dfu);
 }
@@ -1370,7 +1343,7 @@ static void services_init(void)
 
     // Keep the legacy DIS attribute layout stable for bonded/cacheing clients.
     device_information_init();
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     APP_ERROR_CHECK(secure_dfu_ble_init(&m_secure_dfu));
 #endif
 }

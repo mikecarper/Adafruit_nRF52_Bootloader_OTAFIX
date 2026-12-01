@@ -57,7 +57,7 @@ static bool usb_wait_inserted(void) {
 }
 static void disable_softdevice(void) { ++disables; }
 static void otafix_system_reset(void) { ++resets; }
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 static struct { uint32_t command_size; bool failed; } session;
 '''
         harness += function(secure, "bool secure_dfu_ble_has_session(void)") + "\n#endif\n"
@@ -70,7 +70,7 @@ int main(void) {
   connected = false;
   dfu_poll_usb_hotplug();
   assert(!resets && !stops && !disables);
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
   inserted = true; session.command_size = 122;
   dfu_poll_usb_hotplug();
   assert(!resets && !stops); // Disconnected sender may resume.
@@ -99,7 +99,7 @@ int main(void) {
             for rak in (False, True):
                 for secure_profile in (False, True):
                     with self.subTest(rak=rak, secure=secure_profile):
-                        flags = (["-DMOTA_RAK_SD_STORE"] if rak else []) + (["-DSECURE_DFU_TEST"] if secure_profile else [])
+                        flags = (["-DMOTA_RAK_SD_STORE"] if rak else []) + (["-DDUAL_BLE_DFU"] if secure_profile else [])
                         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                                         *flags, "-I" + str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
                                        input=harness, text=True, check=True)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native tests of the actual resumable protocol, using independent Python CRC/SHA."""
 import ctypes
+import hashlib
 import os
 from pathlib import Path
 import random
@@ -13,7 +14,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from generate_secure_dfu_test import init_packet
+from generate_secure_dfu_test import init_packet, message, scalar, varint
 
 
 class Image(ctypes.Structure):
@@ -29,7 +30,7 @@ class SecureDfuTest(unittest.TestCase):
         sanitizers = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-O1', '-g'] \
             if os.environ.get('SECURE_DFU_TEST_SANITIZE') == '1' else []
         subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                        *sanitizers, '-DSECURE_DFU_HW_VERSION=0x3401',
+                        *sanitizers, '-DDFU_ACCEPT_SIGNED_FORMAT=1', '-DSECURE_DFU_HW_VERSION=0x3401',
                         '-shared', '-fPIC', '-I' + str(ROOT / 'src'),
                         str(ROOT / 'src/secure_dfu.c'), str(ROOT / 'src/sha256.c'),
                         str(ROOT / 'test/secure_dfu_host.c'), '-o', str(library)], check=True)
@@ -131,6 +132,26 @@ class SecureDfuTest(unittest.TestCase):
                 self.lib.test_reset()
                 self.run_transfer(drop)
 
+    def test_signed_container_without_a_trusted_key(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        self.dat = init_packet(self.image, signing_key=ec.generate_private_key(ec.SECP256R1()))
+        self.run_transfer(4097)
+        self.lib.test_reset()
+        self.begin()
+        damaged = self.image[:-1] + bytes([self.image[-1] ^ 1])
+        for offset in range(0, len(damaged), 4096):
+            end = min(offset + 4096, len(damaged))
+            self.create(2, end - offset)
+            self.packet(damaged[offset:end])
+            self.control(b'\x04', 5 if end == len(damaged) else 1)
+        self.assertFalse(self.lib.test_completed())
+        self.lib.test_reset()
+        truncated = self.dat[:-1]
+        self.create(1, len(truncated))
+        self.packet(truncated)
+        self.control(b'\x04', 5)
+        self.assertEqual(self.lib.test_begins(), 0)
+
     def test_resume_after_execute_receipt_lost(self):
         for drop in (4096, 8192, 8704):
             with self.subTest(drop=drop):
@@ -204,6 +225,28 @@ class SecureDfuTest(unittest.TestCase):
                 self.packet(candidate)
                 self.control(b'\x04', 5)
                 self.assertEqual(self.lib.test_begins(), 0)
+
+    def test_unsigned_command_accepts_optional_nordic_generated_crc_descriptor(self):
+        digest = hashlib.sha256(self.image).digest()
+        init = (scalar(1, 1) + scalar(2, 0x3401) + message(3, varint(0xb6)) +
+                scalar(4, 0) + scalar(5, 0) + scalar(6, 0) + scalar(7, len(self.image)) +
+                message(8, scalar(1, 3) + message(2, digest[::-1])) + scalar(9, 0))
+        generated_crc = message(10, scalar(1, 1) + message(2, b''))
+        for label, suffix, accepted in (
+            ('absent', b'', True),
+            ('generated CRC', generated_crc, True),
+            ('truncated descriptor', generated_crc[:-1], False),
+            ('unsupported algorithm', message(10, scalar(1, 2) + message(2, b'')), False),
+            ('unexpected CRC payload', message(10, scalar(1, 1) + message(2, bytes(4))), False),
+            ('duplicate descriptor', generated_crc * 2, False),
+        ):
+            with self.subTest(label=label):
+                self.lib.test_reset()
+                command = message(1, scalar(1, 1) + message(2, init + suffix))
+                self.create(1, len(command))
+                self.packet(command)
+                self.control(b'\x04', 1 if accepted else 5)
+                self.assertEqual(self.lib.test_begins(), int(accepted))
 
     def test_invalid_lengths_and_types(self):
         self.control(b'\x06\x00', 7)

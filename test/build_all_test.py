@@ -126,12 +126,12 @@ class BuildAllTest(unittest.TestCase):
             self.assertTrue(result[1], result[-1])
             sizes.assert_called_once_with("size", current)
 
-    def test_selects_current_named_output_with_stale_artifacts_present(self) -> None:
+    def test_normal_build_measures_current_packed_image_with_stale_artifacts_present(self) -> None:
         with tempfile.TemporaryDirectory(prefix="otafix-build-all-") as temporary:
             build_root = Path(temporary)
             board_build = build_root / "build-heltec_t096"
             board_build.mkdir()
-            current = board_build / "current-qualified.out"
+            current = board_build / "current-release.out"
             stale = board_build / "stale-old-version.out"
             current.write_bytes(b"current")
             stale.write_bytes(b"stale")
@@ -143,28 +143,29 @@ class BuildAllTest(unittest.TestCase):
                 if command[-1] == "all":
                     return subprocess.CompletedProcess(command, 0, stdout="build ok\n")
                 if command[-1] == "print-OUT_NAME":
+                    self.assertIn("print-OTAFIX_PACKED_CODE", command)
                     return subprocess.CompletedProcess(
-                        command, 0, stdout="OUT_NAME = current-qualified\n"
+                        command, 0, stdout="OTAFIX_PACKED_CODE = 1\nOUT_NAME = current-release\n"
                     )
                 raise AssertionError(f"unexpected command: {command}")
 
             with mock.patch.object(BUILD_ALL.subprocess, "run", side_effect=fake_run), \
                  mock.patch.object(BUILD_ALL, "image_sizes", return_value=(123, 45)) as sizes:
                 result = BUILD_ALL.build_board(
-                    "heltec_t096", 1, "0x02040403", "arm-none-eabi-size", build_root
+                    "heltec_t096", 1, None, "arm-none-eabi-size", build_root
                 )
 
             self.assertTrue(result[1], result[-1])
             self.assertEqual((123, 45), result[3:5])
-            sizes.assert_called_once_with("arm-none-eabi-size", current)
+            sizes.assert_called_once_with("arm-none-eabi-size", current, packed=True)
             self.assertEqual(2, len(calls))
             self.assertIn(f"BUILD={board_build}", calls[0])
             self.assertIn(f"PYTHON={sys.executable}", calls[0])
             self.assertIn("RECOVERY_ALLOW_ALL_BOARDS=0", calls[0])
-            self.assertIn("MOTA_BOOTLOADER_TEST_BUILD=1", calls[0])
-            self.assertIn(
-                "MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=0x02040403", calls[0]
-            )
+            for command in calls:
+                for flag in ("SECURE_DFU_TEST=", "SIGNED_FW=", "DUAL_BLE_DFU=",
+                             "MOTA_BOOTLOADER_TEST_BUILD=", "MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE="):
+                    self.assertFalse(any(str(arg).startswith(flag) for arg in command), command)
 
     def test_never_substitutes_a_stale_output_for_a_missing_current_one(self) -> None:
         with tempfile.TemporaryDirectory(prefix="otafix-build-all-") as temporary:

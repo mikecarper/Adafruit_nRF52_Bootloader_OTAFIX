@@ -92,11 +92,12 @@ Each board lives in `src/boards/{board_name}/` with:
 - `tinyusb` - USB device stack
 - `nrfx` - Nordic HAL drivers
 - `uf2` - UF2 format tools
-- `tinycrypt` - Crypto (only when `SIGNED_FW=1`)
+- `tinycrypt` - P-256 verification when a trusted DFU public key is configured
 - `sdk/`, `sdk11/` - Nordic SDK libraries
 - `softdevice/` - Precompiled Bluetooth stack binaries
 
 ### Compile-Time Feature Flags
+- `DUAL_BLE_DFU` - Enable Secure and Legacy BLE DFU together (default on standard single-bank nRF52840 boards)
 - `SIGNED_FW` - Require signed firmware (disables UF2 unless `FORCE_UF2=1`)
 - `DUALBANK_FW` - Dual-bank updates
 - `DEFAULT_TO_OTA_DFU` - Default to BLE OTA instead of serial DFU
@@ -113,5 +114,5 @@ GitHub Actions (`.github/workflows/githubci.yml`) builds all boards in parallel 
 ## Required Toolchain
 
 - `arm-none-eabi-gcc` 14.2.Rel1 or newer (GCC 12 is too large for the fixed nRF52840 envelope)
-- Python 3 with: `adafruit-nrfutil`, `intelhex`
+- Python 3 with `adafruit-nrfutil`, `intelhex` and the packages in `tools/requirements-packed.txt`
 - `nrfjprog` (for JLink flashing)

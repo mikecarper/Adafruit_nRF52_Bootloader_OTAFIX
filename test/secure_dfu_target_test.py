@@ -50,7 +50,7 @@ class Targets(unittest.TestCase):
 
     def test_package_cli_roundtrip_store_and_wrong_board(self):
         with tempfile.TemporaryDirectory() as tmp:
-            for board in ('wiscore_rak3401', 'heltec_t096', 'xiao_nrf52840_ble'):
+            for board in ('wiscore_rak3401', 'wiscore_rak4631_auto', 'heltec_t096', 'xiao_nrf52840_ble'):
                 profile = target(board)
                 image = struct.pack('<II', 0x20030000, profile['app_base']+9)+bytes(248)
                 binary, archive = Path(tmp)/(board+'.bin'), Path(tmp)/(board+'.zip')
@@ -110,11 +110,13 @@ class Targets(unittest.TestCase):
                             package(archive, digest, selected_board, public_key=pem)
 
     def test_build_rejects_non_test_or_unsupported_profiles(self):
+        missing_key = 'Signed DFU verification requires both SIGNED_FW_QX and SIGNED_FW_QY'
         with tempfile.TemporaryDirectory() as tmp:
             for label, flags, message in (
                 ('no-version', [], 'SECURE_DFU_TEST requires single-bank'),
-                ('no-key', ['-DSIGNED_FW=ON'], 'SIGNED_FW requires SIGNED_FW_QX and SIGNED_FW_QY'),
-                ('signed-uf2-no-key', ['-DSIGNED_FW=ON', '-DFORCE_UF2=ON'], 'SIGNED_FW requires SIGNED_FW_QX and SIGNED_FW_QY'),
+                ('no-key', ['-DSIGNED_FW=ON'], missing_key),
+                ('signed-uf2-no-key', ['-DSIGNED_FW=ON', '-DFORCE_UF2=ON'], missing_key),
+                ('mixed-missing-y', ['-DSIGNED_FW_QX=1'], missing_key),
                 ('dualbank', ['-DDUALBANK_FW=ON'], 'SECURE_DFU_TEST requires single-bank'),
                 ('recovery', ['-DRECOVERY_ALLOW_ALL_BOARDS=ON'], 'SECURE_DFU_TEST requires single-bank'),
             ):

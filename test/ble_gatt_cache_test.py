@@ -194,7 +194,7 @@ static __attribute__((unused)) void bootloader_dfu_restart(void) {
 static void *mp_final_packet;
 static struct { uint8_t sys_serv_attr[8]; } m_ble_peer_data;
 static struct { uint16_t service_handle; struct { uint16_t value_handle; } dfu_rev_handles; } m_dfu;
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 static struct { struct { uint16_t value_handle; } dfu_pkt_handles; } m_secure_dfu;
 #endif
 static bool dfu_cccd;
@@ -211,7 +211,7 @@ static uint32_t sd_ble_gatts_sys_attr_set(uint16_t conn, const uint8_t *data, ui
 }
 static uint32_t sd_ble_gatts_service_changed(uint16_t conn, uint16_t first, uint16_t last) {
     (void)conn; assert(first == 0x000e);
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     assert(last == 0x0022);
 #else
     assert(last == 0x001c);
@@ -232,7 +232,7 @@ main = r'''
 int main(void) {
     m_dfu.service_handle = 0x000e;
     m_dfu.dfu_rev_handles.value_handle = 0x0015;
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     m_secure_dfu.dfu_pkt_handles.value_handle = 0x0022;
 #endif
     m_reported_image_size = 0;
@@ -290,7 +290,7 @@ sdk = ROOT / "lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include"
 with tempfile.TemporaryDirectory(prefix="otafix-gatt-cache-") as directory:
     for secure in (False, True):
         binary = Path(directory) / ("cache.exe" if os.name == "nt" else "cache")
-        flags = ["-DSECURE_DFU_TEST"] if secure else []
+        flags = ["-DDUAL_BLE_DFU"] if secure else []
         if os.environ.get("SECURE_DFU_TEST_SANITIZE") == "1":
             flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-O1", "-g"]
         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",

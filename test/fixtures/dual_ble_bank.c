@@ -8,6 +8,8 @@
 #include "dfu.h"
 #include "dfu_bank_internal.h"
 #include "dfu_init.h"
+#include "dfu_signature.h"
+#include "crc16.h"
 #include "dfu_image_policy.h"
 #include "bootloader.h"
 #undef DFU_BANK_0_REGION_START
@@ -29,15 +31,16 @@ static uint8_t *dfu_page_erased;
 static uint32_t dfu_image_page_count, dfu_base_address;
 static unsigned erases, stores, callbacks;
 static uint32_t last_packet;
-static bool authenticated;
+static bool init_accepted;
 static pstorage_module_param_t storage;
 static pstorage_handle_t *pending_clear;
-static bool is_ota(void) { return true; }
+static bool bluetooth = true;
+static bool is_ota(void) { return bluetooth; }
 static uint32_t pstorage_register(pstorage_module_param_t *p, pstorage_handle_t *h) {
     (void)h; storage = *p; return NRF_SUCCESS;
 }
 static uint32_t pstorage_clear(pstorage_handle_t *h, uint32_t size) {
-    assert(size == CODE_PAGE_SIZE && !pending_clear && authenticated);
+    assert(size == CODE_PAGE_SIZE && !pending_clear && init_accepted);
     ++erases; pending_clear = h; return NRF_SUCCESS;
 }
 static uint32_t pstorage_store(pstorage_handle_t *h, uint8_t *data, uint32_t length, uint32_t offset) {
@@ -54,15 +57,16 @@ uint32_t dfu_start_packet_validate(dfu_start_packet_t const *start, uint32_t *si
 }
 /* Unused by signature verification. */
 int default_CSPRNG(uint8_t *data, unsigned size) { (void)data; (void)size; abort(); }
-uint16_t crc16_compute(const uint8_t *data, uint32_t size, const uint16_t *old) {
-    (void)data; (void)size; (void)old; abort();
-}
 uint32_t proc_soc(void) { abort(); }
-static void flash_nrf5x_erase(uint32_t addr, uint32_t len) { (void)addr; (void)len; abort(); }
-static void flash_nrf5x_write(uint32_t a, void *p, uint32_t n, bool flush) {
-    (void)a; (void)p; (void)n; (void)flush; abort();
+static void flash_nrf5x_erase(uint32_t addr, uint32_t len) {
+    assert(!bluetooth && init_accepted && addr == DFU_BANK_0_REGION_START && len == 8);
+    ++erases;
 }
-static void flash_nrf5x_flush(bool force) { (void)force; abort(); }
+static void flash_nrf5x_write(uint32_t a, void *p, uint32_t n, bool flush) {
+    assert(!bluetooth && erases == 1 && a == DFU_BANK_0_REGION_START && p && n == 8 && !flush);
+    ++stores;
+}
+static void flash_nrf5x_flush(bool force) { assert(!bluetooth && stores == 1 && !force); }
 
 @BANK@
 
@@ -85,7 +89,7 @@ int main(void) {
     dfu_update_packet_t start = {.packet_type = START_PACKET, .params.start_packet = &app};
     assert(dfu_init() == NRF_SUCCESS);
     dfu_register_callback(callback);
-    authenticated = true; /* Secure calls the bank after verifying its command object. */
+    init_accepted = true; /* Secure calls the bank after verifying its command object. */
     assert(dfu_secure_start(sizeof(words), digest) == NRF_SUCCESS);
     assert(erases == 1 && callbacks == 0);
     assert(dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
@@ -97,7 +101,7 @@ int main(void) {
      * A failed signed INIT may be retried and no DATA can bypass it. */
     assert(dfu_init() == NRF_SUCCESS);
     dfu_register_callback(callback);
-    authenticated = false;
+    init_accepted = false;
     callbacks = erases = stores = 0;
     assert(dfu_start_pkt_handle(&start) == NRF_SUCCESS && callbacks == 1 && last_packet == START_PACKET);
     assert(dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
@@ -106,17 +110,98 @@ int main(void) {
     memcpy(init_words, signed_init, sizeof(signed_init));
     dfu_update_packet_t init = {.packet_type = INIT_PACKET, .params.data_packet = {
         .p_data_packet = init_words, .packet_length = 4}}; /* Ordinary CRC-only Legacy INIT length. */
+#ifdef SIGNED_FW
     assert(dfu_init_pkt_handle(&init) == NRF_SUCCESS && dfu_init_pkt_complete() == NRF_ERROR_INVALID_LENGTH);
+#endif
     init.params.data_packet.packet_length = sizeof(init_words) / sizeof(uint32_t);
+#ifdef DFU_VERIFY_SIGNATURES
     init_words[init.params.data_packet.packet_length - 1] ^= 1;
     assert(dfu_init_pkt_handle(&init) == NRF_SUCCESS && dfu_init_pkt_complete() == NRF_ERROR_INVALID_DATA);
     assert(erases == 0 && callbacks == 1 && dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
+#endif
+    init_words[3] ^= 1; /* Every build checks the algorithm identifier. */
+    assert(dfu_init_pkt_handle(&init) == NRF_SUCCESS && dfu_init_pkt_complete() == NRF_ERROR_INVALID_DATA);
+    assert(erases == 0 && callbacks == 1);
     memcpy(init_words, signed_init, sizeof(signed_init));
-    authenticated = true;
-    assert(dfu_init_pkt_handle(&init) == NRF_SUCCESS && dfu_init_pkt_complete() == NRF_SUCCESS);
+    init_accepted = true;
+    /* BLE writes may end midway through a field, even the signature. */
+    uint8_t const *wire = (uint8_t const *)init_words;
+    assert(dfu_init_bytes_handle(wire, 7) == NRF_SUCCESS);
+    assert(dfu_init_bytes_handle(wire + 7, 20) == NRF_SUCCESS);
+    assert(dfu_init_bytes_handle(wire + 27, sizeof(signed_init) - 27) == NRF_SUCCESS);
+    assert(dfu_init_pkt_complete() == NRF_SUCCESS);
     assert(erases == 1 && callbacks == 1 && dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
     complete_erase();
     assert(callbacks == 2 && last_packet == INIT_PACKET);
     assert(dfu_data_pkt_handle(&data) == NRF_SUCCESS && callbacks == 3 && stores == 1);
     assert(last_packet == DATA_PACKET);
+    uint16_t crc;
+    assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_SUCCESS);
+    assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words) - 4, &crc) == NRF_ERROR_INVALID_DATA);
+    words[0] ^= 1;
+    assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_ERROR_INVALID_DATA);
+    words[0] ^= 1;
+
+#ifndef SIGNED_FW
+    /* The same receiver can start a new unsigned Legacy transfer. */
+    assert(dfu_init() == NRF_SUCCESS);
+    dfu_register_callback(callback);
+    init_accepted = false;
+    callbacks = erases = stores = 0;
+    assert(dfu_start_pkt_handle(&start) == NRF_SUCCESS && callbacks == 1 && erases == 0);
+    uint16_t expected_crc = crc16_compute((uint8_t *)words, sizeof(words), NULL);
+    memcpy(init_words, signed_init, 12);
+    init_words[3] = expected_crc; /* Little-endian CRC plus word padding. */
+    init.params.data_packet.packet_length = 4;
+    init_accepted = true;
+    assert(dfu_init_pkt_handle(&init) == NRF_SUCCESS && dfu_init_pkt_complete() == NRF_SUCCESS);
+    assert(erases == 1 && dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
+    complete_erase();
+    assert(last_packet == INIT_PACKET && dfu_data_pkt_handle(&data) == NRF_SUCCESS && stores == 1);
+    assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_SUCCESS && crc == expected_crc);
+    words[0] ^= 1;
+    assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_ERROR_INVALID_DATA);
+    words[0] ^= 1;
+
+    /* A subsequent invalid signature cannot reuse the successful CRC session. */
+    memcpy(init_words, signed_init, sizeof(signed_init));
+    init_words[sizeof(init_words)/sizeof(uint32_t) - 1] ^= 1;
+#ifndef DFU_VERIFY_SIGNATURES
+    /* Without a trust key the signature has no authenticity claim. The image hash still applies. */
+    assert(dfu_init_prevalidate((uint8_t *)init_words, sizeof(init_words), DFU_UPDATE_APP,
+                                sizeof(words)) == NRF_SUCCESS);
+    assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_SUCCESS);
+    init_words[3] ^= 1; /* A malformed signed format must still fail. */
+#endif
+    assert(dfu_init_prevalidate((uint8_t *)init_words, sizeof(init_words), DFU_UPDATE_APP,
+                                sizeof(words)) == NRF_ERROR_INVALID_DATA);
+    assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_ERROR_INVALID_STATE);
+#endif
+
+    /* Serial/HCI uses word-aligned INIT and completes flash preparation synchronously. */
+    bluetooth = false;
+    for (unsigned use_signed = 0; use_signed < 2; ++use_signed) {
+        assert(dfu_init() == NRF_SUCCESS);
+        dfu_register_callback(callback);
+        init_accepted = false;
+        erases = stores = callbacks = 0;
+        assert(dfu_start_pkt_handle(&start) == NRF_SUCCESS && erases == 0 && last_packet == START_PACKET);
+        memcpy(init_words, signed_init, sizeof(signed_init));
+        init.params.data_packet.packet_length = sizeof(init_words) / sizeof(uint32_t);
+        if (!use_signed) {
+            init_words[3] = crc16_compute((uint8_t *)words, sizeof(words), NULL);
+            init.params.data_packet.packet_length = 4;
+        }
+        assert(dfu_init_pkt_handle(&init) == NRF_SUCCESS);
+#ifdef SIGNED_FW
+        if (!use_signed) {
+            assert(dfu_init_pkt_complete() == NRF_ERROR_INVALID_LENGTH && erases == 0);
+            continue;
+        }
+#endif
+        init_accepted = true;
+        assert(dfu_init_pkt_complete() == NRF_SUCCESS && erases == 1 && last_packet == INIT_PACKET);
+        assert(dfu_data_pkt_handle(&data) == NRF_SUCCESS && stores == 1 && last_packet == DATA_PACKET);
+        assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_SUCCESS);
+    }
 }

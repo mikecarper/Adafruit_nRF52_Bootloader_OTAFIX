@@ -331,7 +331,8 @@ internal staging. Never cross-flash a .mota based only on the shared target ID.
 For USB recovery, copy the board's UF2 onto the drive as a new file.
 A zero-byte CURRENT.UF2 is a drive marker. On builds with populated USB
 information files, INFO_UF2.TXT identifies the bootloader, board and SoftDevice.
-USB flashing and Legacy BLE DFU remain available.
+For USB and Bluetooth update options, see the README for this release.
+https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/blob/{args.tag}/README.md
 
 New QSPI profiles need a compatible MeshCore application and a locally
 installed self-update-capable bootloader before their first remote update.

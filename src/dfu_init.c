@@ -61,10 +61,9 @@
  *                     In this template, a simple CRC check is carried out.
  *                     The CRC check can be replaced with other mechanisms, like signing.
  *
- * @note This module does not support security features such as image signing, but the
- *       implementation allows for such extension.
- *       If the init packet is signed by a trusted source, it must be decrypted before it can be
- *       processed.
+ * @note Legacy DFU 0.5 uses a CRC16. Legacy DFU 0.8 signs the metadata and
+ *       image SHA-256 with ECDSA P-256. The build's signing policy controls
+ *       which packet formats are accepted.
  */
 
 #include "dfu_init.h"
@@ -75,9 +74,11 @@
 #include "nrf_error.h"
 
 #include "crc16.h"
-#ifdef SIGNED_FW
 #include "dfu_signature.h"
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
 #include "sha256.h"
+#endif
+#ifdef DFU_VERIFY_SIGNATURES
 #include <tinycrypt/ecc.h>
 #include <tinycrypt/ecc_dsa.h>
 #endif
@@ -101,7 +102,7 @@
   #error Unknown MCU
 #endif
 
-#ifdef SIGNED_FW
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
 
 // The following is the layout of the extended init packet if using image length and sha256 to validate image
 // and NIST P-256 + SHA256 to sign the init_package including the extended part
@@ -109,46 +110,11 @@
 #define DFU_INIT_PACKET_POS_EXT_IMAGE_LENGTH                4       //< Position of the image length
 #define DFU_INIT_PACKET_POS_EXT_IMAGE_HASH256               8       //< Position of the 256
 #define DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_R            40      //< Position of the Signature R
-#define DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_S            72      //< Position of the Signature S
 #define DFU_INIT_PACKET_EXT_LENGTH_SIGNED                   40      //< Length of the extended init packet that is part of the signed data
-#define DFU_INIT_PACKET_EXT_BEGIN
 
 #define DFU_SHA256_DIGEST_LENGTH                32                  //< Length of SHA-256 digest
-#define DFU_SIGNATURE_R_LENGTH                  32                  //< Length of the signature part r
-#define DFU_SIGNATURE_S_LENGTH                  32                  //< Length of the signature part s
 
-#define DFU_INIT_PACKET_USES_CRC16 (0)
-#define DFU_INIT_PACKET_USES_HASH  (1)
 #define DFU_INIT_PACKET_USES_ECDS  (2)
-
-#if !defined(SIGNED_FW_QX) || !defined(SIGNED_FW_QY)
-# error Missing definitions for SIGNED_FW_QX and/or SIGNED_FW_QY required for signed firmware verification
-#endif
-
-/** @snippet [DFU BLE Signing public key curve points] */
-static const uint8_t pk[] = {
-	/* x-coord : static uint8_t Qx[] = {*/
-	SIGNED_FW_QX
-	/* 0x39, 0xb0, 0x58, 0x3d, 0x27, 0x07, 0x91, 0x38,
-	   0x6a, 0xa3, 0x36, 0x0f, 0xa2, 0xb5, 0x86, 0x7e,
-	   0xae, 0xba, 0xf7, 0xa3, 0xf4, 0x81, 0x5f, 0x78,
-	   0x02, 0xf2, 0xa1, 0x21, 0xd5, 0x21, 0x84, 0x12 */
-	/* };*/
-	,
-	/* y-coord : static uint8_t Qy[] = {*/
-	SIGNED_FW_QY
-	/* 0x4a, 0x0d, 0xfe, 0xa4, 0x77, 0x50, 0xb1, 0xb5, 0x26, 0xc0, 0x9d, 0xdd, 0xf0, 0x24, 0x90, 0x57, 0x6c, 0x64, 0x3b, 0xd3, 0xdf, 0x92, 0x3b, 0xb3, 0x47, 0x97, 0x83, 0xd4, 0xfc, 0x76, 0xf5, 0x9d */
-	/* };*/
-};
-/** @snippet [DFU BLE Signing public key curve points] */
-
-// Helper macros for stringification
-//#define VSTRINGIFY(...) #__VA_ARGS__
-//#define TO_STRING(...) VSTRINGIFY(__VA_ARGS__)
-//#pragma message ("Qx: " TO_STRING(SIGNED_FW_QX))
-//#pragma message ("Qy: " TO_STRING(SIGNED_FW_QY))
-
-_Static_assert(sizeof(pk) == 64, "Public key must be 64 bytes in size");
 
 static void dfu_sha256(const uint8_t *data, size_t size, uint8_t digest[DFU_SHA256_DIGEST_LENGTH])
 {
@@ -157,6 +123,17 @@ static void dfu_sha256(const uint8_t *data, size_t size, uint8_t digest[DFU_SHA2
   sha256_update(&state, data, size);
   sha256_final(&state, digest);
 }
+
+#endif
+
+#ifdef DFU_VERIFY_SIGNATURES
+#if !defined(SIGNED_FW_QX) || !defined(SIGNED_FW_QY)
+# error Missing definitions for SIGNED_FW_QX and/or SIGNED_FW_QY required for signed firmware verification
+#endif
+
+static const uint8_t pk[] = {SIGNED_FW_QX, SIGNED_FW_QY};
+_Static_assert(sizeof((uint8_t[]){SIGNED_FW_QX}) == 32, "Public key X coordinate must be 32 bytes");
+_Static_assert(sizeof((uint8_t[]){SIGNED_FW_QY}) == 32, "Public key Y coordinate must be 32 bytes");
 
 bool dfu_signature_verify(const uint8_t *data, size_t size, const uint8_t signature[64])
 {
@@ -173,8 +150,17 @@ bool dfu_signature_verify(const uint8_t *data, size_t size, const uint8_t signat
 #define DFU_INIT_PACKET_EXT_LENGTH_MAX          104                 //< Identifier (4 bytes) + Image length (4 bytes) + SHA-256 digest (32 bytes) + NIST P-256 using SHA-256 (64 bytes)
 #define DFU_INIT_PACKET_PADDING_MAX             3                   //< Legacy transports word-align the final init fragment
 
-static uint8_t m_extended_packet[DFU_INIT_PACKET_EXT_LENGTH_MAX];   //< Data array for storage of the extended data received. The extended data follows the normal init data of type \ref dfu_init_packet_t. Extended data can be used for a CRC, hash, signature, or other data. */
-static uint8_t m_extended_packet_length;                            //< Length of the extended data received with init packet. */
+// Commit only the data needed for the final image check after INIT succeeds.
+static uint8_t m_validated_extension_length;
+static union {
+  uint16_t crc;
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
+  struct {
+    uint32_t size;
+    uint8_t digest[DFU_SHA256_DIGEST_LENGTH];
+  } signed_image;
+#endif
+} m_expected;
 
 uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
                               uint32_t  init_data_len,
@@ -182,12 +168,10 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
                               uint32_t  image_size)
 {
 	uint32_t i = 0;
-#ifndef SIGNED_FW
+	m_validated_extension_length = 0;
+#ifndef DFU_ACCEPT_SIGNED_FORMAT
 	(void)image_size;
 #endif
-
-	// In order to support signing or encryption then any init packet decryption function / library
-	// should be called from here or implemented at this location.
 
 	// Length check to ensure valid data are parsed.
 	if (p_init_data == NULL)
@@ -213,8 +197,14 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
 
 	uint32_t const extended_packet_offset = softdevice_offset + softdevice_length;
 	uint32_t const extended_packet_length = init_data_len - extended_packet_offset;
-#ifdef SIGNED_FW
+#if defined(SIGNED_FW)
 	uint32_t const required_extended_length = DFU_INIT_PACKET_EXT_LENGTH_MAX;
+#elif defined(DFU_ACCEPT_SIGNED_FORMAT)
+	// DFU 0.5 ends in CRC16. DFU 0.8 has a 104-byte signed extension.
+	// Each transport can append up to three bytes of word padding.
+	uint32_t const required_extended_length = extended_packet_length <=
+		DFU_INIT_PACKET_EXT_LENGTH_MIN + DFU_INIT_PACKET_PADDING_MAX ?
+		DFU_INIT_PACKET_EXT_LENGTH_MIN : DFU_INIT_PACKET_EXT_LENGTH_MAX;
 #else
 	uint32_t const required_extended_length = DFU_INIT_PACKET_EXT_LENGTH_MIN;
 #endif
@@ -223,10 +213,6 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
 	{
 		return NRF_ERROR_INVALID_LENGTH;
 	}
-
-	m_extended_packet_length = (uint8_t)extended_packet_length;
-	memcpy(m_extended_packet, p_init_data + extended_packet_offset,
-		required_extended_length);
 
 	/** [DFU init application version] */
 	// To support application versioning, this check should be updated.
@@ -284,33 +270,36 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
 	if (i >= softdevice_count)
 		return NRF_ERROR_INVALID_DATA;
 
-#ifndef SIGNED_FW
-	return NRF_SUCCESS;
-#else
-	// Check that we have the correct identifier indicating that ECDS is used
-	if(uint32_decode(&m_extended_packet[DFU_INIT_PACKET_POS_EXT_IDENTIFIER]) != DFU_INIT_PACKET_USES_ECDS)
+	uint8_t const *extension = p_init_data + extended_packet_offset;
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
+	if (required_extended_length == DFU_INIT_PACKET_EXT_LENGTH_MAX)
 	{
-		return NRF_ERROR_INVALID_DATA;
-	}
-
-	uint8_t* msg = p_init_data;
-	size_t msg_len = (init_data_len - m_extended_packet_length) + DFU_INIT_PACKET_EXT_LENGTH_SIGNED;
-
-	unsigned char* sig = &m_extended_packet[DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_R];
-# if (DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_S - DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_R) != DFU_SIGNATURE_R_LENGTH
-#  error Incorrect layout: r and s must be contiguous!
-# endif
-
-	// Bind the authenticated package length to the untrusted START tuple before
-	// that tuple is allowed to select how much destination flash is prepared.
-	if (uint32_decode(&m_extended_packet[DFU_INIT_PACKET_POS_EXT_IMAGE_LENGTH]) != image_size ||
-		!dfu_signature_verify(msg, msg_len, sig))
-	{
-		return NRF_ERROR_INVALID_DATA;
-	}
-
-	return NRF_SUCCESS;
+		if (uint32_decode(extension + DFU_INIT_PACKET_POS_EXT_IDENTIFIER) != DFU_INIT_PACKET_USES_ECDS ||
+		    uint32_decode(extension + DFU_INIT_PACKET_POS_EXT_IMAGE_LENGTH) != image_size)
+		{
+			return NRF_ERROR_INVALID_DATA;
+		}
+#ifdef DFU_VERIFY_SIGNATURES
+		// A configured key authenticates the header, size and expected image hash.
+		if (!dfu_signature_verify(p_init_data, extended_packet_offset + DFU_INIT_PACKET_EXT_LENGTH_SIGNED,
+		                          extension + DFU_INIT_PACKET_POS_EXT_INIT_SIGNATURE_R))
+		{
+			return NRF_ERROR_INVALID_DATA;
+		}
 #endif
+		m_expected.signed_image.size = image_size;
+		memcpy(m_expected.signed_image.digest, extension + DFU_INIT_PACKET_POS_EXT_IMAGE_HASH256,
+		       sizeof(m_expected.signed_image.digest));
+	}
+#endif
+#ifndef SIGNED_FW
+	if (required_extended_length == DFU_INIT_PACKET_EXT_LENGTH_MIN)
+	{
+		m_expected.crc = uint16_decode(extension);
+	}
+#endif
+	m_validated_extension_length = (uint8_t)required_extended_length;
+	return NRF_SUCCESS;
 }
 
 
@@ -323,46 +312,34 @@ uint32_t dfu_init_postvalidate(uint8_t * p_image, uint32_t image_len, uint16_t *
     return NRF_ERROR_NULL;
   }
 
-  // Calculate a CRC for the bootloader settings even when signed firmware uses
-  // SHA-256 for transfer validation.
+  if (!m_validated_extension_length)
+  {
+    return NRF_ERROR_INVALID_STATE;
+  }
+
+  // The bootloader stores a CRC even when the package authenticates the image with SHA-256.
   image_crc = crc16_compute(p_image, image_len, NULL);
-
-#ifndef SIGNED_FW
-	uint16_t received_crc;
-
-	// Decode the received CRC from extended data.
-	received_crc = uint16_decode((uint8_t *)&m_extended_packet[0]);
-
-	// Compare the received and calculated CRC.
-	if (image_crc != received_crc)
-	{
-		return NRF_ERROR_INVALID_DATA;
-	}
-
-#else
-
-	// Compare image size received with signed init_packet data
-	if(image_len != uint32_decode(&m_extended_packet[DFU_INIT_PACKET_POS_EXT_IMAGE_LENGTH]))
-	{
-		return NRF_ERROR_INVALID_DATA;
-	}
-
-	uint8_t   image_digest[DFU_SHA256_DIGEST_LENGTH];
-	uint8_t * received_digest;
-
-	dfu_sha256(p_image, image_len, image_digest);
-
-	received_digest = &m_extended_packet[DFU_INIT_PACKET_POS_EXT_IMAGE_HASH256];
-
-	// Compare the received and calculated digests.
-	if (memcmp(&image_digest[0], received_digest, DFU_SHA256_DIGEST_LENGTH) != 0)
-	{
-		return NRF_ERROR_INVALID_DATA;
-	}
-
+#ifdef DFU_ACCEPT_SIGNED_FORMAT
+  if (m_validated_extension_length == DFU_INIT_PACKET_EXT_LENGTH_MAX)
+  {
+    if (image_len != m_expected.signed_image.size)
+    {
+      return NRF_ERROR_INVALID_DATA;
+    }
+    uint8_t image_digest[DFU_SHA256_DIGEST_LENGTH];
+    dfu_sha256(p_image, image_len, image_digest);
+    if (memcmp(image_digest, m_expected.signed_image.digest, sizeof(image_digest)) != 0)
+    {
+      return NRF_ERROR_INVALID_DATA;
+    }
+  }
 #endif
-
-	*p_crc_out = image_crc;
-	return NRF_SUCCESS;
+#ifndef SIGNED_FW
+  if (m_validated_extension_length == DFU_INIT_PACKET_EXT_LENGTH_MIN && image_crc != m_expected.crc)
+  {
+    return NRF_ERROR_INVALID_DATA;
+  }
+#endif
+  *p_crc_out = image_crc;
+  return NRF_SUCCESS;
 }
-

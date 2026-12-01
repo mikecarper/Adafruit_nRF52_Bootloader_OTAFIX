@@ -58,7 +58,7 @@ def parse_args():
         help="build and collect separate manual cross-board recovery packages for every board",
     )
     parser.add_argument("--secure-dfu-test", action="store_true",
-                        help="include both resumable Secure BLE DFU and Legacy BLE DFU in test builds")
+                        help="use the separate dual-BLE qualification build directory and test profile")
     parser.add_argument("--exclude-board", action="append", default=[],
                         choices=sorted(path.name for path in (REPO_ROOT / "src/boards").iterdir()
                                        if path.is_dir()),
@@ -145,7 +145,8 @@ def build_board(board, make_jobs, test_version, size_tool, build_root, recovery_
     # Explicit zero prevents a local Makefile.user/environment setting from
     # turning an ordinary all-board build into an unlabelled recovery run.
     make_args.append(f"RECOVERY_ALLOW_ALL_BOARDS={int(recovery_allow_all_boards)}")
-    make_args.append(f"SECURE_DFU_TEST={int(secure_dfu_test)}")
+    if secure_dfu_test:
+        make_args.append("SECURE_DFU_TEST=1")
     if recovery_allow_all_boards:
         make_args.append(f"BIN={REPO_ROOT / '_bin' / 'recovery-allow-all' / board}")
     if test_version is not None:
@@ -173,7 +174,7 @@ def build_board(board, make_jobs, test_version, size_tool, build_root, recovery_
         return board, False, duration, "-", "-", result.stdout
 
     name_result = subprocess.run(
-        ["make", "--silent", *make_args, "print-OUT_NAME"],
+        ["make", "--silent", *make_args, "print-OTAFIX_PACKED_CODE", "print-OUT_NAME"],
         cwd=REPO_ROOT,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -195,7 +196,7 @@ def build_board(board, make_jobs, test_version, size_tool, build_root, recovery_
         return board, False, duration, "-", "-", detail
 
     try:
-        if secure_dfu_test:
+        if "OTAFIX_PACKED_CODE = 1" in name_result.stdout.splitlines():
             flash_size, sram_size = image_sizes(size_tool, image, packed=True)
         else:
             flash_size, sram_size = image_sizes(size_tool, image)

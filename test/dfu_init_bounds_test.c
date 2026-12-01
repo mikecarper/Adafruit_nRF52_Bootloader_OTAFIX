@@ -10,6 +10,7 @@
 
 #define TEST_IMAGE_SIZE 64u
 
+#ifdef SIGNED_FW
 uint16_t crc16_compute(uint8_t const *data, uint32_t size, uint16_t const *previous) {
   (void)data;
   (void)size;
@@ -17,7 +18,6 @@ uint16_t crc16_compute(uint8_t const *data, uint32_t size, uint16_t const *previ
   return 0;
 }
 
-#ifdef SIGNED_FW
 #include <tinycrypt/ecc.h>
 #include <tinycrypt/ecc_dsa.h>
 
@@ -116,7 +116,18 @@ int main(void) {
                               TEST_IMAGE_SIZE + 4u) == NRF_ERROR_INVALID_DATA);
   puts("signed Legacy DFU init bounds: PASS");
 #else
-  puts("unsigned Legacy DFU init bounds: PASS");
+  // Both USB serial and Legacy BLE send this CRC-only application init packet.
+  uint8_t image[TEST_IMAGE_SIZE] = {1, 2, 3, 4};
+  uint16_t crc_out = 0;
+  uint16_t expected = crc16_compute(image, sizeof(image), NULL);
+  length = make_valid_packet(packet, 2);
+  put_u16(packet + 12, expected);
+  assert(dfu_init_prevalidate(packet, length, DFU_UPDATE_APP, sizeof(image)) == NRF_SUCCESS);
+  assert(dfu_init_postvalidate(image, sizeof(image), &crc_out) == NRF_SUCCESS);
+  assert(crc_out == expected);
+  image[0] ^= 1;
+  assert(dfu_init_postvalidate(image, sizeof(image), &crc_out) == NRF_ERROR_INVALID_DATA);
+  puts("unsigned Legacy DFU init bounds and CRC: PASS");
 #endif
   return 0;
 }

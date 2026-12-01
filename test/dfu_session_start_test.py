@@ -186,7 +186,7 @@ static void pstorage_process(void) {
          m_update_status == BOOTLOADER_APP_SETTINGS_SAVING);
   assert(scheduled == 1); ++storage;
 }
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 static void dfu_transport_ble_poll(void) { assert(storage == 1); ++polls; }
 #endif
 #ifdef NRF_USBD
@@ -221,7 +221,7 @@ int main(void) {
       wait_for_events();
       assert(scheduled == (active ? 2u : 1u));
       assert(storage == (active ? 1u : 0u));
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
       assert(polls == (active ? 1u : 0u));
 #else
       assert(polls == 0);
@@ -240,7 +240,7 @@ int main(void) {
                 for usb in (False, True):
                     with self.subTest(secure=secure, usb=usb):
                         binary = Path(directory) / ("wait.exe" if os.name == "nt" else "wait")
-                        flags = (["-DSECURE_DFU_TEST"] if secure else []) + (["-DNRF_USBD"] if usb else [])
+                        flags = (["-DDUAL_BLE_DFU"] if secure else []) + (["-DNRF_USBD"] if usb else [])
                         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
                                         "-Werror", *flags, "-I", str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
                                        input=harness, text=True, check=True)

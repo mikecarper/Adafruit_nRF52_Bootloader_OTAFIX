@@ -229,9 +229,9 @@ bootloader_mota_sd_test bootloader_mota_raw_sd_test: bootloader_mota_test.c $(SR
 softdevice_fwid_test: softdevice_fwid_test.c $(SRC)/ota_softdevice_fwid.h
 	$(CC) $(CFLAGS) -I $(SRC) softdevice_fwid_test.c -o $@
 
-dfu_init_bounds_test: dfu_init_bounds_test.c $(SRC)/dfu_init.c
+dfu_init_bounds_test: dfu_init_bounds_test.c $(SRC)/dfu_init.c ../lib/sdk/components/libraries/crc16/crc16.c
 	$(CC) $(CFLAGS) $(DFU_INIT_HOST_WARNINGS) $(DFU_INIT_FLAGS) $(DFU_INIT_INC) \
-		dfu_init_bounds_test.c $(SRC)/dfu_init.c -o $@
+		-DSDK_COMMON_H__ '-DNRF_MODULE_ENABLED(module)=1' $^ -o $@
 
 dfu_init_signed_bounds_test: dfu_init_bounds_test.c dfu_init_signed_under_test.c \
                              $(SRC)/dfu_init.c $(SRC)/sha256.c

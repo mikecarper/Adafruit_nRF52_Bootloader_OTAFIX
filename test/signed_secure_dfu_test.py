@@ -20,6 +20,8 @@ from secure_dfu_target import target
 
 
 class SignedSecureDfuTest(unittest.TestCase):
+    policy = '-DSIGNED_FW'
+
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory(prefix='otafix-signed-dfu-')
@@ -50,7 +52,7 @@ class SignedSecureDfuTest(unittest.TestCase):
             os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-shared', '-fPIC',
             '-Wno-pointer-to-int-cast', '-Wno-implicit-function-declaration',
             '-DNRF52840_XXAA', '-DS140', '-DSVCALL_AS_NORMAL_FUNCTION', '-DDFU_APP_DATA_RESERVED=0xA000',
-            '-DSIGNED_FW', f'-DSECURE_DFU_HW_VERSION={cls.profile["hw_version"]}', *keys,
+            cls.policy, f'-DSECURE_DFU_HW_VERSION={cls.profile["hw_version"]}', *keys,
             *['-I' + include for include in includes],
             'src/secure_dfu.c', 'src/dfu_init.c', 'src/sha256.c', 'test/secure_dfu_host.c', str(stubs),
             *(tinycrypt + '/source/' + name for name in ('ecc.c', 'ecc_dsa.c', 'utils.c')),
@@ -98,7 +100,8 @@ class SignedSecureDfuTest(unittest.TestCase):
         # range checks and must fail cryptographic verification.
         init_start = self.dat.index(b'\x08\x01\x10', 6)
         wrong_metadata = self.dat[:init_start + 1] + b'\x02' + self.dat[init_start + 2:]
-        for dat in (unsigned, wrong_key, wrong_board, wrong_signature, wrong_metadata, self.dat[:-1]):
+        for dat in (wrong_key, wrong_board, wrong_signature, wrong_metadata, self.dat[:-1],
+                    wrong_signature + unsigned, unsigned + wrong_signature):
             with self.subTest(dat=dat):
                 self.lib.test_reset()
                 self.command(dat, 5)
@@ -106,10 +109,18 @@ class SignedSecureDfuTest(unittest.TestCase):
                 self.assertEqual(ctypes.string_at(self.lib.test_flash(), len(self.image)), b'\xa5' * len(self.image))
 
     def test_only_the_image_bound_by_the_signature_activates(self):
+        self.check_transfer(self.dat)
+
+    def test_unsigned_package(self):
+        dat = init_packet(self.image, **self.profile)
+        self.command(dat, 5)
+        self.assertEqual(self.lib.test_begins(), 0)
+
+    def check_transfer(self, dat):
         for corrupt in (False, True):
             with self.subTest(corrupt=corrupt):
                 self.lib.test_reset()
-                self.command(self.dat)
+                self.command(dat)
                 self.assertEqual(self.lib.test_begins(), 1)
                 self.control(b'\x01\x02' + struct.pack('<I', len(self.image)))
                 payload = self.image[:-1] + bytes([self.image[-1] ^ corrupt])
@@ -129,6 +140,13 @@ class SignedSecureDfuTest(unittest.TestCase):
         self.assertEqual(self.lib.dfu_init_postvalidate(self.image, len(self.image), ctypes.byref(crc)), 0)
         corrupt = self.image[:-1] + bytes([self.image[-1] ^ 1])
         self.assertNotEqual(self.lib.dfu_init_postvalidate(corrupt, len(corrupt), ctypes.byref(crc)), 0)
+
+
+class MixedSecureDfuTest(SignedSecureDfuTest):
+    policy = '-DDFU_VERIFY_SIGNATURES'
+
+    def test_unsigned_package(self):
+        self.check_transfer(init_packet(self.image, **self.profile))
 
 
 if __name__ == '__main__':

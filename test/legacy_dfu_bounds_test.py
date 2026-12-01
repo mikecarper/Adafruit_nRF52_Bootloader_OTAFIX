@@ -56,19 +56,16 @@ def require_start_bounds(path: Path) -> None:
         raise AssertionError(f"{path.name} multiplies an unchecked DATA word count")
 
     init = function_source(source, "uint32_t dfu_init_pkt_handle(")
-    init_word_bound = init.index("sizeof(m_init_packet) / sizeof(uint32_t)")
-    init_multiply = init.index(
-        "length = p_packet->params.data_packet.packet_length * sizeof(uint32_t)"
-    )
-    init_remaining = init.index(
-        "m_init_packet_length > (sizeof(m_init_packet) - length)"
-    )
-    init_copy = init.index("memcpy(&m_init_packet[m_init_packet_length]")
-    if not init_word_bound < init_multiply < init_remaining < init_copy:
+    init_word_bound = init.index("words > sizeof(m_init_packet) / sizeof(uint32_t)")
+    init_multiply = init.index("words * sizeof(uint32_t)")
+    fragment = function_source(source, "uint32_t dfu_init_bytes_handle(")
+    init_remaining = fragment.index("length > sizeof(m_init_packet) - m_init_packet_length")
+    init_copy = fragment.index("memcpy(&m_init_packet[m_init_packet_length]")
+    if not (init_word_bound < init_multiply and init_remaining < init_copy):
         raise AssertionError(f"{path.name} does not bound INIT arithmetic before copying")
 
     callback = function_source(source, "static void pstorage_callback_handler(")
-    signed_callback = callback.index("#ifdef SIGNED_FW")
+    signed_callback = callback.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT")
     data_ready = callback.index("m_dfu_state = DFU_STATE_RX_DATA_PKT", signed_callback)
     init_notify = callback.index("m_data_pkt_cb(INIT_PACKET", data_ready)
     unsigned_callback = callback.index("#else", init_notify)
@@ -77,7 +74,7 @@ def require_start_bounds(path: Path) -> None:
             f"{path.name} does not finish every signed preparation as INIT"
         )
 
-    signed_start = start.index("#ifdef SIGNED_FW", assigned)
+    signed_start = start.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT", assigned)
     ready_without_erase = start.index("m_dfu_state = DFU_STATE_RDY", signed_start)
     start_notify = start.index("m_data_pkt_cb(START_PACKET", ready_without_erase)
     unsigned_branch = start.index("#endif" if single_bank else "#else", start_notify)
@@ -93,7 +90,7 @@ def require_start_bounds(path: Path) -> None:
 
     complete = function_source(source, "uint32_t dfu_init_pkt_complete(")
     prevalidate = complete.index("dfu_init_prevalidate")
-    signed_branch = complete.index("#ifdef SIGNED_FW", prevalidate)
+    signed_branch = complete.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT", prevalidate)
     authenticated_prepare = complete.index("m_functions.prepare(m_image_size)", signed_branch)
     unsigned_branch = complete.index("#else", authenticated_prepare)
     data_ready = complete.index("m_dfu_state = DFU_STATE_RX_DATA_PKT", unsigned_branch)

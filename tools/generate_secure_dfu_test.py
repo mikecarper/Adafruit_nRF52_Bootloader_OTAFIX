@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build an application-only Nordic Secure DFU ZIP for a test board.
+"""Build an application-only Nordic Secure DFU ZIP for an OTAFIX board.
 
 Use the same P-256 key as the signed bootloader when signing a package.
-The original unsigned test profile uses packages generated without a key.
+Standard bootloaders accept packages generated without a key.
 """
 import argparse
 import hashlib

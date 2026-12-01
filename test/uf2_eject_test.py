@@ -28,7 +28,7 @@ class Uf2EjectTests(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #include "dfu_timeout.h"
-#define SECURE_DFU_TEST 1
+#define DUAL_BLE_DFU 1
 #define CFG_TUD_MSC 1
 #define TU_ASSERT(condition, result) do { if (!(condition)) return (result); } while (0)
 enum { BOOTLOADER_UPDATING, BOOTLOADER_COMPLETE, BOOTLOADER_TIMEOUT, BOOTLOADER_SYS_RESET,

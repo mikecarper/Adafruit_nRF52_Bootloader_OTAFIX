@@ -16,7 +16,7 @@
 #include "ble_srv_common.h"
 #include <stddef.h>
 #include "sdk_common.h"
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
 #endif
 
@@ -221,7 +221,7 @@ __attribute__((noinline)) static uint32_t on_ctrl_pt_write(ble_dfu_t * p_dfu, bl
     {
         status = BLE_GATT_STATUS_ATTERR_INVALID_ATT_VAL_LENGTH;
     }
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
     if (status == BLE_GATT_STATUS_SUCCESS && !secure_dfu_ble_claim_legacy())
     {
         status = BLE_GATT_STATUS_ATTERR_WRITE_NOT_PERMITTED;
@@ -312,7 +312,7 @@ static void on_write(ble_dfu_t * p_dfu, ble_evt_t * p_ble_evt)
 {
     if (p_ble_evt->evt.gatts_evt.params.write.handle == p_dfu->dfu_pkt_handles.value_handle)
     {
-#ifdef SECURE_DFU_TEST
+#ifdef DUAL_BLE_DFU
         if (!secure_dfu_ble_legacy_active()) return;
 #endif
         // DFU Packet written

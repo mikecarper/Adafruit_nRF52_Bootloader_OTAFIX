@@ -24,7 +24,10 @@ def isolated_make_environment():
     """Keep recursive host-test flags from replacing firmware board options."""
     env = os.environ.copy()
     for variable in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES",
-                     "CFLAGS", "LDFLAGS", "RECOVERY_ALLOW_ALL_BOARDS"):
+                     "CFLAGS", "LDFLAGS", "RECOVERY_ALLOW_ALL_BOARDS",
+                     "SIGNED_FW", "SIGNED_FW_QX", "SIGNED_FW_QY", "DUALBANK_FW", "DUAL_BLE_DFU", "SECURE_DFU_TEST",
+                     "SECURE_DFU_RAK3401_TEST", "MOTA_BOOTLOADER_TEST_BUILD",
+                     "MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE"):
         env.pop(variable, None)
     return env
 
@@ -160,12 +163,51 @@ class CompilerPolicyTests(unittest.TestCase):
             for phase in ("CFLAGS", "LDFLAGS"):
                 with self.subTest(board=board, secure=secure, signed=signed, compact=compact, phase=phase):
                     result = self.make_variable(phase, board=board, extra=(
-                        f"SECURE_DFU_TEST={secure}", f"SIGNED_FW={signed}", f"DFU_COMPACT_UI={compact}",
+                        f"DUAL_BLE_DFU={secure}", f"SIGNED_FW={signed}", f"DFU_COMPACT_UI={compact}",
+                        *(("SIGNED_FW_QX=0x11", "SIGNED_FW_QY=0x22") if signed else ()),
                     ))
                     self.assertEqual(result.returncode, 0, result.stderr)
                     flags = result.stdout.split()
                     self.assertEqual("-mbranch-cost=2" in flags, expected)
                     self.assertEqual("-DOTAFIX_SHARED_DELAY=1" in flags, expected)
+
+    def test_release_build_includes_unsigned_bluetooth_and_usb_updates(self):
+        for board in ("heltec_t096", RAK):
+            with self.subTest(board=board):
+                release = dict(board=board, test_version=None, git_tag="0.11.0-OTAFIX2.4.11")
+                flags = self.make_variable("CFLAGS", **release)
+                self.assertEqual(flags.returncode, 0, flags.stderr)
+                self.assertIn("-DDUAL_BLE_DFU=1", flags.stdout.split())
+                self.assertIn("-DDFU_ACCEPT_SIGNED_FORMAT=1", flags.stdout.split())
+                definitions = {flag.split("=", 1)[0] for flag in flags.stdout.split()}
+                self.assertNotIn("-DSIGNED_FW", definitions)
+                sources = self.make_variable("C_SRC", **release)
+                self.assertEqual(sources.returncode, 0, sources.stderr)
+                compiled = {Path(source).name for source in sources.stdout.split()}
+                required = {"ble_dfu.c", "secure_dfu_ble.c", "dfu_transport_serial.c",
+                            "msc_uf2.c", "ghostfat.c"}
+                self.assertSetEqual(required - compiled, set())
+                legacy = self.make_variable("CFLAGS", **release, extra=("DUAL_BLE_DFU=0",))
+                self.assertEqual(legacy.returncode, 0, legacy.stderr)
+                self.assertNotIn("-DDUAL_BLE_DFU=1", legacy.stdout.split())
+                self.assertIn("-DDFU_ACCEPT_SIGNED_FORMAT=1", legacy.stdout.split())
+
+    def test_dfu_key_enables_verification_independently_of_signature_requirement(self):
+        key = ("SIGNED_FW_QX=0x11", "SIGNED_FW_QY=0x22")
+        for options, verifies, requires in (((), False, False), (key, True, False),
+                                             ((*key, "SIGNED_FW=1"), True, True)):
+            with self.subTest(options=options):
+                flags = self.make_variable("CFLAGS", extra=options)
+                self.assertEqual(flags.returncode, 0, flags.stderr)
+                self.assertEqual("-DDFU_VERIFY_SIGNATURES=1" in flags.stdout.split(), verifies)
+                self.assertEqual("-DSIGNED_FW" in flags.stdout.split(), requires)
+                sources = self.make_variable("C_SRC", extra=options)
+                self.assertEqual(sources.returncode, 0, sources.stderr)
+                self.assertEqual("lib/tinycrypt/lib/source/ecc_dsa.c" in sources.stdout.split(), verifies)
+        for incomplete in (key[:1], key[1:], ("SIGNED_FW=1",)):
+            result = self.make_variable("CFLAGS", extra=incomplete)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires both SIGNED_FW_QX and SIGNED_FW_QY", result.stderr)
 
     def test_full_volume_rak_flags_follow_secure_profile(self):
         for board, secure, signed, compact, expected in (
@@ -176,7 +218,8 @@ class CompilerPolicyTests(unittest.TestCase):
             for phase in ("CFLAGS", "LDFLAGS"):
                 with self.subTest(board=board, secure=secure, signed=signed, compact=compact, phase=phase):
                     result = self.make_variable(phase, board=board, extra=(
-                        f"SECURE_DFU_TEST={secure}", f"SIGNED_FW={signed}", f"DFU_COMPACT_UI={compact}",
+                        f"DUAL_BLE_DFU={secure}", f"SIGNED_FW={signed}", f"DFU_COMPACT_UI={compact}",
+                        *(("SIGNED_FW_QX=0x11", "SIGNED_FW_QY=0x22") if signed else ()),
                     ))
                     self.assertEqual(result.returncode, 0, result.stderr)
                     for flag in ("-fno-builtin-memcmp", "-fno-ipa-modref"):
