@@ -13,7 +13,7 @@ import struct
 import subprocess
 import tempfile
 from urllib.request import Request, urlopen
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 import zlib
 
 
@@ -139,6 +139,58 @@ def personalize(template, standard, public_key, expected_name):
     return output.getvalue(), image
 
 
+def write_bootloader_hex(path, image):
+    def record(address, kind, payload):
+        data = struct.pack(">BHB", len(payload), address, kind) + payload
+        return ":" + (data + bytes([-sum(data) & 0xFF])).hex().upper() + "\n"
+
+    with path.open("w", encoding="ascii", newline="\n") as stream:
+        stream.write(record(0, 4, b"\0\x0f"))
+        for offset in range(0, IMAGE_SIZE, 16):
+            stream.write(record(0x4000 + offset, 0, image[offset:offset + 16]))
+        stream.write(record(0, 1, b""))
+
+
+def sign_application(source, key_path):
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    key = serialization.load_pem_private_key(key_path.read_bytes(), password=None)
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or key.curve.name != "secp256r1":
+        raise ValueError("a P-256 private PEM is required to sign applications")
+    with ZipFile(source) as archive:
+        if len(archive.infolist()) != 3 or sum(entry.file_size for entry in archive.infolist()) > 2 << 20:
+            raise ValueError("expected one application, its init packet and a DFU manifest")
+        manifest = json.loads(archive.read("manifest.json"))
+        dfu = manifest["manifest"]
+        if set(dfu) != {"application", "dfu_version"} or dfu["dfu_version"] != 0.5:
+            raise ValueError("expected an unsigned Legacy 0.5 application DFU ZIP")
+        entry = dfu["application"]
+        if set(archive.namelist()) != {"manifest.json", entry["bin_file"], entry["dat_file"]}:
+            raise ValueError("application ZIP inventory differs from its manifest")
+        firmware = archive.read(entry["bin_file"])
+        init = archive.read(entry["dat_file"])
+    if (not firmware or len(firmware) % 4 or len(init) < 14
+            or len(init) != 12 + 2 * struct.unpack_from("<H", init, 8)[0]
+            or int.from_bytes(init[:2], "little") not in (0x52, 0xFFFF)
+            or int.from_bytes(init[-2:], "little") != binascii.crc_hqx(firmware, 0xFFFF)):
+        raise ValueError("invalid unsigned nRF52 application DFU init packet")
+    prefix = init[:-2] + struct.pack("<II32s", 2, len(firmware), hashlib.sha256(firmware).digest())
+    if len(prefix) + 64 > 128:
+        raise ValueError("signed DFU init packet exceeds the OTAFIX limit")
+    r, sig_s = decode_dss_signature(key.sign(prefix, ec.ECDSA(hashes.SHA256())))
+    signature = r.to_bytes(32, "big") + sig_s.to_bytes(32, "big")
+    dfu["dfu_version"] = 0.8
+    dfu["application"] = {"bin_file": "firmware.bin", "dat_file": "firmware.dat"}
+    output = io.BytesIO()
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("firmware.bin", firmware)
+        archive.writestr("firmware.dat", prefix + signature)
+    return output.getvalue()
+
+
 def public_key(args):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
@@ -165,12 +217,18 @@ def public_key(args):
                             serialization.PublicFormat.UncompressedPoint)[1:]
 
 
+def flash_zip(output, port):
+    subprocess.run(["adafruit-nrfutil", "dfu", "serial", "--package", str(output),
+                    "--port", port, "--baudrate", "115200", "--singlebank"], check=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="exact standard OTAFIX tag (defaults to Latest)")
     board = parser.add_mutually_exclusive_group(required=True)
     board.add_argument("--board", help="exact board profile")
     board.add_argument("--list", action="store_true", help="list standard board profiles")
+    board.add_argument("--sign-application", type=Path, help="sign an unsigned Legacy application ZIP")
     parser.add_argument("--signed-only", action="store_true", help="require signed Nordic DFU updates")
     keys = parser.add_mutually_exclusive_group()
     keys.add_argument("--key", type=Path, help="P-256 private or public PEM")
@@ -184,7 +242,10 @@ def main():
         parser.error("--tag must be an exact standard OTAFIX tag")
     if args.board and not re.fullmatch(r"[a-z0-9_]+", args.board):
         parser.error("invalid board profile")
-    if args.signed_only != bool(args.key or args.generate_key) or (args.signed_only and args.list):
+    if args.sign_application and (not args.key or args.signed_only or args.mota_sign_key or args.tag):
+        parser.error("--sign-application requires --key with a P-256 private PEM")
+    if not args.sign_application and (args.signed_only != bool(args.key or args.generate_key)
+                                     or (args.signed_only and args.list)):
         parser.error("--signed-only requires --key or --generate-key and an exact board")
     if args.mota_sign_key and (not args.signed_only or args.port):
         parser.error("--mota-sign-key is for signed-only LoRa recovery")
@@ -194,6 +255,15 @@ def main():
             print(tag)
             for profile in profiles:
                 print(f"{profile['id']}\t{profile['label']}")
+            return 0
+        if args.sign_application:
+            output = args.output or args.sign_application.with_name(args.sign_application.stem + "-signed.zip")
+            data = sign_application(args.sign_application, args.key)
+            with output.open("xb") as stream:
+                stream.write(data)
+            print(f"Prepared {output}")
+            if args.port:
+                flash_zip(output, args.port)
             return 0
         tag, profile, data = get_standard(args.tag, args.board)
         name = profile["files"]["zip"]["name"]
@@ -211,8 +281,8 @@ def main():
             if output.exists():
                 raise FileExistsError(output)
             with tempfile.TemporaryDirectory() as directory:
-                raw = Path(directory) / "bootloader.bin"
-                raw.write_bytes(image)
+                raw = Path(directory) / "bootloader.hex"
+                write_bootloader_hex(raw, image)
                 subprocess.run([args.motatool, "build-bootloader", "--fw", str(raw), "--board", args.board,
                                 "--sign", str(args.mota_sign_key), "--out", str(output)], check=True)
         else:
@@ -220,9 +290,8 @@ def main():
                 stream.write(data)
         print(f"Prepared {output}")
         if args.port:
-            subprocess.run(["adafruit-nrfutil", "dfu", "serial", "--package", str(output),
-                            "--port", args.port, "--baudrate", "115200", "--singlebank"], check=True)
-    except (ValueError, OSError, KeyError, ImportError, subprocess.CalledProcessError) as error:
+            flash_zip(output, args.port)
+    except (ValueError, OSError, KeyError, ImportError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f"otafix-bootloader: {error}\n")
     return 0
 

@@ -48,7 +48,12 @@ python3 otafix_bootloader.py --board heltec_t114 --signed-only --key owner.pem
 Use the prepared ZIP with the normal DFU review and install flow, or pass
 `--port` to invoke `adafruit-nrfutil` against an explicitly selected DFU port.
 Keep the private PEM secure and plan to reinstall a compatible signed application
-after the combined SoftDevice and bootloader update.
+after the combined SoftDevice and bootloader update. Sign a Legacy application
+ZIP with the same private key before transfer.
+
+```sh
+python3 otafix_bootloader.py --sign-application application.zip --key owner.pem
+```
 
 For LoRa key replacement, add `--mota-sign-key trusted-ed25519.key` to prepare
 a `.mota` with motatool. The running MeshCore target must trust the Ed25519
