@@ -26,6 +26,7 @@
 #define DFU_BANK_INTERNAL_H__
 
 #include <dfu_types.h>
+#include "dfu.h"
 
 /**@brief States of the DFU state machine. */
 typedef enum
@@ -40,6 +41,17 @@ typedef enum
     DFU_STATE_WAIT_4_ACTIVATE,                                                      /**< State for: waiting for dfu_image_activate(). */
     DFU_STATE_ACTIVATING                                                           /**< State for: activation has already been dispatched. */
 } dfu_state_t;
+
+static inline dfu_serial_status_t dfu_serial_status_for_state(dfu_state_t state)
+{
+    switch (state)
+    {
+        case DFU_STATE_IDLE:        return DFU_SERIAL_IDLE;
+        case DFU_STATE_RDY:         return DFU_SERIAL_READY_FOR_INIT;
+        case DFU_STATE_RX_DATA_PKT: return DFU_SERIAL_READY_FOR_DATA;
+        default:                   return DFU_SERIAL_BUSY;
+    }
+}
 
 #define IS_UPDATING_SD(START_PKT)   ((START_PKT).dfu_update_mode & DFU_UPDATE_SD)   /**< Macro for determining if a SoftDevice update is ongoing. */
 #define IS_UPDATING_BL(START_PKT)   ((START_PKT).dfu_update_mode & DFU_UPDATE_BL)   /**< Macro for determining if a Bootloader update is ongoing. */

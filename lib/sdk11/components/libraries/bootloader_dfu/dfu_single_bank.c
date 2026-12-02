@@ -116,6 +116,10 @@ bool dfu_bank_is_idle(void)
     return m_dfu_state == DFU_STATE_IDLE;
 }
 
+dfu_serial_status_t dfu_serial_status(void)
+{
+    return dfu_serial_status_for_state(m_dfu_state);
+}
 
 /**@brief   Function for preparing flash before receiving an image.
  *

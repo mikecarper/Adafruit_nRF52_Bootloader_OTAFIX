@@ -41,6 +41,16 @@ typedef void (*dfu_callback_t)(uint32_t packet, uint32_t  result, uint8_t * p_da
 uint32_t dfu_init(void);
 bool dfu_bank_is_idle(void);
 
+typedef enum {
+    DFU_SERIAL_IDLE,
+    DFU_SERIAL_READY_FOR_INIT,
+    DFU_SERIAL_READY_FOR_DATA,
+    DFU_SERIAL_BUSY,
+} dfu_serial_status_t;
+
+/** Read the bank state without starting or prolonging a DFU operation. */
+dfu_serial_status_t dfu_serial_status(void);
+
 /**@brief Function for registering a callback listener for \ref dfu_data_pkt_handle callbacks.
  *
  * @param[in] callback_handler  Callback handler for receiving DFU events on completed operations

@@ -45,11 +45,13 @@
 #include "hci_mem_pool.h"
 #include "app_timer.h"
 #include "app_error.h"
+#include "dfu.h"
 #include <stdio.h>
 
 #define PKT_HDR_SIZE                    4u                                                                 /**< Packet header size in number of bytes. */
 #define PKT_CRC_SIZE                    2u                                                                 /**< Packet CRC size in number of bytes. */
 #define PKT_TYPE_VENDOR_SPECIFIC        14u                                                                /**< Packet type vendor specific. */
+#define PKT_TYPE_DFU_STATUS             13u                                                                /**< Unsequenced OTAFIX status probe. */
 #define PKT_TYPE_ACK                    0                                                                  /**< Packet type acknowledgement. */
 #define DATA_INTEGRITY_MASK             (1u << 6u)                                                         /**< Mask for data integrity bit in the packet header. */
 #define RELIABLE_PKT_MASK               (1u << 7u)                                                         /**< Mask for reliable packet bit in the packet header. */
@@ -500,6 +502,24 @@ static void tx_sm_state_change(tx_state_t new_state)
 }
 #endif
 
+// OTAFIX status uses zero-length, unsequenced HCI headers. Older serial DFU
+// transports drop type 13 without acknowledging it or advancing their sequence.
+static void dfu_status_reply(const uint8_t *packet, uint32_t length)
+{
+    static const uint8_t replies[][PKT_HDR_SIZE] = {
+        [DFU_SERIAL_IDLE]           = {0x30, PKT_TYPE_DFU_STATUS, 0, 0xc3},
+        [DFU_SERIAL_READY_FOR_INIT] = {0x31, PKT_TYPE_DFU_STATUS, 0, 0xc2},
+        [DFU_SERIAL_READY_FOR_DATA] = {0x32, PKT_TYPE_DFU_STATUS, 0, 0xc1},
+        [DFU_SERIAL_BUSY]           = {0x33, PKT_TYPE_DFU_STATUS, 0, 0xc0},
+    };
+    if (length == PKT_HDR_SIZE && packet[0] == 0x2a &&
+        packet[1] == PKT_TYPE_DFU_STATUS && packet[2] == 0 && packet[3] == 0xc9)
+    {
+        // SLIP may be finishing a transport ACK. The next host poll can retry.
+        UNUSED_VARIABLE(hci_slip_write(replies[dfu_serial_status()], PKT_HDR_SIZE));
+    }
+}
+
 /**@brief Function for handling slip events.
  *
  * @param[in] event The event structure.
@@ -539,6 +559,10 @@ void slip_event_handle(hci_slip_evt_t event)
 #endif
                 /* fall-through */
                 default:
+                    if (return_code == PKT_TYPE_DFU_STATUS)
+                    {
+                        dfu_status_reply(event.packet, event.packet_length);
+                    }
                     // RX packet dropped: reset memory buffer to slip in order to avoid RX buffer
                     // overflow.
                     // If existing mem pool produced RX buffer exists reuse that one. If existing
