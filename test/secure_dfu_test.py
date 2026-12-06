@@ -32,7 +32,7 @@ class SecureDfuTest(unittest.TestCase):
         subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         *sanitizers, '-DDFU_ACCEPT_SIGNED_FORMAT=1', '-DSECURE_DFU_HW_VERSION=0x3401',
                         '-shared', '-fPIC', '-I' + str(ROOT / 'src'),
-                        str(ROOT / 'src/secure_dfu.c'), str(ROOT / 'src/sha256.c'),
+                        str(ROOT / 'src/secure_dfu.c'), str(ROOT / 'src/sha256.c'), str(ROOT/'src/usb/uf2/bootloader_image.c'),
                         str(ROOT / 'test/secure_dfu_host.c'), '-o', str(library)], check=True)
         cls.lib = ctypes.CDLL(str(library))
         if os.name == 'nt':
@@ -213,7 +213,7 @@ class SecureDfuTest(unittest.TestCase):
         for start in range(0, len(self.image), 4096):
             end = min(start + 4096, len(self.image))
             self.create(2, end - start)
-            self.packet(bytes(end - start))
+            self.packet(self.image[start:end - 1] + bytes([self.image[end - 1] ^ 1]))
             self.control(b'\x04', 5 if end == len(self.image) else 1)
         self.assertFalse(self.lib.test_completed())
 
@@ -343,7 +343,7 @@ class SecureDfuTest(unittest.TestCase):
 
 
 class SecureDfuBleSourceGuard(unittest.TestCase):
-    def test_only_delivered_final_data_execute_can_activate(self):
+    def test_only_final_data_execute_marks_a_final_receipt(self):
         # Source guard, not a simulated SoftDevice: the protocol state-machine
         # tests above separately exercise repeated COMMAND/DATA execution.
         source = ' '.join((ROOT / 'src/secure_dfu_ble.c').read_text().split())

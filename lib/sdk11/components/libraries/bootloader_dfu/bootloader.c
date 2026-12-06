@@ -72,6 +72,16 @@ static bool m_usb_was_mounted; /**< Tracks whether the USB DFU session was ever 
 static bool m_startup_dfu_has_activity; /**< Tracks whether any valid serial or UF2 update traffic has started. */
 static uint8_t m_settings_store_pending; /**< Transactional settings fragments awaiting completion. */
 static uint32_t m_last_dfu_activity_ms;
+#ifdef DUALBANK_FW
+// The sealed record contains the final image CRC and size. Its erase also
+// arms this separate word. A single program commits a verified active copy,
+// without ever erasing the sole record needed to resume a torn activation.
+#define APP_COPY_DONE_ADDR (BOOTLOADER_SETTINGS_ADDRESS + sizeof(bootloader_settings_t))
+static bool app_copy_pending(bootloader_settings_t const *settings) {
+  return settings->bank_1 == BANK_VALID_APP && !bootloader_settings_is_legacy(settings) &&
+         *(volatile uint32_t *)APP_COPY_DONE_ADDR != 0;
+}
+#endif
 
 APP_TIMER_DEF( _dfu_startup_timer );
 
@@ -239,10 +249,8 @@ static void wait_for_events(void)
 
     // Exit startup DFU once USB was actually unplugged (VBUS gone), not on a
     // host-side re-enumeration or temporary unmount.
-    if (m_cancel_timeout_on_usb && m_usb_was_mounted &&
-        !(NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk))
-    {
-      bootloader_timeout_startup_dfu();
+    if (m_usb_was_mounted && !(NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk)) {
+      bootloader_dfu_reset_if_quiet();
     }
 #endif
 
@@ -262,7 +270,11 @@ static void wait_for_events(void)
         (m_update_status == BOOTLOADER_TIMEOUT) ||
         (m_update_status == BOOTLOADER_SYS_RESET) ||
         (m_update_status == BOOTLOADER_RESET_TO_SELF) ||
-        (m_update_status == BOOTLOADER_APP_COMPLETE) ||
+         (m_update_status == BOOTLOADER_APP_COMPLETE
+#ifdef DUAL_BLE_DFU
+          && !secure_dfu_ble_waiting_for_receipt()
+#endif
+          ) ||
         (m_update_status == BOOTLOADER_IDLE_RESET))
     {
       // When update has completed or a timeout/reset occurred we will return.
@@ -313,6 +325,9 @@ bool bootloader_app_is_valid(void)
   // Primary path: a prior DFU flagged bank 0 as valid.
   if (p_bootloader_settings->bank_0 == BANK_VALID_APP)
   {
+#ifdef DUALBANK_FW
+    if (app_copy_pending(p_bootloader_settings)) return false;
+#endif
     if (!bootloader_settings_integrity_valid(p_bootloader_settings))
     {
       return false;
@@ -470,6 +485,11 @@ void bootloader_dfu_update_process(dfu_update_status_t const* update_status)
       settings.bank_0_crc  = update_status->app_crc;
       settings.bank_0_size = update_status->app_size;
       settings.bank_0      = BANK_VALID_APP;
+#ifdef DUALBANK_FW
+      if (update_status->app_staged) {
+        settings.bank_1 = BANK_VALID_APP;
+      }
+#endif
       break;
     }
     case DFU_UPDATE_SD_COMPLETE: {
@@ -562,7 +582,7 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
 #ifdef NRF_USBD
   // The no-app probe can already have serviced SET_CONFIGURATION. Retain
   // that host so its later physical unplug returns the idle radio to BLE.
-  m_usb_was_mounted = m_cancel_timeout_on_usb && tud_mounted();
+  m_usb_was_mounted = !ota && tud_mounted();
 #else
   m_usb_was_mounted = false;
 #endif
@@ -665,6 +685,13 @@ static bool bootloader_update_settings_valid(bootloader_settings_t const* settin
            total <= BOOTLOADER_REGION_START - settings->sd_image_start;
   }
 
+#ifdef DUALBANK_FW
+  if (settings->bank_1 == BANK_VALID_APP) {
+    return app_copy_pending(settings) && settings->bank_0 == BANK_VALID_APP &&
+           settings->bank_0_size >= 8 && settings->bank_0_size <= DFU_IMAGE_MAX_SIZE_BANKED &&
+           (settings->bank_0_size & 3u) == 0;
+  }
+#endif
   return settings->bank_1 == BANK_VALID_BOOT && settings->sd_image_size == 0 &&
          settings->app_image_size == 0 && settings->bl_image_size != 0 &&
          settings->bl_image_size <= DFU_BL_IMAGE_MAX_SIZE;
@@ -685,6 +712,13 @@ uint32_t bootloader_dfu_sd_update_continue(void)
 {
   uint32_t err_code;
 
+#ifdef DUALBANK_FW
+  bootloader_settings_t const *settings;
+  bootloader_util_settings_get(&settings);
+  if (settings->bank_1 == BANK_VALID_APP) {
+    return dfu_copy_staged_application(settings->bank_0_size, settings->bank_0_crc);
+  }
+#endif
   if ((dfu_sd_image_validate() == NRF_SUCCESS) &&
       (dfu_bl_image_validate() == NRF_SUCCESS))
   {
@@ -696,20 +730,25 @@ uint32_t bootloader_dfu_sd_update_continue(void)
   NRFX_DELAY_MS(100);
 
   err_code = dfu_sd_image_swap();
-  APP_ERROR_CHECK(err_code);
-
+  if (err_code != NRF_SUCCESS) return err_code;
   err_code = dfu_sd_image_validate();
-  APP_ERROR_CHECK(err_code);
-
+  if (err_code != NRF_SUCCESS) return err_code;
   err_code = dfu_bl_image_swap();
-  APP_ERROR_CHECK(err_code);
-
-  return err_code;
+  if (err_code != NRF_SUCCESS) return err_code;
+  return dfu_bl_image_validate();
 }
 
 
 uint32_t bootloader_dfu_sd_update_finalize(void)
 {
+#ifdef DUALBANK_FW
+  bootloader_settings_t const *settings;
+  bootloader_util_settings_get(&settings);
+  if (settings->bank_1 == BANK_VALID_APP) {
+    nrfx_nvmc_word_write(APP_COPY_DONE_ADDR, 0);
+    return app_copy_pending(settings) ? NRF_ERROR_INTERNAL : NRF_SUCCESS;
+  }
+#endif
   dfu_update_status_t update_status = { 0 };
   update_status.status_code = DFU_UPDATE_SD_SWAPPED;
 

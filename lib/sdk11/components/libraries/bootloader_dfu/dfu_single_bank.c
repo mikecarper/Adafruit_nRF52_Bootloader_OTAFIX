@@ -24,6 +24,8 @@
 #include "nrf_mbr.h"
 #include "dfu_init.h"
 #include "dfu_image_policy.h"
+#include "usb/uf2/bootloader_image.h"
+#include "system_reset.h"
 #include "sdk_common.h"
 
 #include "boards.h"
@@ -37,6 +39,8 @@ static uint8_t m_secure_digest[32];
 
 static dfu_state_t                  m_dfu_state;                /**< Current DFU state. */
 static uint32_t                     m_image_size;               /**< Size of the image that will be transmitted. */
+static uint8_t                      m_first_page[CODE_PAGE_SIZE] __attribute__((aligned(4)));
+static bool                         m_waiting_for_first_page;
 
 static dfu_start_packet_t           m_start_packet;             /**< Start packet received for this update procedure. Contains update mode and image sizes information to be used for image transfer. */
 static uint8_t                      m_init_packet[128];         /**< Init packet, can hold CRC, Hash, Signed Hash and similar, for image validation, integrety check and authorization checking. */
@@ -64,7 +68,8 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
     switch (op_code)
     {
         case PSTORAGE_STORE_OP_CODE:
-            if ((m_dfu_state == DFU_STATE_RX_DATA_PKT) && (m_data_pkt_cb != NULL))
+            if ((m_dfu_state == DFU_STATE_RX_DATA_PKT) && (m_data_pkt_cb != NULL) &&
+                p_data != m_first_page)
             {
                 m_data_pkt_cb(DATA_PACKET, result, p_data);
             }
@@ -80,28 +85,13 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
                 }
 
                 m_functions.cleared();
-#ifdef DFU_ACCEPT_SIGNED_FORMAT
-                // With both Legacy formats, flash preparation follows INIT
-                // acceptance for both package formats.
+                m_dfu_state = DFU_STATE_RX_DATA_PKT;
+                // Secure DFU awaits its bank-open callback. Legacy already
+                // acknowledged START and INIT to receive the first page.
+                if (!m_waiting_for_first_page && m_data_pkt_cb != NULL)
                 {
-                    m_dfu_state = DFU_STATE_RX_DATA_PKT;
-                    if (m_data_pkt_cb != NULL)
-                    {
-                        m_data_pkt_cb(INIT_PACKET, result, p_data);
-                    }
+                    m_data_pkt_cb(START_PACKET, result, p_data);
                 }
-#else
-                {
-                    m_dfu_state = DFU_STATE_RDY;
-#ifdef DUAL_BLE_DFU
-                    if (m_secure_transfer) m_dfu_state = DFU_STATE_RX_DATA_PKT;
-#endif
-                    if (m_data_pkt_cb != NULL)
-                    {
-                        m_data_pkt_cb(START_PACKET, result, p_data);
-                    }
-                }
-#endif
             }
             break;
 
@@ -122,9 +112,8 @@ bool dfu_bank_is_idle(void)
  * @details For lazy erase mode (OTA), this sets up the tracking array and erases
  *          only the first page to signal readiness. Subsequent pages are erased
  *          on-demand when stores target them.
- *          For non-OTA serial DFU, the complete page-rounded image region is
- *          erased before the transport is told that preparation completed.
- *          No erase is allowed to interrupt the ordered DATA stream.
+ *          Serial erases subsequent pages as each is reached. A whole-image
+ *          erase here would delay the first DATA response for a large image.
  */
 static void dfu_prepare_func_app_erase(uint32_t image_size)
 {
@@ -149,7 +138,7 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
     }
     else
     {
-        flash_nrf5x_erase(DFU_BANK_0_REGION_START, m_image_size);
+        flash_nrf5x_erase(DFU_BANK_0_REGION_START, CODE_PAGE_SIZE);
 
         // invoke complete callback
         pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
@@ -345,11 +334,10 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
 #endif
     bootloader_dfu_activity_mark();
 
-#ifdef DFU_ACCEPT_SIGNED_FORMAT
-    if (!secure_command)
+    m_waiting_for_first_page = !secure_command;
+    if (m_waiting_for_first_page)
     {
-        // The START tuple is not authenticated by the Legacy DFU protocol.
-        // Determine the package format and validate INIT before any erase.
+        // Keep the installed image bootable through negotiation and partial DATA.
         m_dfu_state = DFU_STATE_RDY;
         if (m_data_pkt_cb != NULL)
         {
@@ -357,7 +345,6 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
         }
         return NRF_SUCCESS;
     }
-#endif
     // Secure reaches this point after checking its init command, including
     // its signature on signed builds. Signal ready after the erase finishes.
     m_functions.prepare(m_image_size);
@@ -386,6 +373,29 @@ uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32]) {
 }
 #endif
 
+
+static uint32_t store_data(uint8_t *data, uint32_t length, uint32_t offset)
+{
+    if (is_ota())
+    {
+        uint32_t result;
+        while ((result = pstorage_store(mp_storage_handle_active, data, length, offset)) == NRF_ERROR_NO_MEM)
+        {
+            (void)proc_soc();
+        }
+        return result;
+    }
+
+    // The first page was erased by prepare. Erase each further page once,
+    // including when a serial packet crosses a page boundary.
+    uint32_t next_page = MAX(CODE_PAGE_SIZE, NRFX_CEIL_DIV(offset, CODE_PAGE_SIZE) * CODE_PAGE_SIZE);
+    if (next_page < offset + length)
+    {
+        flash_nrf5x_erase(DFU_BANK_0_REGION_START + next_page, offset + length - next_page);
+    }
+    flash_nrf5x_write_erased(DFU_BANK_0_REGION_START + offset, data, length);
+    return NRF_SUCCESS;
+}
 
 uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
 {
@@ -429,24 +439,46 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
 
             p_data = (uint32_t *)p_packet->params.data_packet.p_data_packet;
 
-            if ( is_ota() )
+            if (m_waiting_for_first_page)
             {
-                while(1) {
-                    err_code = pstorage_store(mp_storage_handle_active, (uint8_t *)p_data, data_length, m_data_received);
-                    if (err_code != NRF_ERROR_NO_MEM)
-                        break;
-                    // No space, wait until an entry in the queue is freed
-                    while (NRF_ERROR_NOT_FOUND != proc_soc()) {
-                        // nothing
-                    }
+                const uint32_t required = MIN(m_image_size, CODE_PAGE_SIZE);
+                const uint32_t take = MIN(data_length, required - m_data_received);
+                memcpy(m_first_page + m_data_received, p_data, take);
+                if (m_data_received + take < required)
+                {
+                    m_data_received += data_length;
+                    if (m_data_pkt_cb != NULL)
+                        m_data_pkt_cb(DATA_PACKET, NRF_SUCCESS, (uint8_t *)p_data);
+                    return NRF_ERROR_INVALID_LENGTH; // accepted, more DATA required
                 }
-                VERIFY_SUCCESS(err_code);
+                if (m_start_packet.dfu_update_mode == DFU_UPDATE_APP &&
+                    !bootloader_image_vectors_valid(m_first_page, required, DFU_BANK_0_REGION_START, m_image_size))
+                {
+                    m_dfu_state = DFU_STATE_INIT_ERROR;
+                    return NRF_ERROR_INVALID_DATA;
+                }
+                m_functions.prepare(m_image_size);
+                uint32_t started = board_millis();
+                while (m_dfu_state == DFU_STATE_PREPARING)
+                {
+                    (void)proc_soc(); // service flash without re-entering the BLE receiver
+                    if ((uint32_t)(board_millis() - started) >= 10000u)
+                        otafix_system_reset();
+                }
+                m_waiting_for_first_page = false;
+                if (m_data_received != 0)
+                {
+                    err_code = store_data(m_first_page, m_data_received, 0);
+                    VERIFY_SUCCESS(err_code);
+                }
             }
-            else
-            {
-                flash_nrf5x_write(DFU_BANK_0_REGION_START + m_data_received, p_data, data_length, false);
-                pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_data, data_length);
-            }
+
+            // Keep the crossing packet in its original transport buffer until
+            // pstorage finishes. Legacy BLE identifies the last packet by pointer.
+            err_code = store_data((uint8_t *)p_data, data_length, m_data_received);
+            VERIFY_SUCCESS(err_code);
+            if (!is_ota() && m_data_pkt_cb != NULL)
+                m_data_pkt_cb(DATA_PACKET, NRF_SUCCESS, (uint8_t *)p_data);
 
             m_data_received += data_length;
 
@@ -457,8 +489,6 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             }
             else
             {
-                if ( !is_ota() ) flash_nrf5x_flush(false);
-
                 // The entire image has been received. Return NRF_SUCCESS.
                 err_code = NRF_SUCCESS;
             }
@@ -492,14 +522,10 @@ uint32_t dfu_init_pkt_complete(void)
                                         m_image_size);
         if (err_code == NRF_SUCCESS)
         {
+            m_dfu_state = DFU_STATE_RX_DATA_PKT;
 #ifdef DFU_ACCEPT_SIGNED_FORMAT
-            {
-                m_functions.prepare(m_image_size);
-            }
-#else
-            {
-                m_dfu_state = DFU_STATE_RX_DATA_PKT;
-            }
+            if (m_data_pkt_cb != NULL)
+                m_data_pkt_cb(INIT_PACKET, NRF_SUCCESS, NULL);
 #endif
         }
         else

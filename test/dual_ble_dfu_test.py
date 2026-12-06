@@ -38,7 +38,7 @@ class DualBleDfuTests(unittest.TestCase):
                             '-DSECURE_DFU_HW_VERSION=0x3401', '-DTEST_DUAL_GATT', '-DDUAL_BLE_DFU',
                             *['-I' + str(p) for p in includes], str(main), str(legacy/'ble_dfu.c'),
                             str(ROOT/'test/secure_dfu_ble_host.c'), str(ROOT/'src/secure_dfu.c'),
-                            str(ROOT/'src/sha256.c'), '-o', str(exe)], check=True)
+                            str(ROOT/'src/sha256.c'), str(ROOT/'src/usb/uf2/bootloader_image.c'), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=10)
 
     def test_signed_bank_prepares_authenticated_secure_and_legacy_transfers(self):
@@ -52,11 +52,18 @@ class DualBleDfuTests(unittest.TestCase):
         public = key.public_key().public_numbers()
         key_flags = [f'-DSIGNED_FW_Q{axis}=' + ','.join(map(str, n.to_bytes(32, 'big')))
                      for axis, n in [('X', public.x), ('Y', public.y)]]
-        digest = hashlib.sha256(struct.pack('<II', 1, 2)).digest()
+        digest = hashlib.sha256(struct.pack('<II', 0x20004000, 0x26005)).digest()
         meta = struct.pack('<HHIHHII32s', 0x52, 52840, 1, 1, 0xfffe, 2, 8, digest)
         r, s = decode_dss_signature(key.sign(meta, ec.ECDSA(hashes.SHA256())))
         signed = meta + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
         fixture = fixture.replace('@SIGNED_INIT@', ','.join(map(str, signed)))
+        large = bytearray(i & 255 for i in range(4096 + 28))
+        large[:8] = struct.pack('<II', 0x20004000, 0x26005)
+        meta = struct.pack('<HHIHHII32s', 0x52, 52840, 1, 1, 0xfffe, 2,
+                           len(large), hashlib.sha256(large).digest())
+        r, s = decode_dss_signature(key.sign(meta, ec.ECDSA(hashes.SHA256())))
+        large_init = meta + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+        fixture = fixture.replace('@LARGE_INIT@', ','.join(map(str, large_init)))
         tinycrypt = ROOT/'lib/tinycrypt/lib'
         sdk = ROOT / 'lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include'
         includes = [CORE, ROOT/'src', ROOT/'lib/sdk/components/libraries/util',
@@ -78,6 +85,7 @@ class DualBleDfuTests(unittest.TestCase):
                                 *defines, *['-I' + str(p) for p in includes],
                                 '-x', 'c', '-', str(ROOT/'src/dfu_init.c'), str(ROOT/'src/sha256.c'),
                                 str(ROOT/'lib/sdk/components/libraries/crc16/crc16.c'),
+                                str(ROOT/'src/usb/uf2/bootloader_image.c'),
                                 *crypto,
                                 '-o', str(exe)],
                                input=fixture.replace('@BANK@', bank), text=True, check=True)

@@ -7,9 +7,18 @@
 static uint8_t input[64], output[64];
 static unsigned input_size, input_read, output_size, delivered;
 static bool cdc_full;
+static bool uf2_active;
+#ifdef NRF52832_XXAA
+static const uint8_t payload[] = {4, 0, 0, 0};
+static bool defer;
+static uint8_t *deferred;
+#else
 static const uint8_t payload[] = {1, 0xc0, 0xdb, 0}; // Exercise both SLIP escape codes.
+#endif
 
 unsigned tud_cdc_available(void) { return input_size - input_read; }
+bool uf2_file_write_active(void) { return uf2_active; }
+void tud_cdc_read_flush(void) { input_read = input_size; }
 int32_t tud_cdc_read_char(void) { return input[input_read++]; }
 bool tud_cdc_write_char(char c) {
   if (cdc_full) return false;
@@ -49,6 +58,9 @@ static void on_packet(hci_transport_evt_t event) {
   assert(event.evt_type == HCI_TRANSPORT_RX_RDY);
   assert(hci_transport_rx_pkt_extract(&data, &length) == NRF_SUCCESS);
   assert(length == sizeof(payload) && memcmp(data, payload, length) == 0);
+#ifdef NRF52832_XXAA
+  if (defer) { assert(!deferred); deferred = data; ++delivered; return; }
+#endif
   assert(hci_transport_rx_pkt_consume(data) == NRF_SUCCESS);
   ++delivered;
 }
@@ -74,9 +86,24 @@ int main(void) {
   feed(host_ack, sizeof(host_ack));
   vendor(1, true);
   assert(output_size == 0 && delivered == 0);
+  uf2_active = true;
+  vendor(1, false);
+  assert(delivered == 0 && output_size == 0);
+  uf2_active = false;
   for (unsigned i = 1; i <= 10; ++i) {
     unsigned seq = i & 7u, next = (seq + 1u) & 7u;
+#ifdef NRF52832_XXAA
+    defer = true;
     vendor(seq, false);
+    assert(deferred && !output_size && delivered == i);
+    vendor(seq, false); // host retries before page erase completes
+    assert(!output_size && delivered == i);
+    assert(hci_transport_rx_pkt_consume(deferred) == NRF_SUCCESS);
+    deferred = NULL;
+    defer = false;
+#else
+    vendor(seq, false);
+#endif
     expect_ack(next);
     assert(delivered == i);
     // A host that lost that ACK repeats its packet. Re-ACK without redelivery.

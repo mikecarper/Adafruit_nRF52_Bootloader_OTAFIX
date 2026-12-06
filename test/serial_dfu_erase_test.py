@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Guard Legacy serial DFU's upfront erase and erase-free DATA contract."""
+"""Check the serial bank erase policy and USB file-copy erase phases."""
 
 from pathlib import Path
 
@@ -82,26 +82,22 @@ def main() -> None:
     flash = FLASH_SOURCE.read_text()
     ghostfat = GHOSTFAT_SOURCE.read_text()
 
-    # Both Legacy bank implementations must finish the complete destination
-    # erase before their synchronous PREPARING callback reports START ready.
+    # Single-bank waits for the first page at DATA. Dual-bank prepares its selected destination.
     require_prepare_erase(
         single,
         "static void dfu_prepare_func_app_erase(",
-        "flash_nrf5x_erase(DFU_BANK_0_REGION_START, m_image_size);",
+        "flash_nrf5x_erase(DFU_BANK_0_REGION_START, CODE_PAGE_SIZE);",
         "pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE",
     )
     require_prepare_erase(
         dual,
-        "static void dfu_prepare_func_app_erase(",
-        "flash_nrf5x_erase(DFU_BANK_0_REGION_START, m_image_size);",
-        "pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE",
+        "static void prepare_selected_bank(",
+        "flash_nrf5x_erase(mp_storage_handle_active->block_id, image_size);",
+        "pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_CLEAR_OP_CODE",
     )
-    require_prepare_erase(
-        dual,
-        "static void dfu_prepare_func_swap_erase(",
-        "flash_nrf5x_erase(DFU_BANK_1_REGION_START, image_size);",
-        "pstorage_callback_handler(&m_storage_handle_swap, PSTORAGE_CLEAR_OP_CODE",
-    )
+    dual_start = function_source(dual, "uint32_t dfu_start_pkt_handle(")
+    assert "mp_storage_handle_active = &m_storage_handle_app;" in dual_start
+    assert "mp_storage_handle_active = &m_storage_handle_swap;" in dual_start
 
     # flash_nrf5x_erase() aligns the start down and rounds the requested byte
     # length up, so even a non-page-sized Legacy image is completely erased.
@@ -114,13 +110,11 @@ def main() -> None:
     if legacy_pages != 48:
         raise AssertionError("Legacy SD+bootloader page-count model changed")
 
-    require_erase_free_data(
-        single,
-        "flash_nrf5x_write(DFU_BANK_0_REGION_START + m_data_received",
-    )
+    store = function_source(single, "static uint32_t store_data(")
+    assert store.index("flash_nrf5x_erase(") < store.index("flash_nrf5x_write_erased(")
     require_erase_free_data(
         dual,
-        "mp_storage_handle_active == &m_storage_handle_app",
+        "mp_storage_handle_active->block_id + m_data_received",
     )
 
     # This rollback is serial-only. MSC application writes must retain their
@@ -138,7 +132,7 @@ def main() -> None:
 
     print(
         "Legacy serial DFU erase checks passed: "
-        f"{legacy_pages} pages upfront, DATA erase-free, MSC retry preserved"
+        f"single-bank page pacing, dual-bank {legacy_pages} pages upfront, MSC retry preserved"
     )
 
 

@@ -13,7 +13,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 from generate_secure_dfu_test import init_packet
-from secure_dfu_target import hardware_version
+from secure_dfu_target import hardware_version, target
 
 
 class BleReceiver(unittest.TestCase):
@@ -36,7 +36,7 @@ class BleReceiver(unittest.TestCase):
         sanitizers = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-O1', '-g'] \
             if os.environ.get('SECURE_DFU_TEST_SANITIZE') == '1' else []
         flags = []
-        sources = ['test/secure_dfu_ble_host.c', 'src/secure_dfu.c', 'src/sha256.c']
+        sources = ['test/secure_dfu_ble_host.c', 'src/secure_dfu.c', 'src/sha256.c', 'src/usb/uf2/bootloader_image.c']
         if cls.signing_key is not None:
             public = cls.signing_key.public_key().public_numbers()
             flags.extend(('-DSIGNED_FW', '-Wno-implicit-function-declaration'))
@@ -49,7 +49,7 @@ class BleReceiver(unittest.TestCase):
                         '-Wno-pointer-to-int-cast', '-Wno-unused-variable',
                         '-DNRF52840_XXAA', '-DS140', '-DSVCALL_AS_NORMAL_FUNCTION',
                         f'-DSECURE_DFU_HW_VERSION={hardware_version(cls.board)}u',
-                        f'-DTEST_BLE_FLASH_BYTES={cls.flash_bytes}u', *flags,
+                        f'-DTEST_APP_BASE={target(cls.board)["app_base"]}u', f'-DTEST_BLE_FLASH_BYTES={cls.flash_bytes}u', *flags,
                         '-DDFU_APP_DATA_RESERVED=0xA000', *sanitizers, '-shared', '-fPIC',
                         *['-I' + str(ROOT / path) for path in includes],
                         *[str(ROOT / path) for path in sources], '-o', str(library)], check=True)
@@ -63,7 +63,7 @@ class BleReceiver(unittest.TestCase):
         cls.lib.test_ble_flash.restype = ctypes.c_void_p
         for name in ('test_ble_connection', 'test_ble_stall_flash'):
             getattr(cls.lib, name).argtypes = [ctypes.c_bool]
-        for name in ('test_ble_failed', 'test_ble_completed'):
+        for name in ('test_ble_failed', 'test_ble_completed', 'bootloader_dfu_app_update_complete', 'secure_dfu_ble_waiting_for_receipt'):
             getattr(cls.lib, name).restype = ctypes.c_bool
         cls.lib.test_ble_flash_pending.restype = ctypes.c_bool
         cls.lib.test_ble_monotonic.restype = ctypes.c_uint32
@@ -121,7 +121,7 @@ class SecureDfuBleTest(BleReceiver):
         self.connect()
         self.assertEqual(self.select(1), (256, len(self.dat), zlib.crc32(self.dat)))
         self.control(b'\x04')
-        self.assertEqual(self.lib.test_ble_activations(), 0)
+        self.assertEqual(self.lib.test_ble_transport_closes(), 0)
         self.assertEqual(self.select(2), (4096, offset, zlib.crc32(self.image[:offset])))
 
     def finish(self, start):
@@ -147,7 +147,7 @@ class SecureDfuBleTest(BleReceiver):
                 self.finish(4096)
                 self.assertEqual(self.lib.test_ble_begins(), 1)
 
-    def test_lost_final_execute_receipt_waits_for_reexecuted_data_receipt(self):
+    def test_lost_final_execute_receipt_leaves_a_committed_app(self):
         for error in (0x3002, 13):
             with self.subTest(error=error):
                 self.setUp()
@@ -159,13 +159,39 @@ class SecureDfuBleTest(BleReceiver):
                 self.lib.test_ble_disconnect_on_flash(error)
                 self.assertEqual(self.write(2, b'\x04'), b'')
                 self.assertTrue(self.lib.test_ble_completed())
-                self.assertEqual(self.lib.test_ble_activations(), 0)
-                self.resume(len(self.image))
-                self.control(b'\x04', deliver=False)
-                self.assertEqual(self.lib.test_ble_activations(), 0)
-                self.lib.test_ble_tx_complete(1)
+                self.assertTrue(self.lib.bootloader_dfu_app_update_complete())
                 self.assertEqual(self.lib.test_ble_activations(), 1)
+                self.lib.test_ble_connection(False)
+                self.assertFalse(self.lib.secure_dfu_ble_waiting_for_receipt())
                 self.assertEqual(self.lib.test_ble_finishes(), 1)
+
+    def test_invalid_vectors_preserve_the_old_app_and_allow_a_fresh_transfer(self):
+        self.begin()
+        self.create(2, 4096)
+        page = bytes(8) + self.image[8:4096]
+        for offset in range(0, len(page), 244):
+            self.write(4, page[offset:offset + 244])
+        self.control(b'\x04', 5)
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.begin()
+        self.finish(0)
+
+    def test_bad_image_can_be_replaced_after_reconnect_without_reset(self):
+        self.begin()
+        original = self.image
+        self.image = original[:-1] + bytes([original[-1] ^ 1])
+        for start in range(0, len(self.image), 4096):
+            end = min(start + 4096, len(self.image))
+            self.stage(start, end)
+            self.control(b'\x04', 5 if end == len(self.image) else 1)
+        self.assertEqual(self.lib.test_ble_activations(), 0)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.select(1)[1:], (0, 0))
+        self.image = original
+        self.begin()
+        self.finish(0)
+        self.assertEqual(self.lib.test_ble_begins(), 2)
 
     def test_partial_object_survives_lost_prn(self):
         self.begin()
@@ -245,7 +271,7 @@ class SecureDfuBleTest(BleReceiver):
         self.lib.test_ble_poll(100)
         self.assertEqual(self.lib.test_ble_hvx_calls(), 1)
 
-    def test_retried_final_receipt_still_requires_tx_completion(self):
+    def test_final_receipt_has_a_bounded_grace_after_commit(self):
         self.begin()
         for start in (0, 4096):
             self.stage(start, start + 4096)
@@ -254,10 +280,14 @@ class SecureDfuBleTest(BleReceiver):
         self.lib.test_ble_hvx_error(8)
         self.assertEqual(self.write(2, b'\x04'), b'')
         self.assertTrue(self.lib.test_ble_completed())
-        self.assertEqual(self.lib.test_ble_activations(), 0)
+        self.assertTrue(self.lib.bootloader_dfu_app_update_complete())
+        self.assertTrue(self.lib.secure_dfu_ble_waiting_for_receipt())
         self.lib.test_ble_hvx_error(0)
         self.lib.test_ble_poll(100)
-        self.assertEqual(self.lib.test_ble_activations(), 0)
+        self.assertTrue(self.lib.bootloader_dfu_app_update_complete())
+        self.assertTrue(self.lib.secure_dfu_ble_waiting_for_receipt())
+        self.lib.test_ble_poll(900)
+        self.assertFalse(self.lib.secure_dfu_ble_waiting_for_receipt())
         self.lib.test_ble_tx_complete(1)
         self.assertEqual(self.lib.test_ble_activations(), 1)
         self.assertEqual(self.lib.test_ble_finishes(), 1)
@@ -315,7 +345,7 @@ class SecureDfuBleTest(BleReceiver):
                 self.lib.test_ble_poll(100)
                 self.lib.test_ble_tx_complete(1)
                 self.lib.test_ble_tx_complete(11)
-                self.assertEqual(self.lib.test_ble_activations(), 0)
+                self.assertEqual(self.lib.test_ble_activations(), 1)
                 self.assertEqual(self.lib.test_ble_hvx_calls(), hvx_calls)
                 self.assertEqual(self.lib.test_ble_disconnect_requests(), 1)
                 self.assertEqual(self.lib.test_ble_writes(), writes)
@@ -329,10 +359,10 @@ class SecureDfuBleTest(BleReceiver):
                 self.connect()
                 self.assertEqual(self.select(1), (256, len(self.dat), zlib.crc32(self.dat)))
                 self.control(b'\x04')
-                self.assertEqual(self.lib.test_ble_activations(), 0)
+                self.assertEqual(self.lib.test_ble_activations(), 1)
                 self.assertEqual(self.select(2), (4096, len(self.image), zlib.crc32(self.image)))
                 self.control(b'\x04', deliver=False)
-                self.assertEqual(self.lib.test_ble_activations(), 0)
+                self.assertEqual(self.lib.test_ble_activations(), 1)
                 self.lib.test_ble_tx_complete(1)
                 self.assertEqual(self.lib.test_ble_activations(), 1)
                 self.assertEqual(self.lib.test_ble_finishes(), 1)

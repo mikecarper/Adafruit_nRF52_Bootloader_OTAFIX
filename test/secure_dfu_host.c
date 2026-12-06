@@ -9,6 +9,12 @@ static uint8_t            flash[10000];
 static uint32_t           offset, begins, writes, finishes;
 static bool               fail_write;
 
+#ifndef TEST_APP_BASE
+#define TEST_APP_BASE 0x26000u
+#endif
+uint32_t secure_dfu_app_base(void) {
+  return TEST_APP_BASE;
+}
 uint32_t secure_dfu_max_image(void) {
   return sizeof(flash);
 }

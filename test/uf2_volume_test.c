@@ -23,6 +23,7 @@ _Static_assert(CFG_TUD_MSC == 1, "Expected a UF2 volume");
 static uint8_t flash_image[1024u * 1024u];
 static unsigned erases, programs, invalidations, bootloader_writes, bootloader_validations;
 static bool live_app_fits = true;
+static bool serial_active, fault_on_program;
 
 static const void *flash_pointer(const void *ptr, size_t len) {
   uintptr_t address = (uintptr_t)ptr;
@@ -62,10 +63,12 @@ void flash_nrf5x_erase(uint32_t dst, uint32_t len) {
   erases++;
 }
 void flash_nrf5x_discard(void) {}
+bool dfu_serial_write_active(void) { return serial_active; }
 void flash_nrf5x_invalidate_app_settings(void) { invalidations++; }
 void flash_nrf5x_write_erased(uint32_t dst, const void *src, uint32_t len) {
   assert(dst >= DFU_BANK_0_REGION_START && dst + len <= USER_FLASH_END);
   memcpy(flash_image + dst, src, len);
+  if (fault_on_program) flash_image[dst + len - 1] ^= 1;
   programs++;
 }
 void flash_nrf5x_write(uint32_t dst, const void *src, uint32_t len, bool need_erase) {
@@ -230,6 +233,10 @@ static void test_volume(void) {
     .numBlocks = 1, .familyID = CFG_UF2_BOARD_APP_ID
   };
   memcpy(app.data, vectors, sizeof(vectors));
+  serial_active = true;
+  assert(write_block(free_lba, (uint8_t*)&app, &state) == UF2_WRITE_CONFLICT);
+  assert(!state.updateKind && !state.aborted && !invalidations && !erases && !programs);
+  serial_active = false;
   assert(write_block(free_lba - 1, (uint8_t*)&app, &state) == -1 && state.numBlocks == 0);
   memset(sector, 0xa5, sizeof(sector));
   assert(write_block(free_lba, sector, &state) == -1 && state.numWritten == 0);
@@ -248,6 +255,15 @@ static void test_volume(void) {
   app.data[128] ^= 1;
   assert(write_block(free_lba, (uint8_t *)&app, &state) == -1 && state.aborted);
   assert(erases == 1 && programs == 1 && state.numWritten == 1);
+
+  // A failed flash word must not become the reference CRC for a "good" image.
+  state = (WriteState){0};
+  fault_on_program = true;
+  assert(write_block(free_lba, (uint8_t*)&app, &state) == 0);
+  assert(write_block(free_lba, (uint8_t*)&app, &state) == 0);
+  assert(write_block(free_lba, (uint8_t*)&app, &state) == -1);
+  assert(state.aborted && !state.appValidated && state.numWritten == 0);
+  fault_on_program = false;
 
   // Older, erased or unreasonable settings have a bounded full-region export.
   static const uint32_t unknown_sizes[] = {0, UINT32_MAX, USER_FLASH_END - DFU_BANK_0_REGION_START + 1u};

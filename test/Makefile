@@ -259,7 +259,7 @@ uf2_volume_empty_test: UF2_VOLUME_FLAGS = -DDFU_COMPACT_UI
 uf2_volume_signed_test: UF2_VOLUME_FLAGS = -DSIGNED_FW -DFORCE_UF2 -DDFU_COMPACT_UI
 uf2_volume_signed_cdc_test: UF2_VOLUME_FLAGS = -DSIGNED_FW
 UF2_VOLUME_TESTS = uf2_volume_test uf2_volume_standard_test uf2_volume_empty_test uf2_volume_signed_test uf2_volume_signed_cdc_test
-$(UF2_VOLUME_TESTS): uf2_volume_test.c $(SRC)/usb/tusb_config.h $(SRC)/usb/uf2/ghostfat.c $(wildcard uf2_stubs/*.h) \
+$(UF2_VOLUME_TESTS): uf2_volume_test.c $(SRC)/usb/tusb_config.h $(SRC)/usb/dfu_write_owner.h $(SRC)/usb/uf2/ghostfat.c $(wildcard uf2_stubs/*.h) \
                  $(wildcard $(SRC)/usb/uf2/*.h)
 	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -DNRF52840_XXAA $(UF2_VOLUME_FLAGS) \
 		-I uf2_stubs -I . -I $(SRC) -I $(SRC)/usb/uf2 uf2_volume_test.c -o $@

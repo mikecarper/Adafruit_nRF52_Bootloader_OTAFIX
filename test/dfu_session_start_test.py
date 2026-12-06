@@ -14,6 +14,133 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class DfuSessionStartTest(unittest.TestCase):
+    def test_staged_application_survives_interrupted_copy(self):
+        root = ROOT / "lib/sdk11/components/libraries/bootloader_dfu"
+        bank = (root / "dfu_dual_bank.c").read_text()
+        boot = (root / "bootloader.c").read_text()
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include <setjmp.h>
+#define DUALBANK_FW 1
+#define CODE_PAGE_SIZE 16u
+#define DFU_IMAGE_MAX_SIZE_BANKED 64u
+enum { NRF_SUCCESS, NRF_ERROR_INVALID_DATA, NRF_ERROR_INTERNAL, BANK_VALID_APP = 1,
+       BANK_INVALID_APP = 255, DFU_UPDATE_APP_COMPLETE, DFU_UPDATE_SD_SWAPPED };
+static uint32_t installed[16], staging[16];
+#define DFU_BANK_0_REGION_START ((uintptr_t)installed)
+#define DFU_BANK_1_REGION_START ((uintptr_t)staging)
+typedef struct { unsigned bank_0, bank_1, bank_0_size; uint16_t bank_0_crc; } bootloader_settings_t;
+typedef struct { unsigned status_code, app_size; uint16_t app_crc; bool app_staged; } dfu_update_status_t;
+static struct { bootloader_settings_t settings; uint32_t done; } page;
+#define APP_COPY_DONE_ADDR ((uintptr_t)&page.done)
+static unsigned m_image_crc;
+static struct { unsigned app_image_size; } m_start_packet;
+static bool valid, faulty_write, faulty_commit;
+static unsigned cut_at, writes, pending_size;
+static const void *pending_source;
+static uintptr_t pending_destination;
+static jmp_buf power_loss;
+static bool bootloader_app_is_valid(void) { return valid; }
+static bool bootloader_settings_is_legacy(bootloader_settings_t const *settings) {
+  (void)settings; return false;
+}
+static void bootloader_util_settings_get(bootloader_settings_t const **p) { *p = &page.settings; }
+static uint16_t crc16_compute(const uint8_t *p, size_t n, const void *unused) {
+  (void)unused;
+  uint16_t crc = 0;
+  while (n--) crc = (uint16_t)((crc * 31u) ^ *p++);
+  return crc;
+}
+static void flash_nrf5x_write(uintptr_t dst, const void *source, unsigned size, bool erase) {
+  assert(erase);
+  pending_size = size; pending_source = source; pending_destination = dst;
+}
+static void flash_nrf5x_flush(bool erase) {
+  assert(erase);
+  for (unsigned off = 0; off < pending_size; off += CODE_PAGE_SIZE) {
+    unsigned len = pending_size - off < CODE_PAGE_SIZE ? pending_size - off : CODE_PAGE_SIZE;
+    uint8_t *dest = (uint8_t *)pending_destination + off;
+    const uint8_t *src = (const uint8_t *)pending_source + off;
+    if (memcmp(dest, src, len) == 0) continue;
+    memset(dest, 0xff, len);
+    if (++writes == cut_at) longjmp(power_loss, 1);
+    if (!faulty_write) memcpy(dest, src, len);
+  }
+}
+static void nrfx_nvmc_word_write(uintptr_t addr, uint32_t value) {
+  if (!faulty_commit) *(uint32_t *)addr &= value;
+}
+static void bootloader_dfu_update_process(dfu_update_status_t const *status) {
+  assert(status->status_code == DFU_UPDATE_APP_COMPLETE && status->app_staged);
+  assert(status->app_size == m_start_packet.app_image_size && status->app_crc == m_image_crc);
+  page.settings = (bootloader_settings_t){BANK_VALID_APP, BANK_VALID_APP, status->app_size, status->app_crc};
+  page.done = UINT32_MAX;
+}
+static void wait_for_events(void) { assert(0); }
+'''
+        for source, signature in ((bank, "static uint32_t dfu_activate_app(void)"),
+                                  (bank, "uint32_t dfu_copy_staged_application("),
+                                  (bank, "static bool staging_would_overwrite_application("),
+                                  (boot, "static bool app_copy_pending("),
+                                  (boot, "uint32_t bootloader_dfu_sd_update_finalize(void)")):
+            harness += function(source, signature) + "\n"
+        harness += r'''
+int main(void) {
+  uint32_t *active = installed, *staged = staging;
+  memset(staged, 0xff, sizeof(staging)); valid = true;
+  page.settings = (bootloader_settings_t){BANK_VALID_APP, BANK_INVALID_APP, 80, 0};
+  assert(staging_would_overwrite_application(24)); // oversized working UF2
+  page.settings.bank_0_size = 64;
+  assert(!staging_would_overwrite_application(64));
+  page.settings.bank_0_size = 0;
+  staged[7] = 123;
+  assert(staging_would_overwrite_application(20)); // unknown app size; second erased page overlaps
+  assert(!staging_would_overwrite_application(16));
+  valid = false;
+  assert(!staging_would_overwrite_application(20));
+
+  for (unsigned i = 0; i < 16; ++i) staged[i] = 0x40000 + i;
+  m_start_packet.app_image_size = 36;
+  m_image_crc = crc16_compute((const uint8_t *)staged, 36, 0);
+  for (cut_at = 1; cut_at <= 3; ++cut_at) {
+    memset(active, 0x55, sizeof(installed)); writes = 0;
+    assert(dfu_activate_app() == NRF_SUCCESS && app_copy_pending(&page.settings));
+    assert(active[0] == 0x55555555);
+    if (setjmp(power_loss) == 0) {
+      dfu_copy_staged_application(page.settings.bank_0_size, page.settings.bank_0_crc);
+      assert(0);
+    }
+    assert(app_copy_pending(&page.settings));
+    assert(dfu_copy_staged_application(page.settings.bank_0_size, page.settings.bank_0_crc) == NRF_SUCCESS);
+    assert(memcmp(staged, active, 36) == 0 && active[9] == 0x55555555);
+    faulty_commit = true;
+    assert(bootloader_dfu_sd_update_finalize() == NRF_ERROR_INTERNAL && app_copy_pending(&page.settings));
+    faulty_commit = false; page.done = 0xab00; // power interrupted the completion word
+    assert(app_copy_pending(&page.settings));
+    assert(bootloader_dfu_sd_update_finalize() == NRF_SUCCESS && !app_copy_pending(&page.settings));
+    assert(page.settings.bank_0_crc == m_image_crc);
+  }
+  cut_at = 0;
+  memset(active, 0x55, sizeof(installed));
+  assert(dfu_activate_app() == NRF_SUCCESS);
+  staged[0] ^= 1;
+  assert(dfu_copy_staged_application(36, m_image_crc) == NRF_ERROR_INVALID_DATA);
+  assert(active[0] == 0x55555555);
+  staged[0] ^= 1; faulty_write = true;
+  assert(dfu_copy_staged_application(36, m_image_crc) == NRF_ERROR_INTERNAL);
+  assert(app_copy_pending(&page.settings));
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="otafix-dual-activation-") as directory:
+            binary = Path(directory) / ("activation.exe" if os.name == "nt" else "activation")
+            subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
+                            "-Werror", "-x", "c", "-", "-o", str(binary)],
+                           input=harness, text=True, check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_single_and_dual_bank_dispatch_activation_only_once(self):
         dfu = ROOT / "lib/sdk11/components/libraries/bootloader_dfu"
         states = declaration((dfu / "dfu_bank_internal.h").read_text(), "dfu_state_t;")
@@ -68,7 +195,7 @@ int main(void) {
         harness += r'''
 static bootloader_status_t m_update_status = BOOTLOADER_APP_COMPLETE;
 static bool m_cancel_timeout_on_usb, m_usb_was_mounted;
-static bool configured;
+static bool configured, expected_ota;
 #ifdef NRF_USBD
 static bool tud_mounted(void) { return configured; }
 #endif
@@ -84,7 +211,7 @@ static uint32_t dfu_init(void) {
   assert(m_update_status == BOOTLOADER_UPDATING);
   assert(m_last_dfu_activity_ms == 8200);
 #ifdef NRF_USBD
-  assert(m_usb_was_mounted == (configured && m_cancel_timeout_on_usb));
+  assert(m_usb_was_mounted == (configured && !expected_ota));
 #else
   assert(!m_usb_was_mounted);
 #endif
@@ -116,6 +243,7 @@ int main(void) {
         for (unsigned cancel = 0; cancel < 2; ++cancel) {
           m_update_status = prior[previous];
           configured = previous != 0;
+          expected_ota = ota != 0;
           m_usb_was_mounted = m_startup_dfu_has_activity = true;
           unsigned before = waits;
           assert(bootloader_dfu_start(ota != 0, timed ? 100 : 0, cancel != 0) == NRF_SUCCESS);
@@ -128,6 +256,7 @@ int main(void) {
   assert(ble_starts == 8 && serial_starts == 8 && waits == 16 && timers == 4);
   m_update_status = BOOTLOADER_APP_COMPLETE;
   init_error = 123;
+  expected_ota = true;
   assert(bootloader_dfu_start(true, 0, false) == 123);
   assert(waits == 16 && ble_starts == 8 && !bootloader_dfu_app_update_complete());
 }
@@ -164,13 +293,14 @@ int main(void) {
 #include "dfu_timeout.h"
 static uint32_t m_last_dfu_activity_ms;
 static uint32_t board_millis(void) { return 100; }
-static void bootloader_dfu_reset_if_quiet(void) { assert(0); }
 '''
         harness += declaration(source, "bootloader_status_t;")
         harness += r'''
 static bootloader_status_t m_update_status;
 static unsigned scheduled, storage, polls, reloads;
 static bool watchdog_running;
+static bool flash_pending, unplug_test, m_startup_dfu_has_activity;
+static bool pstorage_write_pending(void) { return flash_pending; }
 static void otafix_watchdog_feed(void) {
   if (watchdog_running) reloads += 8;
 }
@@ -178,30 +308,33 @@ static void app_sched_execute(void) {
   ++scheduled;
   assert(scheduled <= 2);
   /* End after one active iteration, so a wrong classification cannot hang the test. */
-  if (scheduled == 2) m_update_status = BOOTLOADER_COMPLETE;
+  if (scheduled == 2 && !unplug_test) m_update_status = BOOTLOADER_COMPLETE;
 }
 static void pstorage_process(void) {
   assert(m_update_status == BOOTLOADER_UPDATING ||
          m_update_status == BOOTLOADER_SETTINGS_SAVING ||
          m_update_status == BOOTLOADER_APP_SETTINGS_SAVING);
   assert(scheduled == 1); ++storage;
+  flash_pending = false;
 }
 #ifdef DUAL_BLE_DFU
+static bool secure_dfu_ble_waiting_for_receipt(void) { return false; }
 static void dfu_transport_ble_poll(void) { assert(storage == 1); ++polls; }
 #endif
 #ifdef NRF_USBD
 #define POWER_USBREGSTATUS_VBUSDETECT_Msk 1u
 static struct { uint32_t USBREGSTATUS; } power = {1};
 #define NRF_POWER (&power)
-static bool m_cancel_timeout_on_usb = true, m_usb_was_mounted = true;
+static bool m_usb_was_mounted = true;
 static unsigned usb_tasks, usb_flushes;
 static void dfu_poll_usb_hotplug(void) { assert(m_update_status == BOOTLOADER_UPDATING); }
 static bool tusb_inited(void) { return true; }
 static void tud_task(void) { ++usb_tasks; }
 static void tud_cdc_write_flush(void) { ++usb_flushes; }
-static void bootloader_timeout_startup_dfu(void) { assert(!"USB still has VBUS"); }
 #endif
 '''
+        harness += function(source, "static void bootloader_dfu_reset_if_quiet(void)")
+        harness += function(source, "void bootloader_dfu_activity_mark(void)")
         harness += function(source, "static void wait_for_events(void)")
         harness += r'''
 int main(void) {
@@ -232,6 +365,24 @@ int main(void) {
 #endif
     }
   }
+#ifdef NRF_USBD
+  // Prior writes cancel the startup timeout. Physical removal must still
+  // exit after pending flash drains; losing USB configuration alone must not.
+  unplug_test = true;
+  power.USBREGSTATUS = 0;
+  for (unsigned pending = 0; pending != 2; ++pending) {
+    scheduled = storage = polls = 0;
+    flash_pending = pending != 0;
+    m_update_status = BOOTLOADER_UPDATING;
+    bootloader_dfu_activity_mark();
+    assert(m_startup_dfu_has_activity);
+    wait_for_events();
+    assert(m_update_status == BOOTLOADER_IDLE_RESET && scheduled == 1u + pending);
+  }
+#else
+  bootloader_dfu_activity_mark();
+  assert(m_startup_dfu_has_activity);
+#endif
   return 0;
 }
 '''

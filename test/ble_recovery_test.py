@@ -44,6 +44,9 @@ class BleRecoveryTest(unittest.TestCase):
 #include "dfu_entry.h"
 #define NRF_SUCCESS 0u
 static bool connected, m_tear_down_in_progress, stack_connected, inserted;
+static bool app_valid, copy_needs_recovery;
+static unsigned app_checks;
+static bool bootloader_app_is_valid(void) { ++app_checks; return app_valid; }
 static unsigned stops, disables, resets, _adv_handle;
 static struct { uint32_t GPREGRET; } power;
 #define NRF_POWER (&power)
@@ -61,20 +64,25 @@ static void otafix_system_reset(void) { ++resets; }
 static struct { uint32_t command_size; bool failed; } session;
 '''
         harness += function(secure, "bool secure_dfu_ble_has_session(void)") + "\n#endif\n"
-        harness += function(transport, "bool dfu_transport_ble_release_for_usb(void)") + "\n"
+        harness += function(transport, "bool dfu_transport_ble_release_for_usb(bool copy_needs_recovery)") + "\n"
         harness += function(main, "void dfu_poll_usb_hotplug(void)") + r'''
 int main(void) {
   power.GPREGRET = 0xadu; // RAK retry with the inherited BLE watchdog.
+  app_valid = true;
+  inserted = true;
+  dfu_poll_usb_hotplug();
+  assert(!resets && !stops && !disables); // A healthy application keeps its chosen BLE mode.
+  app_valid = false; // An interrupted transfer can invalidate it after BLE entry.
   inserted = true; connected = true;
   dfu_poll_usb_hotplug();
   connected = false;
   dfu_poll_usb_hotplug();
-  assert(!resets && !stops && !disables);
+  assert(!resets && !stops && !disables && app_checks == 1);
 #ifdef DUAL_BLE_DFU
   inserted = true; session.command_size = 122;
   dfu_poll_usb_hotplug();
-  assert(!resets && !stops); // Disconnected sender may resume.
-  session.command_size = 0;
+  assert(!resets && !stops && app_checks == 1); // Disconnected sender may resume.
+  session.failed = true;
   dfu_poll_usb_hotplug();
   assert(!resets && !stops); // Same cable cannot take over after BLE ends.
 #endif
@@ -92,6 +100,10 @@ int main(void) {
 #else
   assert(power.GPREGRET == DFU_MAGIC_OTA_USB);
 #endif
+  // A failed staged copy still needs recovery even if the previous app validates.
+  app_valid = true; copy_needs_recovery = true; inserted = true;
+  dfu_poll_usb_hotplug();
+  assert(resets == 2 && stops == 3 && disables == 2);
 }
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-usb-hotplug-") as directory:
@@ -162,6 +174,13 @@ static void enter_ble(bool valid_app) {
         harness += r'''
 int main(void) {
   const uint32_t magics[] = {0, DFU_MAGIC_OTA_RESET, 0x4E, 0x57, 0x6D, 0xD1, 0xFF};
+#ifdef DUALBANK_FW
+  reset_case(false, 0);
+  bootloader_dfu_update_process(&(dfu_update_status_t){.status_code = DFU_UPDATE_APP_COMPLETE,
+      .app_staged = true, .app_crc = 0x5432, .app_size = 1024});
+  assert(saves == 1 && saved.bank_1 == BANK_VALID_APP && saved.bank_0 == BANK_VALID_APP);
+  assert(saved.bank_0_crc == 0x5432 && saved.bank_0_size == 1024);
+#endif
   for (unsigned valid = 0; valid != 2; ++valid) {
     for (unsigned i = 0; i != sizeof(magics) / sizeof(magics[0]); ++i) {
       power.GPREGRET = magics[i]; power.GPREGRET2 = 0xD5;
@@ -493,11 +512,12 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-ble-recovery-") as directory:
             binary = Path(directory) / ("recovery.exe" if os.name == "nt" else "recovery")
-            subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                            "-Werror", "-Wno-unused-parameter", "-I" + str(CORE),
-                            "-I" + str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
-                           input=harness, text=True, check=True)
-            subprocess.run([str(binary)], check=True)
+            for flags in ([], ["-DDUALBANK_FW"]):
+                subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
+                                "-Werror", "-Wno-unused-parameter", *flags, "-I" + str(CORE),
+                                "-I" + str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
+                               input=harness, text=True, check=True)
+                subprocess.run([str(binary)], check=True)
 
 
 if __name__ == "__main__":

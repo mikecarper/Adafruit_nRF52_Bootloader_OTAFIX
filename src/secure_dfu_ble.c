@@ -17,6 +17,8 @@ static volatile bool     flash_done;
 static volatile uint32_t flash_result;
 static uint8_t           notifications[8][15], lengths[8], queue_head, queue_count;
 static bool              final_response_sent;
+static bool              final_receipt_pending;
+static uint32_t          committed_at;
 static bool              final_notifications[8];
 static bool              notifications_enabled;
 static bool              connection_blocked;
@@ -48,10 +50,10 @@ static void flash_callback(uint32_t packet, uint32_t result, uint8_t *data) {
   flash_done   = true;
 }
 
-static bool flash_wait(void) {
+static bool flash_wait(bool settings) {
   uint32_t progress      = pstorage_progress_get();
   uint32_t last_progress = board_millis();
-  while (!flash_done) {
+  while (settings ? !bootloader_dfu_app_update_complete() : !flash_done) {
     (void)proc_soc(); // Do not recursively dispatch incoming BLE writes.
     const uint32_t current_progress = pstorage_progress_get();
     const uint32_t now              = board_millis();
@@ -60,14 +62,14 @@ static bool flash_wait(void) {
       last_progress = now;
       board_watchdog_feed();
     }
-    if (!flash_done && (uint32_t)(now - last_progress) >= 10000u) {
+    if ((uint32_t)(now - last_progress) >= 10000u) {
       // The accepted flash request still owns the caller's data buffer. A
       // protocol error return would let later commands reuse that buffer while
       // a delayed completion could still program it. Recover through reset.
       otafix_system_reset();
     }
   }
-  return flash_result == NRF_SUCCESS;
+  return settings || flash_result == NRF_SUCCESS;
 }
 
 uint32_t secure_dfu_max_image(void) {
@@ -75,6 +77,9 @@ uint32_t secure_dfu_max_image(void) {
 }
 uint16_t secure_dfu_fwid(void) {
   return SD_FWID_GET(MBR_SIZE);
+}
+uint32_t secure_dfu_app_base(void) {
+  return DFU_BANK_0_REGION_START;
 }
 void secure_dfu_activity(void) {
   dfu_secure_activity();
@@ -87,7 +92,7 @@ bool secure_dfu_begin(const secure_dfu_image_t *image) {
   flash_done = false;
   dfu_secure_connection_policy(true);
   uint32_t result = dfu_secure_start(image->size, image->sha256);
-  bool     ok     = result == NRF_SUCCESS && flash_wait();
+  bool     ok     = result == NRF_SUCCESS && flash_wait(false);
   dfu_secure_connection_policy(false);
   return ok;
 }
@@ -102,7 +107,7 @@ bool secure_dfu_write(const uint32_t *data, uint32_t length) {
     packet.params.data_packet.packet_length = n / 4;
     flash_done                              = false;
     uint32_t result                         = dfu_data_pkt_handle(&packet);
-    if ((result != NRF_SUCCESS && result != NRF_ERROR_INVALID_LENGTH) || !flash_wait()) {
+    if ((result != NRF_SUCCESS && result != NRF_ERROR_INVALID_LENGTH) || !flash_wait(false)) {
       dfu_secure_connection_policy(false);
       return false;
     }
@@ -114,7 +119,20 @@ bool secure_dfu_write(const uint32_t *data, uint32_t length) {
 }
 
 bool secure_dfu_finish(void) {
-  return dfu_image_validate() == NRF_SUCCESS;
+  if (dfu_image_validate() != NRF_SUCCESS) return false;
+  APP_ERROR_CHECK(dfu_image_activate());
+  // The last EXECUTE can be acknowledged only after the settings writes
+  // finish. They use their own pstorage callback, not flash_callback.
+  (void)flash_wait(true);
+  committed_at = board_millis();
+  final_receipt_pending = true;
+  return true;
+}
+
+bool secure_dfu_ble_waiting_for_receipt(void) {
+  // Keep the link briefly for the phone to receive its result. Losing the
+  // link or receipt cannot undo a committed application.
+  return final_receipt_pending && !connection_blocked && (uint32_t)(board_millis() - committed_at) < 1000u;
 }
 
 static void clear_receipts(void) {
@@ -195,6 +213,7 @@ static uint32_t characteristic(ble_dfu_t *service, uint16_t uuid, bool control) 
 
 uint32_t secure_dfu_ble_init(ble_dfu_t *service) {
   secure_dfu_init(&session);
+  final_receipt_pending = false;
   connection_blocked = true;
   owner = DFU_UNCLAIMED;
   service->conn_handle     = BLE_CONN_HANDLE_INVALID;
@@ -242,8 +261,8 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       }
       if (final_response_sent && queue_count == 0 && tx_pending == 0) {
         final_response_sent = false;
+        final_receipt_pending = false;
         APP_ERROR_CHECK(dfu_transport_ble_close());
-        APP_ERROR_CHECK(dfu_image_activate());
       } else {
         flush_notifications(service);
       }

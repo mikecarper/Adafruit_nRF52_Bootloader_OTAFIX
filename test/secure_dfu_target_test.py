@@ -137,7 +137,7 @@ class Targets(unittest.TestCase):
                 libpath = Path(tmp)/(board+('.dll' if os.name == 'nt' else '.so'))
                 subprocess.run([os.environ.get('CC','gcc'), '-std=c11', '-shared', '-fPIC', '-O2',
                                 '-DSECURE_DFU_HW_VERSION='+str(profile['hw_version']), '-I'+str(ROOT/'src'),
-                                str(ROOT/'src/secure_dfu.c'), str(ROOT/'src/sha256.c'),
+                                str(ROOT/'src/secure_dfu.c'), str(ROOT/'src/sha256.c'), str(ROOT/'src/usb/uf2/bootloader_image.c'),
                                 str(ROOT/'test/secure_dfu_host.c'), '-o', str(libpath)], check=True)
                 lib = ctypes.CDLL(str(libpath))
                 parse = lib.secure_dfu_parse_command

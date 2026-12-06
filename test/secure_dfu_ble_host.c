@@ -5,6 +5,11 @@
 #include "dfu.h"
 #undef DFU_IMAGE_MAX_SIZE_FULL
 #define DFU_IMAGE_MAX_SIZE_FULL TEST_BLE_FLASH_BYTES
+#undef DFU_BANK_0_REGION_START
+#ifndef TEST_APP_BASE
+#define TEST_APP_BASE 0x26000u
+#endif
+#define DFU_BANK_0_REGION_START TEST_APP_BASE
 #undef SD_FWID_GET
 #define SD_FWID_GET(base) 0xB6u
 #include "../src/secure_dfu_ble.c"
@@ -38,6 +43,8 @@ static uint32_t       hvx_calls;
 static uint32_t       disconnect_requests, disconnect_result;
 static uint32_t       begins, writes, finishes, activations, closes;
 static uint32_t       image_size, flash_offset, pending_size;
+static unsigned       settings_ticks_left;
+static bool           settings_committed;
 static uint32_t       disconnect_on_flash;
 static const uint8_t *pending_data;
 static bool           pending, stall_flash, reset_rtc_during_flash;
@@ -79,6 +86,10 @@ void dfu_secure_connection_policy(bool writing) {
 
 uint32_t proc_soc(void) {
   ++monotonic_ms;
+  if (settings_ticks_left && --settings_ticks_left == 0) {
+    settings_committed = true;
+    ++flash_progress;
+  }
   if (!pending) {
     return NRF_ERROR_NOT_FOUND;
   }
@@ -141,8 +152,12 @@ uint32_t dfu_transport_ble_close(void) {
   ++closes;
   return NRF_SUCCESS;
 }
+bool bootloader_dfu_app_update_complete(void) {
+  return settings_committed;
+}
 uint32_t dfu_image_activate(void) {
   ++activations;
+  settings_ticks_left = 3;
   return NRF_SUCCESS;
 }
 
@@ -199,6 +214,8 @@ void test_ble_reset(void) {
   hvx_calls                                                        = 0;
   disconnect_requests = disconnect_result = 0;
   begins = writes = finishes = activations = closes = 0;
+  settings_committed = false;
+  settings_ticks_left = 0;
   image_size = flash_offset = pending_size = disconnect_on_flash = 0;
   pending = stall_flash  = false;
   reset_rtc_during_flash = false;
@@ -238,6 +255,7 @@ void test_ble_tx_complete(uint16_t count) {
 }
 void test_ble_poll(uint32_t elapsed) {
   clock_ticks += elapsed;
+  monotonic_ms += elapsed;
   if (!setjmp(fault_return)) {
     secure_dfu_ble_poll(&service);
   }

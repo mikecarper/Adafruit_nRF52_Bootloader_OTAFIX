@@ -25,6 +25,7 @@
 #include "tusb.h"
 #include "uf2/uf2.h"
 #include "uf2/uf2_transfer_state.h"
+#include "dfu_write_owner.h"
 #include "flash_nrf5x.h"
 #include "boards.h"
 #include "crc16.h"
@@ -96,7 +97,7 @@ static bool take_pending_app_completion(void)
 
 void uf2_poll_app_completion(void)
 {
-  // After the accepted command's CSW, allow one quiet second for any trailing
+  // After the accepted write's CSW, allow one quiet second for any trailing
   // FAT writes before committing the application and disconnecting the drive.
   if (_app_completion_pending && !_app_msc_command_active &&
       board_millis() - _app_completion_last_activity >= UF2_APP_COMPLETION_IDLE_MS &&
@@ -131,6 +132,11 @@ bool uf2_write_session_busy(void)
   return _app_msc_command_active || _wr_state.updateKind || _wr_state.aborted;
 }
 
+bool uf2_file_write_active(void)
+{
+  return _wr_state.updateKind != 0 || _wr_state.aborted;
+}
+
 bool uf2_write_pending(void) {
   return _app_msc_command_active || _app_completion_pending;
 }
@@ -149,9 +155,6 @@ void uf2_write_session_close(void)
 __attribute__((noinline)) static void finish_msc_command(void) {
   _app_msc_command_active = false;
   _app_completion_after_eject = false;
-  if (_app_completion_pending) {
-    _app_completion_last_activity = board_millis();
-  }
 }
 
 // TinyUSB invokes these around every valid MSC command, including READ10,
@@ -174,6 +177,9 @@ void tud_msc_command_complete_cb(uint8_t lun, uint8_t const scsi_cmd[16])
   // Specialized completion runs first only for a successful SCSI command.
   // A failed eject must not leave permission for a later media-load command.
   finish_msc_command();
+  // Every completed WRITE10 already renewed the grace period. Read-only host
+  // polling must leave an opportunity to commit at a safe command boundary.
+  uf2_poll_app_completion();
 }
 
 void tud_msc_reset_cb(void)
@@ -228,8 +234,7 @@ int32_t tud_msc_scsi_cb (uint8_t lun, uint8_t const scsi_cmd[16], void* buffer, 
 
     case 0x35: // SCSI SYNCHRONIZE CACHE (10)
       // A Linux filesystem sync can issue this while other virtual-FAT bios
-      // remain queued. It is activity, not permission to disconnect. Start a
-      // fresh idle interval only after TinyUSB has returned this command's CSW.
+      // remain queued. Let the CSW finish and keep the last write's deadline.
       return 0;
 
     default:
@@ -282,6 +287,10 @@ int32_t tud_msc_write10_cb (uint8_t lun, uint32_t lba, uint32_t offset, uint8_t*
     // Consider non-uf2 block write as successful
     // only break if write_block is busy with flashing (return 0)
     written = write_block(lba, buffer, &_wr_state);
+    if (written == UF2_WRITE_CONFLICT)
+    {
+      return -1;
+    }
     if (_wr_state.aborted)
     {
       // A malformed or conflicting transfer is terminal until an explicit MSC
@@ -309,6 +318,7 @@ int32_t tud_msc_write10_cb (uint8_t lun, uint32_t lba, uint32_t offset, uint8_t*
 // Callback invoked when WRITE10 command is completed (status received and accepted by host).
 void tud_msc_write10_complete_cb(uint8_t lun)
 {
+  (void)lun;
   // abort the DFU, uf2 block failed integrity check
   if ( _wr_state.aborted )
   {
@@ -384,8 +394,7 @@ void tud_msc_write10_complete_cb(uint8_t lun)
 }
 
 // Invoked after TinyUSB has sent and the host has accepted a non-READ/WRITE
-// SCSI status. A cache sync merely restarts the idle interval; an explicit
-// media eject is permission to complete immediately after its status.
+// SCSI status. A media eject is permission to complete after its status.
 void tud_msc_scsi_complete_cb(uint8_t lun, uint8_t const scsi_cmd[16])
 {
   (void) lun;

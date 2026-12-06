@@ -46,6 +46,7 @@
 #endif
 #include "configkeys.h"
 #include "flash_nrf5x.h"
+#include "usb/dfu_write_owner.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -442,7 +443,8 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
 
 /**
  * Write an uf2 block wrapped by 512 sector.
- * @return number of bytes processed, only 3 following values
+ * @return number of bytes processed or a special result
+ *  UF2_WRITE_CONFLICT : another USB interface owns the firmware write
  *  -1 : if not an uf2 block
  * 512 : write is successful (BPB_SECTOR_SIZE == 512)
  *   0 : is busy with flashing, tinyusb stack will call write_block again with the same parameters later on
@@ -485,8 +487,8 @@ static bool prepare_app_block(UF2_Block const* block, WriteState* state) {
       // Fail closed before changing any application or SoftDevice page. The
       // reset boundary in main() has already cleared stale ACL/BPROT state, so
       // this one-way settings write is safe after either direct handoff.
-      // Direct app UF2 does not use the legacy page cache; abandon any partial
-      // CDC/bootloader staging page before this transfer owns flash state.
+      // Direct app UF2 does not use the legacy page cache. Its previous owner
+      // must have released the USB writer before this transfer can start.
       flash_nrf5x_discard();
       flash_nrf5x_invalidate_app_settings();
       return false;
@@ -535,6 +537,10 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
 
     default:
       return -1;
+  }
+
+  if (dfu_serial_write_active()) {
+    return UF2_WRITE_CONFLICT;
   }
 
   // The installed SoftDevice is unchanged during this call: application UF2
@@ -621,6 +627,10 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
         PRINTF("Write addr = 0x%08lX, block = %ld (%ld of %ld)\r\n", block->targetAddr, block->blockNo,
                state->numWritten, block->numBlocks);
         flash_nrf5x_write_erased(block->targetAddr, block->data, block->payloadSize);
+        if (memcmp((const void*)(uintptr_t)block->targetAddr, block->data, block->payloadSize) != 0) {
+          state->aborted = true;
+          return -1;
+        }
       } else if (target_kind == UF2_APPLICATION_TARGET_REQUIRE_MATCH) {
         // An application UF2 may include a matching SoftDevice prefix.
         // Combined Legacy DFU owns SoftDevice migrations.

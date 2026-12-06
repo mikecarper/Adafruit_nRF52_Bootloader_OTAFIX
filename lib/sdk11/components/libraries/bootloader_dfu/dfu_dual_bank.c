@@ -20,6 +20,8 @@
 #include "app_error.h"
 #include "bootloader.h"
 #include "bootloader_types.h"
+#include "bootloader_settings.h"
+#include "crc16.h"
 #include "pstorage.h"
 #include "nrf_mbr.h"
 #include "dfu_init.h"
@@ -101,76 +103,23 @@ bool dfu_bank_is_idle(void)
 }
 
 
-/**@brief   Function for preparing of flash before receiving SoftDevice image.
- *
- * @details This function will erase current application area to ensure sufficient amount of
- *          storage for the SoftDevice image. Upon erase complete a callback will be done.
- *          See \ref dfu_bank_prepare_t for further details.
- */
-static void dfu_prepare_func_app_erase(uint32_t image_size)
+// Bank 0 receives combined SoftDevice packages. Applications and standalone
+// bootloaders are staged in bank 1. Both transports erase the same destination.
+static void prepare_selected_bank(uint32_t image_size)
 {
-    mp_storage_handle_active = &m_storage_handle_app;
-
-    // Doing a SoftDevice update thus current application must be cleared to ensure enough space
-    // for new SoftDevice.
     m_dfu_state = DFU_STATE_PREPARING;
-
     if ( is_ota() )
     {
-        uint32_t err_code;
-        while(1) {
-            err_code = pstorage_clear(&m_storage_handle_app, m_image_size);
-            if (err_code != NRF_ERROR_NO_MEM)
-                break;
-            // No space, wait until an entry in the queue is freed
-            while (NRF_ERROR_NOT_FOUND != proc_soc()) {
-                // nothing
-            }
+        uint32_t result;
+        while ((result = pstorage_clear(mp_storage_handle_active, image_size)) == NRF_ERROR_NO_MEM) {
+            while (proc_soc() != NRF_ERROR_NOT_FOUND) {}
         }
-        APP_ERROR_CHECK(err_code);
+        APP_ERROR_CHECK(result);
     }
     else
     {
-        flash_nrf5x_erase(DFU_BANK_0_REGION_START, m_image_size);
-
-        // invoke complete callback
-        pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
-    }
-}
-
-
-/**@brief   Function for preparing swap before receiving application or bootloader image.
- *
- * @details This function will erase current swap area to ensure flash is ready for storage of the
- *          Application or Bootloader image. Upon erase complete a callback will be done.
- *          See \ref dfu_bank_prepare_t for further details.
- */
-static void dfu_prepare_func_swap_erase(uint32_t image_size)
-{
-    mp_storage_handle_active = &m_storage_handle_swap;
-
-    m_dfu_state = DFU_STATE_PREPARING;
-
-    if ( is_ota() )
-    {
-        uint32_t err_code;
-        while(1) {
-            err_code = pstorage_clear(&m_storage_handle_swap, image_size);
-            if (err_code != NRF_ERROR_NO_MEM)
-                break;
-            // No space, wait until an entry in the queue is freed
-            while (NRF_ERROR_NOT_FOUND != proc_soc()) {
-                // nothing
-            }
-        }
-        APP_ERROR_CHECK(err_code);
-    }
-    else
-    {
-        flash_nrf5x_erase(DFU_BANK_1_REGION_START, image_size);
-
-        // invoke complete callback
-        pstorage_callback_handler(&m_storage_handle_swap, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
+        flash_nrf5x_erase(mp_storage_handle_active->block_id, image_size);
+        pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
     }
 }
 
@@ -256,61 +205,49 @@ static uint32_t dfu_activate_sd(void)
  */
 static uint32_t dfu_activate_app(void)
 {
-    uint32_t err_code = NRF_SUCCESS;
+    // Commit the staged image identity before erasing anything in bank 0.
+    // The normal reset handoff resumes the copy after a loss of power.
+    dfu_update_status_t status = {
+        .status_code = DFU_UPDATE_APP_COMPLETE,
+        .app_staged = true,
+        .app_crc = m_image_crc,
+        .app_size = m_start_packet.app_image_size
+    };
+    bootloader_dfu_update_process(&status);
+    return NRF_SUCCESS;
+}
 
-    // Erase BANK 0.
-    if ( is_ota() )
-    {
-        while(1) {
-            err_code = pstorage_clear(&m_storage_handle_app, m_start_packet.app_image_size);
-            if (err_code != NRF_ERROR_NO_MEM)
-                break;
-            // No space, wait until an entry in the queue is freed
-            while (NRF_ERROR_NOT_FOUND != proc_soc()) {
-                // nothing
-            }
-        }
-        APP_ERROR_CHECK(err_code);
-
-        while(1) {
-            err_code = pstorage_store(&m_storage_handle_app,
-                                          (uint8_t *)m_storage_handle_swap.block_id,
-                                          m_start_packet.app_image_size,
-                                          0);
-
-            if (err_code != NRF_ERROR_NO_MEM)
-                break;
-            // No space, wait until an entry in the queue is freed
-            while (NRF_ERROR_NOT_FOUND != proc_soc()) {
-                // nothing
-            }
-        }
-        VERIFY_SUCCESS(err_code);
-
+uint32_t dfu_copy_staged_application(uint32_t size, uint16_t crc)
+{
+    uint8_t const *staged = (uint8_t const *)DFU_BANK_1_REGION_START;
+    uintptr_t const active = DFU_BANK_0_REGION_START;
+    if (crc16_compute(staged, size, NULL) != crc) {
+        return NRF_ERROR_INVALID_DATA;
     }
-    else
-    {
-        flash_nrf5x_erase(DFU_BANK_0_REGION_START, m_start_packet.app_image_size);
-        pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
+    // The page-cache flush already skips identical pages, including those
+    // completed before a reset, and feeds the watchdog between flash writes.
+    flash_nrf5x_write(active, staged, size, true);
+    flash_nrf5x_flush(true);
+    return memcmp((const void *)active, staged, size) == 0 ? NRF_SUCCESS : NRF_ERROR_INTERNAL;
+}
 
-        flash_nrf5x_write(DFU_BANK_0_REGION_START, (uint8_t *)DFU_BANK_1_REGION_START, m_start_packet.app_image_size, false);
-        flash_nrf5x_flush(false);
-        pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) DFU_BANK_1_REGION_START, m_start_packet.app_image_size);
+static bool staging_would_overwrite_application(uint32_t image_size)
+{
+    bootloader_settings_t const *settings;
+    bootloader_util_settings_get(&settings);
+    if (settings->bank_0 == BANK_VALID_APP && settings->bank_0_size != 0) {
+        return settings->bank_0_size > DFU_IMAGE_MAX_SIZE_BANKED && bootloader_app_is_valid();
     }
+    if (!bootloader_app_is_valid()) return false;
 
-    if (err_code == NRF_SUCCESS)
-    {
-        dfu_update_status_t update_status = { 0 };
-
-        memset(&update_status, 0, sizeof(dfu_update_status_t ));
-        update_status.status_code = DFU_UPDATE_APP_COMPLETE;
-        update_status.app_crc     = m_image_crc;
-        update_status.app_size    = m_start_packet.app_image_size;
-
-        bootloader_dfu_update_process(&update_status);
+    // Debugger-installed and older UF2 applications can lack a recorded size.
+    // Preserve any programmed words in the whole pending erase range.
+    uint32_t const *bank = (uint32_t const *)DFU_BANK_1_REGION_START;
+    uint32_t erase_size = (image_size + CODE_PAGE_SIZE - 1u) & ~(CODE_PAGE_SIZE - 1u);
+    for (uint32_t i = 0; i < erase_size / sizeof(*bank); ++i) {
+        if (bank[i] != UINT32_MAX) return true;
     }
-
-    return err_code;
+    return false;
 }
 
 
@@ -390,7 +327,7 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
 
     if (IS_UPDATING_SD(m_start_packet))
     {
-        m_functions.prepare  = dfu_prepare_func_app_erase;
+        mp_storage_handle_active = &m_storage_handle_app;
         m_functions.cleared  = dfu_cleared_func_app;
         m_functions.activate = dfu_activate_sd;
     }
@@ -400,8 +337,12 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
         {
             return NRF_ERROR_DATA_SIZE;
         }
+        if (staging_would_overwrite_application(m_image_size))
+        {
+            return NRF_ERROR_DATA_SIZE;
+        }
 
-        m_functions.prepare = dfu_prepare_func_swap_erase;
+        mp_storage_handle_active = &m_storage_handle_swap;
         m_functions.cleared = dfu_cleared_func_swap;
         if (IS_UPDATING_BL(m_start_packet))
         {
@@ -428,7 +369,7 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
 #else
     {
         // Unsigned DFU has no later authentication gate.
-        m_functions.prepare(m_image_size);
+        prepare_selected_bank(m_image_size);
     }
 #endif
 
@@ -494,10 +435,8 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             else
             {
                 flash_nrf5x_write(
-                    (mp_storage_handle_active == &m_storage_handle_app
-                        ? DFU_BANK_0_REGION_START
-                        : DFU_BANK_1_REGION_START)
-                    + m_data_received, p_data, data_length, false);
+                    mp_storage_handle_active->block_id + m_data_received,
+                    p_data, data_length, false);
                 pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_data, data_length);
             }
 
@@ -547,7 +486,7 @@ uint32_t dfu_init_pkt_complete(void)
         {
 #ifdef DFU_ACCEPT_SIGNED_FORMAT
             {
-                m_functions.prepare(m_image_size);
+                prepare_selected_bank(m_image_size);
             }
 #else
             {
@@ -734,62 +673,44 @@ static uint32_t dfu_sd_img_block_swap(uint32_t * src,
 }
 
 
-uint32_t dfu_sd_image_swap(void)
+static uint32_t process_softdevice_image(bool validate)
 {
-    bootloader_settings_t boot_settings;
-
-    bootloader_settings_get(&boot_settings);
-
-    if (boot_settings.sd_image_size == 0)
-    {
-        return NRF_SUCCESS;
+    bootloader_settings_t settings;
+    bootloader_settings_get(&settings);
+    uint32_t const size = settings.sd_image_size;
+    uint32_t const src = settings.sd_image_start;
+    uint32_t const dst = SOFTDEVICE_REGION_START;
+    if (size == 0) return NRF_SUCCESS;
+    if (dst + size <= src) {
+        return validate ? dfu_compare_block((uint32_t *)dst, (uint32_t *)src, size)
+                        : dfu_copy_sd((uint32_t *)src, (uint32_t *)dst, size);
     }
 
-    if ((SOFTDEVICE_REGION_START + boot_settings.sd_image_size) > boot_settings.sd_image_start)
-    {
-        uint32_t err_code;
-        uint32_t sd_start        = SOFTDEVICE_REGION_START;
-        uint32_t block_size      = (boot_settings.sd_image_start - sd_start) / 2;
-
-        /* ##### FIX START ##### */
-        block_size &= ~(uint32_t)(CODE_PAGE_SIZE - 1);
-        /* ##### FIX END ##### */
-
-        uint32_t image_end       = boot_settings.sd_image_start + boot_settings.sd_image_size;
-
-        uint32_t img_block_start = boot_settings.sd_image_start + 2 * block_size;
-        uint32_t sd_block_start  = sd_start + 2 * block_size;
-
-        if (SD_SIZE_GET(MBR_SIZE) < boot_settings.sd_image_size)
-        {
-            // This will clear a page thus ensuring the old image is invalidated before swapping.
-            err_code = dfu_copy_sd((uint32_t *)(sd_start + block_size),
-                                   (uint32_t *)(sd_start + block_size),
-                                   sizeof(uint32_t));
-            VERIFY_SUCCESS(err_code);
-
-            err_code = dfu_copy_sd((uint32_t *)sd_start, (uint32_t *)sd_start, sizeof(uint32_t));
-            VERIFY_SUCCESS(err_code);
-        }
-
-        return dfu_sd_img_block_swap((uint32_t *)img_block_start,
-                                     (uint32_t *)sd_block_start,
-                                     image_end - img_block_start,
-                                     block_size);
+    // The overlapping case uses the same power-loss-resumable block traversal
+    // for both validation and copying.
+    uint32_t const block_size = ((src - dst) / 2) & ~(CODE_PAGE_SIZE - 1u);
+    if (SD_SIZE_GET(MBR_SIZE) < size) {
+        if (validate) return NRF_ERROR_NULL;
+        uint32_t *middle = (uint32_t *)(dst + block_size);
+        uint32_t result = dfu_copy_sd(middle, middle, sizeof(uint32_t));
+        VERIFY_SUCCESS(result);
+        result = dfu_copy_sd((uint32_t *)dst, (uint32_t *)dst, sizeof(uint32_t));
+        VERIFY_SUCCESS(result);
     }
-    else
-    {
-        if (boot_settings.sd_image_size != 0)
-        {
-            return dfu_copy_sd((uint32_t *)boot_settings.sd_image_start,
-                               (uint32_t *)SOFTDEVICE_REGION_START,
-                               boot_settings.sd_image_size);
-        }
-    }
-
-    return NRF_SUCCESS;
+    return dfu_sd_img_block_swap((uint32_t *)(src + 2 * block_size),
+                                 (uint32_t *)(dst + 2 * block_size),
+                                 size - 2 * block_size, block_size);
 }
 
+uint32_t dfu_sd_image_swap(void)
+{
+    return process_softdevice_image(false);
+}
+
+uint32_t dfu_sd_image_validate(void)
+{
+    return process_softdevice_image(true);
+}
 
 uint32_t dfu_bl_image_swap(void)
 {
@@ -814,88 +735,20 @@ uint32_t dfu_bl_image_swap(void)
     return NRF_SUCCESS;
 }
 
-
 uint32_t dfu_bl_image_validate(void)
 {
-    bootloader_settings_t bootloader_settings;
-    sd_mbr_command_t      sd_mbr_cmd_1;
-    sd_mbr_command_t      sd_mbr_cmd_2;
+    bootloader_settings_t settings;
+    bootloader_settings_get(&settings);
+    uint32_t const size = settings.bl_image_size;
+    if (size == 0) return NRF_SUCCESS;
 
-    bootloader_settings_get(&bootloader_settings);
-
-    if (bootloader_settings.bl_image_size != 0)
-    {
-        uint32_t bl_image_start_1 = (bootloader_settings.sd_image_size == 0) ?
-                                  DFU_BANK_0_REGION_START :
-                                  bootloader_settings.sd_image_start +
-                                  bootloader_settings.sd_image_size;
-
-        sd_mbr_cmd_1.command             = SD_MBR_COMMAND_COMPARE;
-        sd_mbr_cmd_1.params.compare.ptr1 = (uint32_t *)BOOTLOADER_REGION_START;
-        sd_mbr_cmd_1.params.compare.ptr2 = (uint32_t *)(bl_image_start_1);
-        sd_mbr_cmd_1.params.compare.len  = bootloader_settings.bl_image_size / sizeof(uint32_t);
-
-        uint32_t err_code = sd_mbr_command(&sd_mbr_cmd_1);
-        if (err_code == NRF_SUCCESS)
-            return NRF_SUCCESS;
-
-        uint32_t bl_image_start_2 = (bootloader_settings.sd_image_size == 0) ?
-                                  DFU_BANK_1_REGION_START :
-                                  bootloader_settings.sd_image_start +
-                                  bootloader_settings.sd_image_size;
-
-        sd_mbr_cmd_2.command             = SD_MBR_COMMAND_COMPARE;
-        sd_mbr_cmd_2.params.compare.ptr1 = (uint32_t *)BOOTLOADER_REGION_START;
-        sd_mbr_cmd_2.params.compare.ptr2 = (uint32_t *)(bl_image_start_2);
-        sd_mbr_cmd_2.params.compare.len  = bootloader_settings.bl_image_size / sizeof(uint32_t);
-
-        return sd_mbr_command(&sd_mbr_cmd_2);
+    uint32_t *installed = (uint32_t *)BOOTLOADER_REGION_START;
+    if (settings.sd_image_size != 0) {
+        return dfu_compare_block(installed, (uint32_t *)(settings.sd_image_start + settings.sd_image_size), size);
     }
-    return NRF_SUCCESS;
-}
-
-
-uint32_t dfu_sd_image_validate(void)
-{
-    bootloader_settings_t bootloader_settings;
-    sd_mbr_command_t      sd_mbr_cmd;
-
-    bootloader_settings_get(&bootloader_settings);
-
-    if (bootloader_settings.sd_image_size == 0)
-    {
+    // The staged image may have been installed by either banking layout.
+    if (dfu_compare_block(installed, (uint32_t *)DFU_BANK_0_REGION_START, size) == NRF_SUCCESS) {
         return NRF_SUCCESS;
     }
-
-    if ((SOFTDEVICE_REGION_START + bootloader_settings.sd_image_size) > bootloader_settings.sd_image_start)
-    {
-        uint32_t sd_start        = SOFTDEVICE_REGION_START;
-        uint32_t block_size      = (bootloader_settings.sd_image_start - sd_start) / 2;
-        uint32_t image_end       = bootloader_settings.sd_image_start +
-                                   bootloader_settings.sd_image_size;
-
-        /* ##### FIX START ##### */
-        block_size &= ~(uint32_t)(CODE_PAGE_SIZE - 1);
-        /* ##### FIX END ##### */
-
-        uint32_t img_block_start = bootloader_settings.sd_image_start + 2 * block_size;
-        uint32_t sd_block_start  = sd_start + 2 * block_size;
-
-        if (SD_SIZE_GET(MBR_SIZE) < bootloader_settings.sd_image_size)
-        {
-            return NRF_ERROR_NULL;
-        }
-
-        return dfu_sd_img_block_swap((uint32_t *)img_block_start,
-                                     (uint32_t *)sd_block_start,
-                                     image_end - img_block_start,
-                                     block_size);
-    }
-
-    sd_mbr_cmd.command             = SD_MBR_COMMAND_COMPARE;
-    sd_mbr_cmd.params.compare.ptr1 = (uint32_t *)SOFTDEVICE_REGION_START;
-    sd_mbr_cmd.params.compare.ptr2 = (uint32_t *)bootloader_settings.sd_image_start;
-    sd_mbr_cmd.params.compare.len  = bootloader_settings.sd_image_size / sizeof(uint32_t);
-
-    return sd_mbr_command(&sd_mbr_cmd);
+    return dfu_compare_block(installed, (uint32_t *)DFU_BANK_1_REGION_START, size);
 }

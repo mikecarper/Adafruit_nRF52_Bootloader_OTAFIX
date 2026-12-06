@@ -158,8 +158,9 @@ void tud_mount_cb(void) {
 #endif
 #if CFG_TUD_MSC
   // A configured/remounted USB volume is an explicit boundary between UF2
-  // copies. Do not infer new sessions from ordinary FAT/SCSI traffic.
-  uf2_write_session_reset();
+  // copies. A bus reset can reconfigure without an unmount callback in between.
+  // Finish any acknowledged image before clearing state for the new mount.
+  uf2_write_session_close();
 #endif
   led_state(STATE_USB_MOUNTED);
   bootloader_mark_usb_mounted();

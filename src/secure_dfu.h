@@ -31,7 +31,7 @@ typedef struct {
 } secure_dfu_t;
 
 // Responses contain the standard 0x60/opcode/status header (maximum 15 bytes).
-// The caller must deliver the final successful EXECUTE response before reboot.
+// Final success means the validated application's boot record is durable.
 void   secure_dfu_init(secure_dfu_t *s);
 size_t secure_dfu_control(secure_dfu_t *s, const uint8_t *in, size_t len, uint8_t out[15]);
 size_t secure_dfu_packet(secure_dfu_t *s, const uint8_t *in, size_t len, uint8_t out[15]);
@@ -43,6 +43,7 @@ bool   secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_im
 // and vectors.
 uint32_t secure_dfu_max_image(void);
 uint16_t secure_dfu_fwid(void);
+uint32_t secure_dfu_app_base(void);
 bool     secure_dfu_begin(const secure_dfu_image_t *image);
 bool     secure_dfu_write(const uint32_t *data, uint32_t length);
 bool     secure_dfu_finish(void);

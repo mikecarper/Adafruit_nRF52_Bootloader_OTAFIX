@@ -12,6 +12,7 @@
 #include "crc16.h"
 #include "dfu_image_policy.h"
 #include "bootloader.h"
+#include "usb/uf2/bootloader_image.h"
 #undef DFU_BANK_0_REGION_START
 #undef DFU_IMAGE_MAX_SIZE_FULL
 #define DFU_BANK_0_REGION_START 0x26000u
@@ -31,10 +32,18 @@ static uint8_t *dfu_page_erased;
 static uint32_t dfu_image_page_count, dfu_base_address;
 static unsigned erases, stores, callbacks;
 static uint32_t last_packet;
+static uint8_t *last_data;
 static bool init_accepted;
 static pstorage_module_param_t storage;
 static pstorage_handle_t *pending_clear;
 static bool bluetooth = true;
+static uint8_t installed[CODE_PAGE_SIZE * 2];
+static struct {
+    pstorage_handle_t *handle;
+    uint8_t *data;
+    uint32_t length, offset;
+} queued[3];
+static unsigned queued_count;
 static bool is_ota(void) { return bluetooth; }
 static uint32_t pstorage_register(pstorage_module_param_t *p, pstorage_handle_t *h) {
     (void)h; storage = *p; return NRF_SUCCESS;
@@ -44,8 +53,20 @@ static uint32_t pstorage_clear(pstorage_handle_t *h, uint32_t size) {
     ++erases; pending_clear = h; return NRF_SUCCESS;
 }
 static uint32_t pstorage_store(pstorage_handle_t *h, uint8_t *data, uint32_t length, uint32_t offset) {
-    assert(erases == 1 && pending_clear == NULL && offset == 0 && length == 8);
-    ++stores; storage.cb(h, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, data, length); return NRF_SUCCESS;
+    assert(erases >= 1 && !pending_clear && queued_count < 3 && length + offset <= sizeof(installed));
+    queued[queued_count].handle = h;
+    queued[queued_count].data = data;
+    queued[queued_count].offset = offset;
+    queued[queued_count++].length = length;
+    ++stores;
+    return NRF_SUCCESS;
+}
+static void complete_stores(void) {
+    for (unsigned i = 0; i < queued_count; ++i) {
+        memcpy(installed + queued[i].offset, queued[i].data, queued[i].length);
+        storage.cb(queued[i].handle, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, queued[i].data, queued[i].length);
+    }
+    queued_count = 0;
 }
 void bootloader_dfu_activity_mark(void) {}
 void bootloader_dfu_update_process(dfu_update_status_t const *update) {
@@ -57,32 +78,87 @@ uint32_t dfu_start_packet_validate(dfu_start_packet_t const *start, uint32_t *si
 }
 /* Unused by signature verification. */
 int default_CSPRNG(uint8_t *data, unsigned size) { (void)data; (void)size; abort(); }
-uint32_t proc_soc(void) { abort(); }
+static void complete_erase(void);
+uint32_t proc_soc(void) { complete_erase(); return NRF_SUCCESS; }
+static uint32_t board_millis(void) { return 0; }
+static void otafix_system_reset(void) { abort(); }
 static void flash_nrf5x_erase(uint32_t addr, uint32_t len) {
-    assert(!bluetooth && init_accepted && addr == DFU_BANK_0_REGION_START && len == 8);
+    assert(!bluetooth && init_accepted && len > 0 && len <= CODE_PAGE_SIZE);
+    assert(addr >= DFU_BANK_0_REGION_START && addr - DFU_BANK_0_REGION_START <= CODE_PAGE_SIZE);
+    memset(installed + (addr - DFU_BANK_0_REGION_START), 0xff, CODE_PAGE_SIZE);
     ++erases;
 }
-static void flash_nrf5x_write(uint32_t a, void *p, uint32_t n, bool flush) {
-    assert(!bluetooth && erases == 1 && a == DFU_BANK_0_REGION_START && p && n == 8 && !flush);
+static void flash_nrf5x_write_erased(uint32_t a, const void *p, uint32_t n) {
+    assert(!bluetooth && erases && n + a - DFU_BANK_0_REGION_START <= sizeof(installed));
+    uint8_t *dst = installed + (a - DFU_BANK_0_REGION_START);
+    for (unsigned i = 0; i < n; ++i) assert(dst[i] == 0xff);
+    memcpy(dst, p, n);
     ++stores;
 }
-static void flash_nrf5x_flush(bool force) { assert(!bluetooth && stores == 1 && !force); }
 
 @BANK@
 
 static void complete_erase(void) {
     assert(pending_clear != NULL);
     pstorage_handle_t *h = pending_clear;
+    memset(installed, 0xff, CODE_PAGE_SIZE);
     pending_clear = NULL; storage.cb(h, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
 }
 static void callback(uint32_t type, uint32_t result, uint8_t *data) {
     assert(result == NRF_SUCCESS);
     assert((type == DATA_PACKET) == (data != NULL));
-    ++callbacks; last_packet = type;
+    ++callbacks; last_packet = type; last_data = data;
+}
+static void check_first_page(bool use_ble, bool invalid_vectors) {
+    uint32_t image[(CODE_PAGE_SIZE + 28) / 4], fragment[60];
+    uint8_t *bytes = (uint8_t *)image;
+    for (unsigned i = 0; i < sizeof(image); ++i) bytes[i] = (uint8_t)i;
+    image[0] = invalid_vectors ? 0 : 0x20004000;
+    image[1] = 0x26005;
+    bluetooth = use_ble;
+    erases = stores = callbacks = 0;
+    memset(installed, 0x66, sizeof(installed));
+    assert(dfu_init() == NRF_SUCCESS);
+    dfu_register_callback(callback);
+    dfu_start_packet_t app = {.dfu_update_mode = DFU_UPDATE_APP, .app_image_size = sizeof(image)};
+    dfu_update_packet_t start = {.packet_type = START_PACKET, .params.start_packet = &app};
+    assert(dfu_start_pkt_handle(&start) == NRF_SUCCESS);
+    const uint8_t init[] = {@LARGE_INIT@};
+    assert(dfu_init_bytes_handle(init, sizeof(init)) == NRF_SUCCESS);
+    assert(dfu_init_pkt_complete() == NRF_SUCCESS);
+    dfu_update_packet_t packet = {.packet_type = DATA_PACKET, .params.data_packet = {
+        .p_data_packet = fragment }};
+    unsigned offset = 0;
+    while (offset < CODE_PAGE_SIZE - 4) {
+        unsigned n = MIN(sizeof(fragment), CODE_PAGE_SIZE - 4 - offset);
+        memcpy(fragment, bytes + offset, n);
+        packet.params.data_packet.packet_length = n / 4;
+        unsigned previous = callbacks;
+        assert(dfu_data_pkt_handle(&packet) == NRF_ERROR_INVALID_LENGTH);
+        assert(callbacks == previous + 1 && last_data == (uint8_t *)fragment);
+        offset += n;
+        memset(fragment, 0xa5, sizeof(fragment)); // sender immediately reuses accepted buffers
+        assert(erases == 0 && stores == 0 && installed[0] == 0x66);
+    }
+    memcpy(fragment, bytes + offset, sizeof(image) - offset);
+    packet.params.data_packet.packet_length = (sizeof(image) - offset) / 4;
+    if (invalid_vectors) {
+        assert(dfu_data_pkt_handle(&packet) == NRF_ERROR_INVALID_DATA);
+        assert(!erases && !stores && installed[0] == 0x66);
+        return;
+    }
+    unsigned previous = callbacks;
+    assert(dfu_data_pkt_handle(&packet) == NRF_SUCCESS);
+    if (use_ble) {
+        assert(callbacks == previous && stores == 2);
+        complete_stores();
+    }
+    assert(callbacks == previous + 1 && last_data == (uint8_t *)fragment);
+    assert(memcmp(installed, image, sizeof(image)) == 0);
 }
 int main(void) {
     uint8_t digest[32] = {7};
-    uint32_t words[2] = {1, 2};
+    uint32_t words[2] = {0x20004000, 0x26005};
     dfu_update_packet_t data = {.packet_type = DATA_PACKET, .params.data_packet = {
         .p_data_packet = words, .packet_length = 2}};
     dfu_start_packet_t app = {.dfu_update_mode = DFU_UPDATE_APP, .app_image_size = sizeof(words)};
@@ -95,6 +171,7 @@ int main(void) {
     assert(dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
     complete_erase();
     assert(callbacks == 1 && dfu_data_pkt_handle(&data) == NRF_SUCCESS && stores == 1);
+    complete_stores();
     assert(callbacks == 2 && last_packet == DATA_PACKET);
 
     /* In that very same image, Legacy START alone has no authority to erase.
@@ -130,11 +207,11 @@ int main(void) {
     assert(dfu_init_bytes_handle(wire + 7, 20) == NRF_SUCCESS);
     assert(dfu_init_bytes_handle(wire + 27, sizeof(signed_init) - 27) == NRF_SUCCESS);
     assert(dfu_init_pkt_complete() == NRF_SUCCESS);
-    assert(erases == 1 && callbacks == 1 && dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
-    complete_erase();
+    assert(erases == 0);
     assert(callbacks == 2 && last_packet == INIT_PACKET);
-    assert(dfu_data_pkt_handle(&data) == NRF_SUCCESS && callbacks == 3 && stores == 1);
-    assert(last_packet == DATA_PACKET);
+    assert(dfu_data_pkt_handle(&data) == NRF_SUCCESS && callbacks == 2 && erases == 1 && stores == 1);
+    complete_stores();
+    assert(callbacks == 3 && last_packet == DATA_PACKET && last_data == (uint8_t *)words);
     uint16_t crc;
     assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_SUCCESS);
     assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words) - 4, &crc) == NRF_ERROR_INVALID_DATA);
@@ -155,9 +232,9 @@ int main(void) {
     init.params.data_packet.packet_length = 4;
     init_accepted = true;
     assert(dfu_init_pkt_handle(&init) == NRF_SUCCESS && dfu_init_pkt_complete() == NRF_SUCCESS);
-    assert(erases == 1 && dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
-    complete_erase();
+    assert(erases == 0);
     assert(last_packet == INIT_PACKET && dfu_data_pkt_handle(&data) == NRF_SUCCESS && stores == 1);
+    complete_stores();
     assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_SUCCESS && crc == expected_crc);
     words[0] ^= 1;
     assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_ERROR_INVALID_DATA);
@@ -200,8 +277,12 @@ int main(void) {
         }
 #endif
         init_accepted = true;
-        assert(dfu_init_pkt_complete() == NRF_SUCCESS && erases == 1 && last_packet == INIT_PACKET);
+        assert(dfu_init_pkt_complete() == NRF_SUCCESS && erases == 0 && last_packet == INIT_PACKET);
         assert(dfu_data_pkt_handle(&data) == NRF_SUCCESS && stores == 1 && last_packet == DATA_PACKET);
         assert(dfu_init_postvalidate((uint8_t *)words, sizeof(words), &crc) == NRF_SUCCESS);
+    }
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        check_first_page(mode, true);
+        check_first_page(mode, false);
     }
 }

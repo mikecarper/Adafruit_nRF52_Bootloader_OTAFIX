@@ -54,10 +54,9 @@ static struct { uint32_t GPREGRET, RESETREAS; } power;
 static uint32_t dbl_reset_word;
 static uint32_t *dbl_reset_mem = &dbl_reset_word;
 static bool _ota_dfu, _sd_inited, single_tap, host_mounts = true;
-static bool application_valid = true, rollback_pending;
+static bool application_valid = true, rollback_pending, copy_needs_recovery;
 static unsigned insert_watch;
 void usb_wait_watch_insert(bool after_probe) {
-  if (application_valid) abort();
   insert_watch = after_probe ? 2 : 1;
 }
 #if defined(MOTA_ROLLBACK_ENABLED)
@@ -118,7 +117,8 @@ static void bootloader_dfu_start(bool ota, uint32_t timeout, bool cancel) {
         harness += function(main, "static void check_dfu_mode(void) {") + "\n"
         harness += r'''
 int main(int argc, char **argv) {
-  if (argc != 13) return 2;
+  if (argc != 14) return 2;
+  copy_needs_recovery = atoi(argv[13]);
   if (atoi(argv[12])) memcpy(superblocks + 180, "MCULOCK1", 8);
   held_until = strtoul(argv[1], NULL, 0);
   power.GPREGRET = strtoul(argv[2], NULL, 0);
@@ -169,14 +169,23 @@ int main(int argc, char **argv) {
     def run_entry(self, held_ms=0, magic=0, host=True, release=False,
                   single_tap=False, double_reset=False, second_held=False,
                   board="t1000_e", repress=False, valid_app=True, rollback=False,
-                  pin_reset=False, locked=False):
+                  pin_reset=False, locked=False, failed_copy=False):
         output = subprocess.check_output([str(self.binaries[board]), str(held_ms), str(magic),
                                           str(int(host)), str(int(release)),
                                           str(int(single_tap)), str(int(double_reset)),
                                           str(int(second_held)), str(int(repress)),
                                           str(int(valid_app)), str(int(rollback)),
-                                          str(int(pin_reset)), str(int(locked))])
+                                          str(int(pin_reset)), str(int(locked)), str(int(failed_copy))])
         return json.loads(output)
+
+    def test_failed_copy_enters_recovery_even_with_valid_old_vectors_or_skip_hint(self):
+        for board in ("t1000_e", "pca10056", "meshtracker_x1", "rak_recovery"):
+            for magic in (0, 0x6d, 0x6e):
+                with self.subTest(board=board, magic=magic):
+                    state = self.run_entry(board=board, magic=magic, host=False,
+                                           rollback=True, failed_copy=True)
+                    self.assertGreater(state["dfu_calls"], 0)
+                    self.assertTrue(state["ota"])
 
     def test_electrical_contract_and_idle_boot(self):
         state = self.run_entry()
@@ -346,7 +355,7 @@ int main(int argc, char **argv) {
         manual = self.run_entry(board="rak_recovery", magic=0xaa, double_reset=True)
         self.assertEqual((manual["usb_calls"], manual["ble_calls"], manual["ota"]), (1, 0, 0))
 
-    def test_only_missing_app_on_unlocked_ble_watches_for_new_usb(self):
+    def test_unlocked_ble_arms_watcher_for_recovery_after_a_later_failure(self):
         for board in ("t1000_e", "meshtracker_x1", "rak_recovery"):
             with self.subTest(board=board):
                 # The internal hotplug marker must override boards that normally
@@ -356,7 +365,7 @@ int main(int argc, char **argv) {
                 host = self.run_entry(board=board, valid_app=False, host=True, magic=0xaa)
                 self.assertEqual((host["usb_calls"], host["ota"], host["cancel"], host["insert_watch"]), (1, 0, 1, 0))
                 self.assertEqual(self.run_entry(board=board, valid_app=False, magic=0xa8)["insert_watch"], 1)
-                self.assertEqual(self.run_entry(board=board, valid_app=True, magic=0xa8)["insert_watch"], 0)
+                self.assertEqual(self.run_entry(board=board, valid_app=True, magic=0xa8)["insert_watch"], 1)
 
 
 if __name__ == "__main__":

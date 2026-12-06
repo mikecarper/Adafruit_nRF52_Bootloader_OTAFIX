@@ -35,7 +35,7 @@ class SecureDfuUploaderTest(unittest.TestCase):
                 # A final receipt can be queued but lost: never deliver it here.
                 board.control(b'\x04', deliver=end < size)
         board.lib.test_ble_connection(False)
-        self.assertEqual(board.lib.test_ble_activations(), 0)
+        self.assertEqual(board.lib.test_ble_activations(), int(executed and offset == size))
         resumed_bytes = []
         controls = []
         final_attempts = []
@@ -135,7 +135,7 @@ class SecureDfuUploaderTest(unittest.TestCase):
                 if (characteristic == uploader.DATA and fault == 'after_last_packet' and
                         offset + sum(map(len, resumed_bytes)) == size):
                     self.drop_link()
-                if board.lib.test_ble_activations():
+                if board.lib.test_ble_transport_closes():
                     if fault != 'missing_final_disconnect':
                         self.drop_link()
                 if final_execute and fault in ('ack_then_write_error', 'malformed_and_write_error'):
@@ -194,8 +194,7 @@ class SecureDfuUploaderTest(unittest.TestCase):
                                             'hung_final_write', 'reject_final_execute', 'reject_and_write_error')
             self.assertEqual(board.lib.test_ble_completed(), executed_at_end)
             self.assertEqual(board.lib.test_ble_finishes(), int(executed_at_end))
-            if fault not in ('malformed_final_receipt', 'missing_final_disconnect', 'malformed_and_write_error'):
-                self.assertEqual(board.lib.test_ble_activations(), 0)
+            self.assertEqual(board.lib.test_ble_activations(), int(executed_at_end))
             # For a missed EXECUTE or lost receipt the same session can recover
             # by repeating just COMMAND/DATA selection and DATA EXECUTE.
             if fault in ('after_last_packet', 'before_final_execute', 'lost_final_receipt',

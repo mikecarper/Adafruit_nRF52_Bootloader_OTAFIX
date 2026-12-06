@@ -40,6 +40,9 @@ typedef void (*dfu_callback_t)(uint32_t packet, uint32_t  result, uint8_t * p_da
  */
 uint32_t dfu_init(void);
 bool dfu_bank_is_idle(void);
+#ifdef DUALBANK_FW
+uint32_t dfu_copy_staged_application(uint32_t size, uint16_t crc);
+#endif
 
 /**@brief Function for registering a callback listener for \ref dfu_data_pkt_handle callbacks.
  *

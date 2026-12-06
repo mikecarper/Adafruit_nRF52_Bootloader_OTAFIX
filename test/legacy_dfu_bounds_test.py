@@ -64,44 +64,53 @@ def require_start_bounds(path: Path) -> None:
     if not (init_word_bound < init_multiply and init_remaining < init_copy):
         raise AssertionError(f"{path.name} does not bound INIT arithmetic before copying")
 
-    callback = function_source(source, "static void pstorage_callback_handler(")
-    signed_callback = callback.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT")
-    data_ready = callback.index("m_dfu_state = DFU_STATE_RX_DATA_PKT", signed_callback)
-    init_notify = callback.index("m_data_pkt_cb(INIT_PACKET", data_ready)
-    unsigned_callback = callback.index("#else", init_notify)
-    if not signed_callback < data_ready < init_notify < unsigned_callback:
-        raise AssertionError(
-            f"{path.name} does not finish every signed preparation as INIT"
-        )
+    if single_bank:
+        ready = start.index("m_waiting_for_first_page = !secure_command")
+        assert ready < start.index("m_dfu_state = DFU_STATE_RDY", ready) < start.index("m_functions.prepare(m_image_size)")
+        complete = function_source(source, "uint32_t dfu_init_pkt_complete(")
+        assert complete.index("dfu_init_prevalidate") < complete.index("m_dfu_state = DFU_STATE_RX_DATA_PKT")
+        assert "m_functions.prepare" not in complete
+        assert data.index("bootloader_image_vectors_valid") < data.index("m_functions.prepare")
+    else:
+        callback = function_source(source, "static void pstorage_callback_handler(")
+        signed_callback = callback.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT")
+        data_ready = callback.index("m_dfu_state = DFU_STATE_RX_DATA_PKT", signed_callback)
+        init_notify = callback.index("m_data_pkt_cb(INIT_PACKET", data_ready)
+        unsigned_callback = callback.index("#else", init_notify)
+        if not signed_callback < data_ready < init_notify < unsigned_callback:
+            raise AssertionError(
+                f"{path.name} does not finish every signed preparation as INIT"
+            )
 
-    signed_start = start.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT", assigned)
-    ready_without_erase = start.index("m_dfu_state = DFU_STATE_RDY", signed_start)
-    start_notify = start.index("m_data_pkt_cb(START_PACKET", ready_without_erase)
-    unsigned_branch = start.index("#endif" if single_bank else "#else", start_notify)
-    start_prepare = start.index("m_functions.prepare(m_image_size)", unsigned_branch)
-    if not (
-        signed_start
-        < ready_without_erase
-        < start_notify
-        < unsigned_branch
-        < start_prepare
-    ):
-        raise AssertionError(f"{path.name} erases for an unauthenticated signed START")
+        signed_start = start.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT", assigned)
+        ready_without_erase = start.index("m_dfu_state = DFU_STATE_RDY", signed_start)
+        start_notify = start.index("m_data_pkt_cb(START_PACKET", ready_without_erase)
+        unsigned_branch = start.index("#endif" if single_bank else "#else", start_notify)
+        prepare = "m_functions.prepare(m_image_size)" if single_bank else "prepare_selected_bank(m_image_size)"
+        start_prepare = start.index(prepare, unsigned_branch)
+        if not (
+            signed_start
+            < ready_without_erase
+            < start_notify
+            < unsigned_branch
+            < start_prepare
+        ):
+            raise AssertionError(f"{path.name} erases for an unauthenticated signed START")
 
-    complete = function_source(source, "uint32_t dfu_init_pkt_complete(")
-    prevalidate = complete.index("dfu_init_prevalidate")
-    signed_branch = complete.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT", prevalidate)
-    authenticated_prepare = complete.index("m_functions.prepare(m_image_size)", signed_branch)
-    unsigned_branch = complete.index("#else", authenticated_prepare)
-    data_ready = complete.index("m_dfu_state = DFU_STATE_RX_DATA_PKT", unsigned_branch)
-    if not (
-        prevalidate
-        < signed_branch
-        < authenticated_prepare
-        < unsigned_branch
-        < data_ready
-    ):
-        raise AssertionError(f"{path.name} does not defer signed flash preparation until INIT")
+        complete = function_source(source, "uint32_t dfu_init_pkt_complete(")
+        prevalidate = complete.index("dfu_init_prevalidate")
+        signed_branch = complete.index("#ifdef DFU_ACCEPT_SIGNED_FORMAT", prevalidate)
+        authenticated_prepare = complete.index(prepare, signed_branch)
+        unsigned_branch = complete.index("#else", authenticated_prepare)
+        data_ready = complete.index("m_dfu_state = DFU_STATE_RX_DATA_PKT", unsigned_branch)
+        if not (
+            prevalidate
+            < signed_branch
+            < authenticated_prepare
+            < unsigned_branch
+            < data_ready
+        ):
+            raise AssertionError(f"{path.name} does not defer signed flash preparation until INIT")
 
     validate = function_source(source, "uint32_t dfu_image_validate(")
     integrity = validate.index("dfu_init_postvalidate")

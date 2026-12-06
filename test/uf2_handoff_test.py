@@ -140,7 +140,7 @@ def source_guards() -> None:
         scsi_complete.index("if (_app_completion_after_eject")
     ]
     if "take_pending_app_completion" in sync_complete or "complete_app_update" in sync_complete:
-        raise AssertionError("SYNCHRONIZE CACHE CSW must only restart the idle interval")
+        raise AssertionError("SYNCHRONIZE CACHE must not force completion before the write grace expires")
 
     init = USB_SOURCE.index("void usb_init(")
     session_init = USB_SOURCE.index("uf2_write_session_reset();", init)

@@ -19,6 +19,7 @@ PLATFORM = r'''
 #include <stdint.h>
 #include <stddef.h>
 #define NRF_USBD 1
+#define CFG_TUD_MSC 1
 #define NRF_MODULE_ENABLED(module) 1
 enum { NRF_SUCCESS, NRF_ERROR_NO_MEM, NRF_ERROR_BUSY, NRF_ERROR_INVALID_STATE,
        NRF_ERROR_INVALID_ADDR, NRF_ERROR_NULL, NRF_ERROR_INTERNAL, NRF_ERROR_DATA_SIZE };
@@ -50,6 +51,7 @@ static inline void uint16_encode(uint16_t v, uint8_t *p) { p[0] = v; p[1] = v >>
 unsigned tud_cdc_available(void);
 int32_t tud_cdc_read_char(void);
 bool tud_cdc_write_char(char byte);
+void tud_cdc_read_flush(void);
 '''
 
 
@@ -60,12 +62,15 @@ class HciDfuWireTests(unittest.TestCase):
             (d / "sdk_common.h").write_text(PLATFORM)
             for header in ("app_uart.h", "nrf_error.h", "app_timer.h", "app_error.h", "tusb.h"):
                 (d / header).write_text('#include "sdk_common.h"\n')
-            for receive_only in (False, True):
-                with self.subTest(receive_only=receive_only):
+            (d / "dfu_types.h").write_text("#define DATA_PACKET 4\n")
+            for receive_only, uart_pacing in ((False, False), (True, False), (False, True)):
+                with self.subTest(receive_only=receive_only, uart_pacing=uart_pacing):
                     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-                             "-I", str(d), "-I", str(LIB / "hci"), "-I", str(LIB / "crc16")]
+                             "-I", str(d), "-I", str(ROOT / "src"), "-I", str(LIB / "hci"), "-I", str(LIB / "crc16")]
                     if receive_only:
                         flags += ["-DHCI_DFU_RECEIVE_ONLY=1"]
+                    if uart_pacing:
+                        flags += ["-DNRF52832_XXAA"]
                     out = d / ("wire.exe" if os.name == "nt" else "wire")
                     subprocess.run([CC, *flags, str(ROOT / "test/fixtures/hci_dfu_wire.c"),
                                     *(str(LIB / "hci" / source) for source in

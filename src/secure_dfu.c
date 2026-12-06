@@ -1,6 +1,7 @@
 #include "secure_dfu.h"
 #include "crc32.h"
 #include "dfu_signature.h"
+#include "usb/uf2/bootloader_image.h"
 #include <string.h>
 
 enum {
@@ -289,6 +290,10 @@ __attribute__((noinline)) static uint8_t execute(secure_dfu_t *s) {
   // The first complete DATA object is already in RAM. Wait until this
   // EXECUTE to erase anything, so a lost link during setup or receipt leaves
   // the existing app bootable. A smaller image fits entirely in one object.
+  if (s->committed == 0 && !bootloader_image_vectors_valid((const uint8_t *)s->data, s->object_size,
+                                                            secure_dfu_app_base(), s->image.size)) {
+    return BAD_OBJECT;
+  }
   if ((s->committed == 0 && !secure_dfu_begin(&s->image)) ||
       !secure_dfu_write(s->data, s->object_size)) {
     s->failed = true;
@@ -301,7 +306,11 @@ __attribute__((noinline)) static uint8_t execute(secure_dfu_t *s) {
   s->executed      = true;
   if (s->committed == s->image.size) {
     if (!secure_dfu_finish()) {
-      s->failed = true;
+      // Every write has drained. Start a fresh command after a bad image.
+      // Retain Secure ownership of the single bank until a replacement starts.
+      uint32_t command_size = s->command_size;
+      secure_dfu_init(s);
+      s->command_size = command_size;
       return BAD_OBJECT;
     }
     s->completed = true;

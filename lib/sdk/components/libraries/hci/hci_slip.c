@@ -47,6 +47,9 @@
 // nRF has native usb peripheral
 #ifdef NRF_USBD
 #include "tusb.h"
+#if CFG_TUD_MSC
+#include "usb/dfu_write_owner.h"
+#endif
 #endif
 
 #define APP_SLIP_END        0xC0                            /**< SLIP code for identifying the beginning and end of a packet frame.. */
@@ -360,6 +363,16 @@ static uint32_t slip_uart_open(void)
 
 void hci_slip_process_pending_rx(void)
 {
+#if CFG_TUD_MSC
+  if (uf2_file_write_active())
+  {
+    // Dropping the frame before decoding also withholds its serial ACK.
+    tud_cdc_read_flush();
+    m_rx_received_count = 0;
+    handle_rx_byte = handle_rx_byte_wait_start;
+    return;
+  }
+#endif
   while ( tud_cdc_available() && !rx_buffer_overflowed() )
   {
     int32_t ch = tud_cdc_read_char();

@@ -22,6 +22,7 @@
 #include "app_timer.h"
 #include "app_scheduler.h"
 #include "boards.h"
+#include "usb/dfu_write_owner.h"
 
 #define MAX_BUFFERS          4u                                                      /**< Maximum number of buffers that can be received queued without being consumed. */
 
@@ -72,6 +73,13 @@ typedef struct
 } dfu_data_queue_t;
 
 static dfu_data_queue_t      m_data_queue;                                           /**< Received-data packet queue. */
+static bool m_serial_started;
+
+bool dfu_serial_write_active(void)
+{
+    // USB can deliver another interface's data before the scheduled START runs.
+    return m_serial_started || !DATA_QUEUE_EMPTY();
+}
 
 /**@brief Initializes an element of the data buffer queue.
  *
@@ -212,7 +220,10 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                     case START_PACKET:
                         packet->params.start_packet =
                             (dfu_start_packet_t*)packet->params.data_packet.p_data_packet;
-                        (void)dfu_start_pkt_handle(packet);
+                        if (dfu_start_pkt_handle(packet) == NRF_SUCCESS)
+                        {
+                            m_serial_started = true;
+                        }
                         break;
 
                     case INIT_PACKET:
@@ -317,6 +328,7 @@ uint32_t dfu_transport_serial_update_start(void)
 
     // Initialize data buffer queue.
     data_queue_init();
+    m_serial_started = false;
 
     dfu_register_callback(dfu_cb_handler);
 
@@ -344,6 +356,7 @@ uint32_t dfu_transport_serial_close(void)
 {
     // Remove all buffered packets.
     data_queue_flush();
+    m_serial_started = false;
 
     return hci_transport_close();
 }

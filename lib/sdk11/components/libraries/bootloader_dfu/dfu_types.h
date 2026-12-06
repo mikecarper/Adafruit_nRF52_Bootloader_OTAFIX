@@ -187,6 +187,9 @@ typedef struct
     uint32_t                 app_size;                                                                  /**< Size of the recieved Application. */
     uint32_t                 sd_image_start;                                                            /**< Location in flash where the received SoftDevice image is stored. */
     bool                     restart_into_bootloader;                                                   /**< If the chip must be reset and must reenter bootloader mode. */
+#ifdef DUALBANK_FW
+    bool                     app_staged;                 /**< Validated application is in bank 1 and must be installed after reset. */
+#endif
 } dfu_update_status_t;
 
 /**@brief Update complete handler type. */

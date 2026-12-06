@@ -152,6 +152,7 @@ bool is_ota(void) {
   return _ota_dfu;
 }
 
+static bool copy_needs_recovery;
 static void __attribute__((noinline)) check_dfu_mode(void);
 
 #if defined(MOTA_RAK_SD_STORE)
@@ -225,18 +226,16 @@ int main(void) {
 #endif
     led_state(STATE_WRITING_STARTED);
 
-    bootloader_dfu_sd_update_continue();
-    bootloader_dfu_sd_update_finalize();
-
-    led_state(STATE_WRITING_FINISHED);
-
-    // COPY_BL/COPY_SD resumes execution in the replacement image before all
-    // MBR/SoftDevice peripheral state is clean for direct NVMC or USB access.
-    // Finalization clears the pending bank state. Clear the stale BLE transport
-    // request left by reset_callback() before resetting, or the replacement
-    // bootloader re-enters BLE DFU instead of launching the application.
-    NRF_POWER->GPREGRET = 0;
-    otafix_system_reset();
+    if (bootloader_dfu_sd_update_continue() == NRF_SUCCESS &&
+        bootloader_dfu_sd_update_finalize() == NRF_SUCCESS) {
+      led_state(STATE_WRITING_FINISHED);
+      // Boot the replacement with clean peripherals and no stale entry hint.
+      NRF_POWER->GPREGRET = 0;
+      otafix_system_reset();
+    }
+    // Keep the staging record, but offer a fresh recovery session immediately
+    // when the flash copy fails. A new transfer supersedes the staged image.
+    copy_needs_recovery = true;
   }
 
   // Check all inputs and enter DFU if needed
@@ -339,7 +338,7 @@ int main(void) {
 
 static void check_dfu_mode(void) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
-  bool const valid_app = bootloader_app_is_valid();
+  bool const valid_app = !copy_needs_recovery && bootloader_app_is_valid();
   if (gpregret == DFU_MAGIC_IDLE_APP) {
     NRF_POWER->GPREGRET = gpregret = 0;
     if (valid_app) return;
@@ -364,7 +363,7 @@ static void check_dfu_mode(void) {
   // Serial only mode
   bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
   bool const uf2_dfu         = (gpregret == DFU_MAGIC_UF2_RESET) || ble_usb;
-  bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP);
+  bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP) && valid_app;
 
   bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
   bool const double_reset = ((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin;
@@ -374,7 +373,7 @@ static void check_dfu_mode(void) {
                    (((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin);
 
   // Clear GPREGRET if it is our values
-  if ((dfu_start || dfu_skip)
+  if ((dfu_start || gpregret == DFU_MAGIC_SKIP)
 #if defined(MOTA_RAK_SD_STORE)
       && !dfu_ble_recovery_magic(gpregret)
 #endif
@@ -455,7 +454,7 @@ static void check_dfu_mode(void) {
 #if defined(MOTA_ROLLBACK_ENABLED)
   // Manual transport requests, buttons and reset taps take precedence.
   // A pending rollback supersedes only the automatic DFU fallback.
-  bool const rollback_first = !dfu_start && !(reason_reset_pin && app_single_tap) &&
+  bool const rollback_first = !copy_needs_recovery && !dfu_start && !(reason_reset_pin && app_single_tap) &&
                               ota_rollback_pending();
 #else
   bool const rollback_first = false;
@@ -588,7 +587,7 @@ static void check_dfu_mode(void) {
       }
 #endif
 #ifdef NRF_USBD
-      if (!valid_app && !wired_locked) usb_wait_watch_insert(probe_usb);
+      if (!wired_locked) usb_wait_watch_insert(probe_usb);
 #endif
       if (!_sd_inited) mbr_init_sd();
       _sd_inited = true;
@@ -627,7 +626,7 @@ static void check_dfu_mode(void) {
 void dfu_poll_usb_hotplug(void) {
   // A connected phone owns the transport, including a Secure DFU object
   // held for reconnect. A cable inserted during that time needs a fresh edge.
-  if (!usb_wait_inserted() || !dfu_transport_ble_release_for_usb()) return;
+  if (!usb_wait_inserted() || !dfu_transport_ble_release_for_usb(copy_needs_recovery)) return;
   // Start the normal bounded USB probe from a clean reset. Only a configured
   // host keeps USB recovery active. Power alone falls back to BLE.
   disable_softdevice();

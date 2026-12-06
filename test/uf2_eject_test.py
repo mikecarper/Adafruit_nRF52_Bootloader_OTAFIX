@@ -29,6 +29,7 @@ class Uf2EjectTests(unittest.TestCase):
 #include <string.h>
 #include "dfu_entry.h"
 #include "dfu_timeout.h"
+#include "usb/dfu_write_owner.h"
 #define DUAL_BLE_DFU 1
 #define CFG_TUD_MSC 1
 #define TU_ASSERT(condition, result) do { if (!(condition)) return (result); } while (0)
@@ -58,6 +59,7 @@ static void bootloader_dfu_update_process(dfu_update_status_t const *event) {
 static void otafix_watchdog_feed(void) {}
 static void pstorage_process(void) {}
 static void dfu_transport_ble_poll(void) {}
+static bool secure_dfu_ble_waiting_for_receipt(void) { return false; }
 static void app_sched_execute(void) {
   // Return from the real wait loop after a single foreground pass.
   if (++passes == 2) m_update_status = BOOTLOADER_SYS_RESET;
@@ -290,6 +292,7 @@ int main(void) {
 
     def test_real_callbacks_eject_on_both_boards(self):
         source = (ROOT / "src/usb/msc_uf2.c").read_text()
+        usb = (ROOT / "src/usb/usb.c").read_text()
         harness = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -297,10 +300,26 @@ int main(void) {
 #include <string.h>
 #include BOARD_HEADER
 #include "usb/uf2/uf2_transfer_state.h"
-typedef struct { uint8_t updateKind; bool aborted, appValidated; } WriteState;
+typedef struct { uint8_t updateKind; bool aborted, appValidated; unsigned numWritten, numBlocks; } WriteState;
 enum { UF2_UPDATE_KIND_BOOTLOADER = 2, DFU_RESET = 4,
        SCSI_CMD_START_STOP_UNIT = 0x1b };
+#define CFG_TUD_MSC 1
+#define PRINTF(...) ((void)0)
+#define PRINT_HEX(...) ((void)0)
+enum { STATE_USB_MOUNTED, STATE_WRITING_STARTED, STATE_WRITING_FINISHED, SD_MBR_COMMAND_COPY_BL };
+static uint32_t current[2], staged[2];
+#define BOOTLOADER_ADDR_NEW_RECEIVED staged
+#define BOOTLOADER_ADDR_START current
+#define DFU_BL_IMAGE_MAX_SIZE sizeof(staged)
+typedef struct {
+  unsigned command;
+  struct { struct { uint32_t *bl_src; unsigned bl_len; } copy_bl; } params;
+} sd_mbr_command_t;
+static void sd_mbr_command(sd_mbr_command_t *command) { (void)command; assert(0); }
+static void bootloader_mark_usb_mounted(void) {}
+static void led_state(unsigned state) { (void)state; }
 typedef struct { int status_code; bool restart_into_bootloader; } dfu_update_status_t;
+static void bootloader_dfu_update_process(dfu_update_status_t const *status) { (void)status; assert(0); }
 static unsigned exits, completions, discards;
 static unsigned partial_ejects;
 static void flash_nrf5x_discard(void) { discards++; }
@@ -323,6 +342,8 @@ static void complete_app_update(void) {
             "static void defer_app_completion(void)",
             "void uf2_write_session_reset(void)",
             "void uf2_write_session_close(void)",
+            "bool uf2_file_write_active(void)",
+            "void tud_msc_write10_complete_cb(uint8_t lun)",
             "__attribute__((noinline)) static void finish_msc_command(void)",
             "void tud_msc_command_begin_cb(uint8_t lun, uint8_t const scsi_cmd[16])",
             "void tud_msc_command_complete_cb(uint8_t lun, uint8_t const scsi_cmd[16])",
@@ -331,11 +352,13 @@ static void complete_app_update(void) {
             "bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, bool load_eject)",
         ):
             harness += function(source, signature) + "\n"
+        harness += function(usb, "void tud_mount_cb(void)") + "\n"
         harness += r'''
 static uint8_t const eject[16] = {SCSI_CMD_START_STOP_UNIT};
 static uint8_t const sync_cache[16] = {0x35};
 static void reset_state(void) {
   uf2_write_session_reset();
+  _app_completion_last_activity = now;
   exits = completions = discards = partial_ejects = 0;
 }
 int main(void) {
@@ -344,15 +367,15 @@ int main(void) {
   _wr_state.appValidated = true;
   _app_completion_pending = true;
   _app_msc_command_active = true;
-  _app_completion_last_activity = 0;
+  _app_completion_last_activity = now - 500;
   tud_msc_command_complete_cb(0, sync_cache);
   assert(!_app_msc_command_active && _app_completion_pending);
-  assert(_app_completion_last_activity == 1234 && completions == 0);
+  assert(_app_completion_last_activity == now - 500 && completions == 0);
   _app_msc_command_active = true;
   _app_completion_last_activity = 0;
   tud_msc_reset_cb();
   assert(!_app_msc_command_active && _app_completion_pending);
-  assert(_app_completion_last_activity == 1234 && completions == 0);
+  assert(_app_completion_last_activity == 0 && completions == 0);
 
   reset_state();
   assert(tud_msc_start_stop_cb(0, 0, false, true));
@@ -433,6 +456,18 @@ int main(void) {
   assert(discards == 1 && completions == 0 && exits == 0 && partial_ejects == 1);
 
   const uint8_t commands[][16] = {{0x28}, {0x2a}, {0x12}, {0}, {0x35}};
+  // A drive monitor polls status every 250 ms without ever granting a quiet second.
+  reset_state();
+  _wr_state.appValidated = true;
+  _wr_state.numWritten = _wr_state.numBlocks = 1;
+  tud_msc_write10_complete_cb(0);
+  for (unsigned i = 1; i <= 5; ++i) {
+    now += 250;
+    tud_msc_command_begin_cb(0, commands[3]);
+    uf2_poll_app_completion();
+    tud_msc_command_complete_cb(0, commands[3]);
+    assert(completions == (unsigned)(i >= 4));
+  }
   for (unsigned i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
     reset_state();
     now = UINT32_MAX - 500; // Cross the monotonic millisecond wrap.
@@ -446,16 +481,41 @@ int main(void) {
     now += 3500;
     uf2_poll_app_completion();
     assert(_app_completion_pending && completions == 0);
+    if (i == 1) {
+      _wr_state.numWritten = _wr_state.numBlocks = 1;
+      tud_msc_write10_complete_cb(0);
+    }
     if (i == 0) tud_msc_reset_cb(); // Abandoned before CSW.
     else tud_msc_command_complete_cb(0, commands[i]);
     now += 999;
     uf2_poll_app_completion();
-    assert(_app_completion_pending && completions == 0);
+    assert(completions == (unsigned)(i != 1));
     ++now;
     uf2_poll_app_completion();
     uf2_poll_app_completion(); // A second poll cannot replay activation.
     assert(!_app_completion_pending && completions == 1);
   }
+
+  reset_state();
+  // A USB bus reset does not call unmount. The next SET_CONFIGURATION must
+  // still commit an image whose final WRITE10 was acknowledged beforehand.
+  _wr_state.numWritten = _wr_state.numBlocks = 4;
+  _wr_state.updateKind = 1;
+  _wr_state.appValidated = true;
+  assert(uf2_file_write_active());
+  tud_msc_write10_complete_cb(0);
+  tud_msc_command_complete_cb(0, (uint8_t[16]){0x2a});
+  tud_msc_reset_cb();
+  tud_mount_cb();
+  assert(completions == 1 && !uf2_file_write_active() && !_app_completion_pending);
+  tud_mount_cb();
+  assert(completions == 1);
+
+  reset_state();
+  _wr_state.updateKind = 1;
+  tud_msc_reset_cb();
+  tud_mount_cb();
+  assert(completions == 0 && !uf2_file_write_active());
 
   reset_state();
   _wr_state.appValidated = true;

@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Guard the reset boundaries around direct bootloader handoffs."""
 
+import os
 from pathlib import Path
+import subprocess
+import tempfile
+
+from ble_recovery_test import function
 
 
 src = Path(__file__).resolve().parents[1] / "src"
@@ -20,8 +25,8 @@ copy_end = source.index("\n  // Check all inputs", copy_start)
 copy_block = source[copy_start:copy_end]
 
 sequence = (
-    "bootloader_dfu_sd_update_continue();",
-    "bootloader_dfu_sd_update_finalize();",
+    "bootloader_dfu_sd_update_continue() == NRF_SUCCESS",
+    "bootloader_dfu_sd_update_finalize() == NRF_SUCCESS",
     "led_state(STATE_WRITING_FINISHED);",
     "NRF_POWER->GPREGRET = 0;",
     "otafix_system_reset();",
@@ -74,5 +79,75 @@ program_case = ghostfat_source.index("case UF2_APP_FLASH_PROGRAM_BLOCK:", erase_
 erase_block = ghostfat_source[erase_case:program_case]
 if "flash_nrf5x_erase(block->targetAddr, CODE_PAGE_SIZE);" not in erase_block:
     raise AssertionError("UF2 application update must erase one complete page per retry")
+
+# Inject failures into the real reset-time copy path. A pending record must get
+# one attempt before recovery, even if the MBR returns the same error every boot.
+core = (src.parent / "lib/sdk11/components/libraries/bootloader_dfu/bootloader.c").read_text()
+harness = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#define NRF_SUCCESS 0u
+#define NRFX_DELAY_MS(x) ((void)(x))
+enum { STATE_WRITING_STARTED, STATE_WRITING_FINISHED };
+static struct { uint32_t GPREGRET; } power;
+#define NRF_POWER (&power)
+static bool pending, copy_needs_recovery, already_done;
+static unsigned fail_step, calls, finalizations, resets, led;
+static bool bootloader_dfu_sd_in_progress(void) { return pending; }
+static void led_state(unsigned state) { led = state; }
+static void otafix_system_reset(void) { ++resets; }
+static unsigned step(unsigned n) {
+    assert(++calls == n);
+    return n == fail_step ? n : NRF_SUCCESS;
+}
+static uint32_t dfu_sd_image_validate(void) {
+    if (!calls && already_done) return NRF_SUCCESS;
+    // The initial destination check fails before any MBR operation.
+    if (!calls) return 99u;
+    return step(2);
+}
+static uint32_t dfu_bl_image_validate(void) {
+    return already_done ? NRF_SUCCESS : step(4);
+}
+static uint32_t dfu_sd_image_swap(void) { return step(1); }
+static uint32_t dfu_bl_image_swap(void) { return step(3); }
+static uint32_t bootloader_dfu_sd_update_finalize(void) {
+    ++finalizations;
+    return step(5);
+}
+"""
+harness += function(core, "uint32_t bootloader_dfu_sd_update_continue(void)")
+# Hardware reset never returns. Model that boundary with an immediate return.
+harness += "\nstatic void try_pending_copy(void) {\n" + copy_block.replace(
+    "otafix_system_reset();", "otafix_system_reset(); return;"
+) + "\n}\n"
+harness += r"""
+int main(void) {
+    try_pending_copy();
+    assert(!calls && !resets && !copy_needs_recovery);
+    pending = true;
+    for (fail_step = 1; fail_step <= 5; ++fail_step) {
+        calls = finalizations = 0;
+        copy_needs_recovery = false;
+        try_pending_copy();
+        assert(copy_needs_recovery && !resets && led == STATE_WRITING_STARTED);
+        assert(calls == fail_step && finalizations == (fail_step == 5));
+    }
+    calls = finalizations = 0;
+    copy_needs_recovery = false;
+    try_pending_copy();
+    assert(calls == 5 && finalizations == 1 && resets == 1);
+    assert(led == STATE_WRITING_FINISHED && !copy_needs_recovery);
+    already_done = true;
+    calls = 0;
+    assert(bootloader_dfu_sd_update_continue() == NRF_SUCCESS && !calls);
+}
+"""
+with tempfile.TemporaryDirectory() as temp:
+    binary = Path(temp) / ("copy.exe" if os.name == "nt" else "copy")
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    "-x", "c", "-", "-o", str(binary)], input=harness, text=True, check=True)
+    subprocess.run([str(binary)], check=True)
 
 print("bootloader handoff reset checks passed")

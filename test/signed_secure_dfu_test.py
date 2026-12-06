@@ -52,9 +52,9 @@ class SignedSecureDfuTest(unittest.TestCase):
             os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-shared', '-fPIC',
             '-Wno-pointer-to-int-cast', '-Wno-implicit-function-declaration',
             '-DNRF52840_XXAA', '-DS140', '-DSVCALL_AS_NORMAL_FUNCTION', '-DDFU_APP_DATA_RESERVED=0xA000',
-            cls.policy, f'-DSECURE_DFU_HW_VERSION={cls.profile["hw_version"]}', *keys,
+            cls.policy, f'-DTEST_APP_BASE={cls.profile["app_base"]}u', f'-DSECURE_DFU_HW_VERSION={cls.profile["hw_version"]}', *keys,
             *['-I' + include for include in includes],
-            'src/secure_dfu.c', 'src/dfu_init.c', 'src/sha256.c', 'test/secure_dfu_host.c', str(stubs),
+            'src/secure_dfu.c', 'src/usb/uf2/bootloader_image.c', 'src/dfu_init.c', 'src/sha256.c', 'test/secure_dfu_host.c', str(stubs),
             *(tinycrypt + '/source/' + name for name in ('ecc.c', 'ecc_dsa.c', 'utils.c')),
             '-o', str(library),
         ], cwd=ROOT, check=True)
