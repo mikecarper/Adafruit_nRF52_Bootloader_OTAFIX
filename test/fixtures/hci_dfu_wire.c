@@ -2,10 +2,11 @@
 #include "crc16.h"
 #include "hci_slip.h"
 #include "hci_transport.h"
+#include "serial_dfu_control.h"
 #include <string.h>
 
 static uint8_t input[64], output[64];
-static unsigned input_size, input_read, output_size, delivered;
+static unsigned input_size, input_read, output_size, delivered, controls;
 static bool cdc_full;
 static bool uf2_active;
 #ifdef NRF52832_XXAA
@@ -43,13 +44,19 @@ static void feed(const uint8_t *packet, unsigned len) {
   assert(input_read == input_size);
 }
 
+static void vendor_payload(unsigned seq, bool corrupt, const uint8_t *data, unsigned length) {
+  uint8_t packet[64] = {0xc0 | seq, 0x0e | (length << 4), length >> 4, 0};
+  unsigned size = 4 + length + 2;
+  assert(size <= sizeof(packet));
+  packet[3] = -(packet[0] + packet[1] + packet[2]);
+  memcpy(packet + 4, data, length);
+  uint16_t crc = crc16_compute(packet, size - 2, NULL);
+  uint16_encode(crc ^ (unsigned)corrupt, packet + size - 2);
+  feed(packet, size);
+}
+
 static void vendor(unsigned seq, bool corrupt) {
-  uint8_t packet[4 + sizeof(payload) + 2] = {0xc0 | seq, 0x4e, 0, 0};
-  packet[3] = -(packet[0] + packet[1]);
-  memcpy(packet + 4, payload, sizeof(payload));
-  uint16_t crc = crc16_compute(packet, sizeof(packet) - 2, NULL);
-  uint16_encode(crc ^ (unsigned)corrupt, packet + sizeof(packet) - 2);
-  feed(packet, sizeof(packet));
+  vendor_payload(seq, corrupt, payload, sizeof(payload));
 }
 
 static void on_packet(hci_transport_evt_t event) {
@@ -57,12 +64,14 @@ static void on_packet(hci_transport_evt_t event) {
   uint16_t length;
   assert(event.evt_type == HCI_TRANSPORT_RX_RDY);
   assert(hci_transport_rx_pkt_extract(&data, &length) == NRF_SUCCESS);
-  assert(length == sizeof(payload) && memcmp(data, payload, length) == 0);
+  bool const control = serial_dfu_exit_packet(data, length);
+  assert(control || (length == sizeof(payload) && memcmp(data, payload, length) == 0));
 #ifdef NRF52832_XXAA
-  if (defer) { assert(!deferred); deferred = data; ++delivered; return; }
+  if (!control && defer) { assert(!deferred); deferred = data; ++delivered; return; }
 #endif
   assert(hci_transport_rx_pkt_consume(data) == NRF_SUCCESS);
-  ++delivered;
+  if (control) ++controls;
+  else ++delivered;
 }
 
 static void expect_ack(unsigned next) {
@@ -84,6 +93,27 @@ int main(void) {
   assert(hci_transport_evt_handler_reg(on_packet) == NRF_SUCCESS);
   const uint8_t host_ack[] = {0x10, 0, 0, 0xf0};
   feed(host_ack, sizeof(host_ack));
+  const uint8_t exit_payload[] = SERIAL_DFU_EXIT_PAYLOAD;
+  vendor_payload(0, true, exit_payload, sizeof(exit_payload) - 1);
+  assert(output_size == 0 && controls == 0);
+  uint8_t malformed[sizeof(exit_payload)];
+  memcpy(malformed, exit_payload, sizeof(malformed));
+  for (unsigned byte = 0; byte < sizeof(exit_payload) - 1; ++byte) {
+    malformed[byte] ^= 1;
+    vendor_payload(0, false, malformed, sizeof(exit_payload) - 1);
+    expect_ack(1);
+    assert(controls == 0);
+    malformed[byte] ^= 1;
+  }
+  vendor_payload(0, false, exit_payload, sizeof(exit_payload) - 2);
+  expect_ack(1);
+  vendor_payload(0, false, exit_payload, sizeof(exit_payload));
+  expect_ack(1);
+  assert(controls == 0);
+  // A valid control is delivered without advancing the normal receive state.
+  vendor_payload(0, false, exit_payload, sizeof(exit_payload) - 1);
+  expect_ack(1);
+  assert(controls == 1 && delivered == 0);
   vendor(1, true);
   assert(output_size == 0 && delivered == 0);
   uf2_active = true;
@@ -106,6 +136,9 @@ int main(void) {
 #endif
     expect_ack(next);
     assert(delivered == i);
+    vendor_payload(0, false, exit_payload, sizeof(exit_payload) - 1);
+    expect_ack(next);
+    assert(controls == i + 1);
     // A host that lost that ACK repeats its packet. Re-ACK without redelivery.
     vendor(seq, false);
     expect_ack(next);

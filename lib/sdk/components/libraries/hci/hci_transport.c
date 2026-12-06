@@ -47,6 +47,7 @@
 #include "dfu_types.h"
 static const uint8_t *m_uart_data_pending;
 #endif
+#include "serial_dfu_control.h"
 #include "app_timer.h"
 #include "app_error.h"
 #include <stdio.h>
@@ -287,7 +288,12 @@ static void rx_vendor_specific_pkt_type_handle(const uint8_t * p_buffer, uint32_
     {
         // RX packet is valid: validate sequence number.
         const uint8_t rx_seq_number = packet_seq_nmbr_extract(p_buffer);
-        if (packet_number_expected_get() == rx_seq_number)
+        // The exact idle-exit control is sequence-neutral. Hosts send it at
+        // sequence zero so older idle bootloaders (expecting one) ignore it
+        // without disturbing a subsequent ordinary DFU upload.
+        bool const exit_request = serial_dfu_exit_packet(
+            p_buffer + PKT_HDR_SIZE, length - PKT_HDR_SIZE - PKT_CRC_SIZE);
+        if (packet_number_expected_get() == rx_seq_number || exit_request)
         {
 #if defined(NRF52832_XXAA) && !defined(DUALBANK_FW)
             // UART cannot receive the following frame during an NVMC page
@@ -302,7 +308,7 @@ static void rx_vendor_specific_pkt_type_handle(const uint8_t * p_buffer, uint32_
             else
 #endif
             {
-                packet_number_expected_inc();
+                if (!exit_request) packet_number_expected_inc();
                 ack_transmit();
             }
 
