@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reboot from DFU after 12 minutes without firmware-update activity across
+  nRF52 targets. Three short taps on a DFU or user button reboot an idle
+  bootloader sooner. Active flash writes complete before the idle reset.
+
 ## OTAFIX 2.4.13
 
 See the [release notes](docs/release-2.4.13.md).

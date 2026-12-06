@@ -153,7 +153,7 @@ int main(void) {
         self.assertLess(waiting.index("m_update_status == BOOTLOADER_COMPLETE"),
                         waiting.index("pstorage_process();"))
 
-    def test_real_wait_loop_services_three_active_states_and_exits_five_terminal_states(self):
+    def test_real_wait_loop_services_active_states_and_exits_terminal_states(self):
         source = (ROOT / "lib/sdk11/components/libraries/bootloader_dfu/bootloader.c").read_text()
         harness = r'''
 #include <assert.h>
@@ -164,7 +164,7 @@ int main(void) {
 #include "dfu_timeout.h"
 static uint32_t m_last_dfu_activity_ms;
 static uint32_t board_millis(void) { return 100; }
-static void bootloader_dfu_exit_if_idle(void) { assert(0); }
+static void bootloader_dfu_reset_if_quiet(void) { assert(0); }
 '''
         harness += declaration(source, "bootloader_status_t;")
         harness += r'''
@@ -207,7 +207,7 @@ static void bootloader_timeout_startup_dfu(void) { assert(!"USB still has VBUS")
 int main(void) {
   const bootloader_status_t states[] = {BOOTLOADER_UPDATING, BOOTLOADER_SETTINGS_SAVING,
     BOOTLOADER_COMPLETE, BOOTLOADER_TIMEOUT, BOOTLOADER_SYS_RESET, BOOTLOADER_RESET_TO_SELF,
-    BOOTLOADER_APP_COMPLETE, BOOTLOADER_APP_SETTINGS_SAVING};
+    BOOTLOADER_APP_COMPLETE, BOOTLOADER_IDLE_RESET, BOOTLOADER_APP_SETTINGS_SAVING};
   for (unsigned watchdog = 0; watchdog != 2; ++watchdog) {
     for (unsigned index = 0; index != sizeof(states) / sizeof(states[0]); ++index) {
       m_update_status = states[index]; watchdog_running = watchdog != 0;

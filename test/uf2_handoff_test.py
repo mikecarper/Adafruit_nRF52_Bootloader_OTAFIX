@@ -171,7 +171,7 @@ def check_foreground_poll() -> None:
     wait = boot[boot.index("static void wait_for_events(void)"):boot.index("bool bootloader_app_is_valid(void)")]
     assert wait.index("tud_task();") < wait.index("tud_msc_write10_retry(msc_retry_generation);")
     assert wait.index("tud_msc_write10_retry(msc_retry_generation);") < wait.index("uf2_poll_app_completion();")
-    assert wait.index("uf2_poll_app_completion();") < wait.index("bootloader_dfu_exit_if_idle();")
+    assert wait.index("uf2_poll_app_completion();") < wait.index("bootloader_dfu_reset_if_quiet();")
 
 
 if __name__ == "__main__":

@@ -105,6 +105,7 @@ void pstorage_sys_event_handler (uint32_t sys_evt);
 void pstorage_process(void);
 /**@brief Sequence changes only when a flash request or result makes progress. */
 uint32_t pstorage_progress_get(void);
+bool pstorage_write_pending(void);
 
 #endif // PSTORAGE_PL_H__
 

@@ -117,6 +117,8 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 #define DFU_MAGIC_SERIAL_ONLY_RESET     0x4e
 #define DFU_MAGIC_UF2_RESET             0x57
 #define DFU_MAGIC_SKIP                  0x6d
+// Internal one-shot handoff from an idle DFU reboot.
+#define DFU_MAGIC_IDLE_APP              0x6e
 
 #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
 #define DFU_DBL_RESET_APP               0x4ee5677e
@@ -153,10 +155,10 @@ bool is_ota(void) {
 static void __attribute__((noinline)) check_dfu_mode(void);
 
 #if defined(MOTA_RAK_SD_STORE)
-static void ble_watchdog_release(void) {
+static void ble_watchdog_release(uint32_t next_entry) {
   uint32_t const magic = NRF_POWER->GPREGRET;
   if (dfu_ble_recovery_magic(magic)) {
-    NRF_POWER->GPREGRET = 0;
+    NRF_POWER->GPREGRET = next_entry;
     if ((magic & DFU_MAGIC_OTA_WDT) && NRF_WDT->RUNSTATUS) {
       // A software reset would pass our watchdog into older applications.
       // Let the watchdog reset clear it before handing off.
@@ -219,7 +221,7 @@ int main(void) {
   // When updating SoftDevice, bootloader will reset before swapping SD
   if (bootloader_dfu_sd_in_progress()) {
 #if defined(MOTA_RAK_SD_STORE)
-    ble_watchdog_release();
+    ble_watchdog_release(0);
 #endif
     led_state(STATE_WRITING_STARTED);
 
@@ -255,12 +257,25 @@ int main(void) {
   // Reset peripherals
   board_teardown();
 
+  if (bootloader_dfu_idle_reset_requested()) {
+    (*dbl_reset_mem) = 0;
+    if (bootloader_app_is_valid()) {
+#if defined(MOTA_RAK_SD_STORE)
+      ble_watchdog_release(DFU_MAGIC_IDLE_APP);
+#endif
+      NRF_POWER->GPREGRET = DFU_MAGIC_IDLE_APP;
+    } else if (_ota_dfu && NRF_POWER->GPREGRET == 0) {
+      NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
+    }
+    otafix_system_reset();
+  }
+
   if (reset_after_app_update) {
 #if defined(MOTA_ROLLBACK_ENABLED)
     ota_rollback_cancel();
 #endif
 #if defined(MOTA_RAK_SD_STORE)
-    ble_watchdog_release();
+    ble_watchdog_release(0);
 #endif
     otafix_system_reset();
   }
@@ -296,7 +311,7 @@ int main(void) {
     (*dbl_reset_mem) = 0;
 
 #if defined(MOTA_RAK_SD_STORE)
-    ble_watchdog_release();
+    ble_watchdog_release(0);
 #else
     // A finished recovery must not request DFU again after the app starts.
     if (NRF_POWER->GPREGRET == DFU_MAGIC_OTA_RESET) {
@@ -323,8 +338,12 @@ int main(void) {
 }
 
 static void check_dfu_mode(void) {
-  uint32_t const gpregret = NRF_POWER->GPREGRET;
+  uint32_t gpregret = NRF_POWER->GPREGRET;
   bool const valid_app = bootloader_app_is_valid();
+  if (gpregret == DFU_MAGIC_IDLE_APP) {
+    NRF_POWER->GPREGRET = gpregret = 0;
+    if (valid_app) return;
+  }
 
   // Start Bootloader in BLE OTA mode
 #if defined(MOTA_RAK_SD_STORE)
@@ -582,7 +601,7 @@ static void check_dfu_mode(void) {
       uint32_t const timeout_ms = dfu_buttonless_timeout_ms(serial_only_dfu, uf2_dfu);
       bootloader_dfu_start(_ota_dfu, timeout_ms, true);
     } else {
-      // No timeout if bootloader requires user action (double-reset). A
+      // No short startup timeout for a deliberate double reset. A
       // real held X1 button also overrides MakeCode's brief single-tap timeout.
       // no-application USB probe still exits when VBUS is removed so the next
       // reset can fall back to BLE recovery without requiring a reset button.

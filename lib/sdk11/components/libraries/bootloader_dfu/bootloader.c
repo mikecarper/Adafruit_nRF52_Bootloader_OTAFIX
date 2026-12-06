@@ -61,6 +61,7 @@ typedef enum
     BOOTLOADER_SYS_RESET,                               /**< Bootloader status field for indicating that a reset has been requested and current update process should be aborted. */
     BOOTLOADER_RESET_TO_SELF,                           /**< Bootloader status field for indicating that a reset has been requested and current update process should be aborted and the bootloader must be reentered. */
     BOOTLOADER_APP_COMPLETE,                            /**< Application activation and settings commit are complete. */
+    BOOTLOADER_IDLE_RESET,                              /**< A timed or manual reset can discard an abandoned transfer. */
     BOOTLOADER_APP_SETTINGS_SAVING,                     /**< Application settings are awaiting their final commit. */
 } bootloader_status_t;
 
@@ -127,6 +128,20 @@ void bootloader_dfu_exit_if_idle(void)
   }
 }
 
+static void bootloader_dfu_reset_if_quiet(void) {
+  if (m_update_status != BOOTLOADER_UPDATING || pstorage_write_pending()) {
+    return;
+  }
+#if defined(CFG_TUD_MSC) && CFG_TUD_MSC
+  if (uf2_write_pending()) {
+    return;
+  }
+#endif
+  // The protocol can retain a partially received object even when no flash
+  // operation is active. An idle reset may discard that resumable state.
+  m_update_status = BOOTLOADER_IDLE_RESET;
+}
+
 /**@brief   Function for handling callbacks from pstorage module.
  *
  * @details Handles pstorage results for clear and storage operation. For detailed description of
@@ -183,6 +198,9 @@ static void dfu_startup_timer_handler(void * p_context)
  */
 static void wait_for_events(void)
 {
+#if defined(BUTTON_DFU) || defined(BUTTON_DFU_OTA)
+  dfu_reset_button_t button = {.sample = true, .pressed = true};
+#endif
   for ( ;; )
   {
     // Wait in low power state for any events.
@@ -226,16 +244,24 @@ static void wait_for_events(void)
     }
 #endif
 
-    if ((uint32_t)(board_millis() - m_last_dfu_activity_ms) >= DFU_IDLE_TIMEOUT_MS)
-    {
-      bootloader_dfu_exit_if_idle();
+    uint32_t const now     = board_millis();
+    uint32_t const elapsed = now - m_last_dfu_activity_ms;
+    bool reset = elapsed >= DFU_IDLE_TIMEOUT_MS;
+#ifdef BUTTON_DFU_OTA
+    reset |= dfu_reset_button_poll(&button, now, button_pressed(BUTTON_DFU_OTA)) && elapsed >= DFU_RESET_QUIET_MS;
+#elif defined(BUTTON_DFU)
+    reset |= dfu_reset_button_poll(&button, now, button_pressed(BUTTON_DFU)) && elapsed >= DFU_RESET_QUIET_MS;
+#endif
+    if (reset) {
+      bootloader_dfu_reset_if_quiet();
     }
 
     if ((m_update_status == BOOTLOADER_COMPLETE) ||
         (m_update_status == BOOTLOADER_TIMEOUT) ||
         (m_update_status == BOOTLOADER_SYS_RESET) ||
         (m_update_status == BOOTLOADER_RESET_TO_SELF) ||
-        (m_update_status == BOOTLOADER_APP_COMPLETE))
+        (m_update_status == BOOTLOADER_APP_COMPLETE) ||
+        (m_update_status == BOOTLOADER_IDLE_RESET))
     {
       // When update has completed or a timeout/reset occurred we will return.
       return;
@@ -503,6 +529,10 @@ bool bootloader_must_reset_to_self(void)
 bool bootloader_dfu_app_update_complete(void)
 {
   return m_update_status == BOOTLOADER_APP_COMPLETE;
+}
+
+bool bootloader_dfu_idle_reset_requested(void) {
+  return m_update_status == BOOTLOADER_IDLE_RESET;
 }
 
 uint32_t bootloader_init(void)

@@ -183,6 +183,10 @@ uint32_t pstorage_progress_get(void)
     return m_flash_progress;
 }
 
+bool pstorage_write_pending(void) {
+  return m_cmd_queue.count != 0 || m_pending_count != 0;
+}
+
 /**
  * @brief Function for processing of commands and issuing flash access request to the SoftDevice.
  *

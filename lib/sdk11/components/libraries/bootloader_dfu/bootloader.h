@@ -91,6 +91,7 @@ void bootloader_dfu_update_process(dfu_update_status_t const* update_status);
  */
 void bootloader_dfu_activity_mark(void);
 void bootloader_dfu_exit_if_idle(void);
+bool bootloader_dfu_idle_reset_requested(void);
 
 /**@brief Mark that the USB DFU session was enumerated by a host.
  *

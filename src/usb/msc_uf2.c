@@ -131,6 +131,10 @@ bool uf2_write_session_busy(void)
   return _app_msc_command_active || _wr_state.updateKind || _wr_state.aborted;
 }
 
+bool uf2_write_pending(void) {
+  return _app_msc_command_active || _app_completion_pending;
+}
+
 void uf2_write_session_close(void)
 {
   if (take_pending_app_completion())

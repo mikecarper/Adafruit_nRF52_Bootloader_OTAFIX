@@ -101,5 +101,6 @@ void uf2_init(void);
 void uf2_write_session_reset(void);
 void uf2_write_session_close(void);
 bool uf2_write_session_busy(void);
+bool uf2_write_pending(void);
 
 #endif

@@ -210,7 +210,7 @@ static struct { uint32_t RUNSTATUS, CONFIG, CRV, RREN, TASKS_START; } watchdog;
 static jmp_buf waiting_for_watchdog;
 #define __WFE() longjmp(waiting_for_watchdog, 1)
 '''
-        release = function(source, "static void ble_watchdog_release(void)")
+        release = function(source, "static void ble_watchdog_release(")
         start = function((ROOT / "src/watchdog.c").read_text(), "void otafix_watchdog_start(")
         cases = r'''
 int main(void) {
@@ -221,10 +221,16 @@ int main(void) {
          watchdog.RREN == 1 && watchdog.TASKS_START == 1);
   watchdog.RUNSTATUS = 1;
   if (setjmp(waiting_for_watchdog) == 0) {
-    ble_watchdog_release();
+    ble_watchdog_release(0);
     assert(!"a bootloader-owned watchdog must expire before handoff");
   }
   assert(power.GPREGRET == 0);
+  power.GPREGRET = DFU_MAGIC_OTA_RESET | DFU_MAGIC_OTA_WDT;
+  if (setjmp(waiting_for_watchdog) == 0) {
+    ble_watchdog_release(0x6e);
+    assert(!"an idle reboot must also release the bootloader watchdog");
+  }
+  assert(power.GPREGRET == 0x6e);
 
   power.GPREGRET = DFU_MAGIC_OTA_RETRY;
   watchdog.CRV = 60 * 32768; watchdog.RREN = 0x40; watchdog.TASKS_START = 0;
@@ -232,17 +238,17 @@ int main(void) {
   assert(power.GPREGRET == DFU_MAGIC_OTA_RETRY);
   assert(watchdog.CRV == 60 * 32768 && watchdog.RREN == 0x40 && watchdog.TASKS_START == 0);
   if (setjmp(waiting_for_watchdog) != 0) assert(false);
-  ble_watchdog_release();
+  ble_watchdog_release(0);
   assert(power.GPREGRET == 0 && watchdog.RUNSTATUS == 1);
 
   power.GPREGRET = DFU_MAGIC_OTA_USB | DFU_MAGIC_OTA_WDT;
   enter_ble(power.GPREGRET, true);
   assert(power.GPREGRET == (DFU_MAGIC_OTA_RETRY | DFU_MAGIC_OTA_WDT));
   watchdog.RUNSTATUS = 0;
-  ble_watchdog_release();
+  ble_watchdog_release(0);
   assert(power.GPREGRET == 0);
   power.GPREGRET = 0x6B; /* Existing mOTA bootloader apply request. */
-  ble_watchdog_release();
+  ble_watchdog_release(0);
   assert(power.GPREGRET == 0x6B);
 }
 '''
