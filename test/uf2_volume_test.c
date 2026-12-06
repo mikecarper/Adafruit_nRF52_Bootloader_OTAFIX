@@ -375,11 +375,35 @@ static void test_bootloader_writes(void) {
   unsigned const previous_erases = erases;
   assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
   assert(state.aborted && erases == previous_erases);
-  live_app_fits = true;
-  app_valid = false;
+#if defined(MOTA_QSPI_BOOTLOADER_UPDATE)
+  // A stock app lacks EndF. Its sealed size alone cannot authorize unknown scratch.
+  app_settings.bank_0_size = CODE_PAGE_SIZE;
+  app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
+  memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  flash_image[BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE - 1] = 0x55;
   state = (WriteState){0};
   assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
   assert(state.aborted && erases == previous_erases);
+  memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  app_settings.format_version = 0xffff;
+  state = (WriteState){0};
+  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
+  assert(state.aborted && erases == previous_erases);
+  app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
+  state = (WriteState){0};
+  send_bootloader_block(&first, &state);
+  // A subsequent bootloader update can reuse a byte-identical prior staging copy.
+  memcpy(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, flash_image + BOOTLOADER_ADDR_START,
+         DFU_BL_IMAGE_MAX_SIZE);
+  state = (WriteState){0};
+  send_bootloader_block(&first, &state);
+#endif
+  live_app_fits = true;
+  app_valid = false;
+  unsigned const before_damaged = erases;
+  state = (WriteState){0};
+  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
+  assert(state.aborted && erases == before_damaged);
   memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
   state = (WriteState){0};
   send_bootloader_block(&first, &state);

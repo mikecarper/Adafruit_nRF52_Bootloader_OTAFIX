@@ -463,14 +463,19 @@ static bool erase_bootloader_staging(WriteState* state) {
     const uint32_t start = BOOTLOADER_ADDR_NEW_RECEIVED;
     bool room;
     if (bootloader_app_is_valid()) {
-#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
-      room = ota_delta_live_app_fits_below(start);
-#else
       const bootloader_settings_t *settings;
       bootloader_util_settings_get(&settings);
       uint32_t const base = DFU_BANK_0_REGION_START;
       room = settings->bank_0 == BANK_VALID_APP && base < start &&
              settings->bank_0_size - 1u < start - base;
+#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
+      // Stock apps may have no EndF trailer. Their validated, sealed DFU record
+      // bounds the app. Reuse only blank space or a copy of the installed loader.
+      room = ota_delta_live_app_fits_below(start) ||
+             (room && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
+              (bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE) ||
+               memcmp((const void*)(uintptr_t)start, (const void*)BOOTLOADER_ADDR_START,
+                      DFU_BL_IMAGE_MAX_SIZE) == 0));
 #endif
     } else {
       // A missing first app page does not make other programmed pages free.
