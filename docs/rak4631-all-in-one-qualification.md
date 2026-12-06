@@ -1,6 +1,6 @@
 # RAK4631 all-in-one OTAFIX qualification
 
-Current release: [OTAFIX 2.4.13](release-2.4.13.md). [Download 2.4.13](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
+Current release: [OTAFIX 2.4.14](release-2.4.14.md). [Download 2.4.14](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14).
 
 OTAFIX 2.4.12 includes the all-in-one `wiscore_rak4631_auto` profile.
 Its internal, retained-RAM, NOR and RAK15002 SD paths are retained without

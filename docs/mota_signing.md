@@ -1,8 +1,8 @@
 # Signing OTAFIX bootloader mOTA packages
 
-Use the signed `OTAFIX-2.4.13-bootloader-mota.zip` bundle from the
-[current 2.4.13 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
-The [release notes](release-2.4.13.md) record the supported profiles and
+Use the signed `OTAFIX-2.4.14-bootloader-mota.zip` bundle from the
+[current 2.4.14 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14).
+The [release notes](release-2.4.14.md) record the supported profiles and
 unperformed physical RAK15002/NOR interruption checks.
 
 Bootloader `.mota` files are privileged format-3 packages. They must contain a
@@ -37,13 +37,13 @@ installed bootloader unchanged. These installed identities require the
 [local recovery bridge](recovery-allow-all.md) to change to the new compatible
 identity.
 
-The **OTAFIX 2.4.13 normal compatible RAK images** support signed bootloader
+The **OTAFIX 2.4.14 normal compatible RAK images** support signed bootloader
 mOTA and retain `3401_DFU` / `4631_DFU`, ABI 3, and storage flags `0A`.
 Existing standard board devices can install them as ordinary signed bootloader
 updates, without a migration bridge. There is one normal `*_auto` image per
 physical RAK model. Updated unified applications detect optional external NOR
 through a separate capability record; bootloader packages always stage
-internally. See the [current release notes](release-2.4.13.md) and
+internally. See the [current release notes](release-2.4.14.md) and
 [hardware qualification](hardware-qualification-2.4.10-rak-auto.md).
 The repaired adaptive `R_` recovery builds accept signed bootloader `.mota`
 packages for their exact historical `*_AUTO_DFU` identities after they have
@@ -145,7 +145,7 @@ serial mode removes the `meshcli` dependency but still requires PySerial:
 ```bash
 python3 tools/otafix_mota_update.py \
   --direct-serial \
-  --release-bundle OTAFIX-2.4.13-bootloader-mota.zip \
+  --release-bundle OTAFIX-2.4.14-bootloader-mota.zip \
   --motatool /path/to/motatool
 ```
 
@@ -228,14 +228,14 @@ Build one exact-board package from the immutable release HEX:
 
 ```bash
 ./target/release/motatool build-bootloader \
-  --fw heltec_t114_bootloader-v0.11.0-OTAFIX2.4.13_s140_6.1.1.hex \
+  --fw heltec_t114_bootloader-v0.11.0-OTAFIX2.4.14_s140_6.1.1.hex \
   --board heltec_t114 \
   --sign custom-otafix.key \
-  --fw-version 2.4.13.255 \
-  --out update-heltec_t114_bootloader-v0.11.0-OTAFIX2.4.13.mota
+  --fw-version 2.4.14.255 \
+  --out update-heltec_t114_bootloader-v0.11.0-OTAFIX2.4.14.mota
 
 ./target/release/motatool verify \
-  update-heltec_t114_bootloader-v0.11.0-OTAFIX2.4.13.mota \
+  update-heltec_t114_bootloader-v0.11.0-OTAFIX2.4.14.mota \
   --pub custom-otafix.key.pub
 ```
 
@@ -259,7 +259,7 @@ python3 tools/build_bootloader_mota_release.py \
   --motatool /path/to/motatool \
   --sign-key /secure/path/otafix-release.key \
   --public-key tools/otafix_mota_release.pub \
-  --tag v0.11.0-OTAFIX2.4.13
+  --tag v0.11.0-OTAFIX2.4.14
 ```
 
 The builder creates and verifies all qualified packages, requires the signer to

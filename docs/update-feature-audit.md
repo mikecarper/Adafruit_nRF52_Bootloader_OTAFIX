@@ -6,7 +6,7 @@ and excluded. This is an inventory of compiled update capabilities and
 package coverage, not physical qualification of every storage module.
 
 For the current profile list and new features, see the
-[2.4.13 release notes](release-2.4.13.md).
+[2.4.14 release notes](release-2.4.14.md).
 
 ## Findings
 

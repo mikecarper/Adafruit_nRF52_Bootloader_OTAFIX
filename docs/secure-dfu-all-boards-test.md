@@ -1,6 +1,6 @@
 # Secure and Legacy BLE DFU on nRF52840
 
-Current release: [OTAFIX 2.4.13](release-2.4.13.md). [Download 2.4.13](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
+Current release: [OTAFIX 2.4.14](release-2.4.14.md). [Download 2.4.14](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14).
 
 Standard single-bank nRF52840 builds from this source advertise
 both Nordic Secure DFU (`FE59`) and Legacy DFU
@@ -94,9 +94,10 @@ the SuperIO SH1107 before enabling its 12 V OLED supply. Each family uses the
 same image with or without the accessory. Physical qualification is pending.
 
 On boards with native USB, plugging a data cable into an unlocked board with
-no bootable application starts USB recovery if Bluetooth DFU is idle. A phone
-connection or a resumable Secure DFU transfer keeps Bluetooth in control.
-Unplug and reconnect the cable after that session ends to try USB again.
+no bootable application starts USB recovery if Bluetooth DFU is idle.
+While a phone is connected, it keeps control. After it disconnects, the
+bootloader gives it 60 seconds to reconnect before trying a pending USB
+cable. With no data cable, Bluetooth recovery stays available.
 A charger returns the board to Bluetooth after the USB enumeration window.
 On T1000-E and MeshTracker X1, a physical double reset also uses this USB
 probe. A data host keeps USB recovery available, and a wall charger falls
@@ -139,7 +140,7 @@ board, address and image checks.
 
 Resume retains metadata, CRCs and the partial 4 KiB object in static RAM during
 the same powered DFU session. Reconnecting resumes at the saved byte offset.
-The idle timeout preserves a resumable transfer. Reset or power loss clears it.
+The 12-minute idle reset, a transport reset or loss of power clears that state.
 No heap allocation or change to the 64 KiB mOTA arena is involved.
 
 ### Browser-owned signing keys

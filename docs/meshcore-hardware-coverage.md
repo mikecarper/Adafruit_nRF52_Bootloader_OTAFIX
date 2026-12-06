@@ -1,6 +1,6 @@
 # MeshCore bootloader coverage audit
 
-Current release: [OTAFIX 2.4.13](release-2.4.13.md). [Download 2.4.13](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
+Current release: [OTAFIX 2.4.14](release-2.4.14.md). [Download 2.4.14](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14).
 
 Release mapping checked on 2026-10-22: **55 explicit nRF52 hardware names**,
 including PCA10056 and XIAO Sense beyond the 53-name 1.17.1.7 picker audit.

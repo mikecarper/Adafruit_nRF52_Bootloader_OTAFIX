@@ -48,8 +48,9 @@ or reset a radio with an active or interrupted firmware operation.
 
 Host regressions cover the real HCI/SLIP path, CRC and exact payload checks,
 sequence preservation, scheduler-only execution, rejected busy/invalid states,
-and queued START versus exit ordering. T096 and T114 test-version builds are
-also required; physical serial-exit qualification remains a separate step.
+and queued START versus exit ordering. On the Mercerwood T096, an explicit
+idle exit returned the application USB port in 1.51 seconds on the
+[2.4.14 preview 2 build](release-2.4.14.md#hardware-qualification).
 
 ## Start a saved slot
 

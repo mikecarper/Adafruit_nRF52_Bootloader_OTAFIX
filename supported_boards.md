@@ -1,11 +1,11 @@
 # Supported Boards
 
-The [OTAFIX 2.4.13 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13)
+The [OTAFIX 2.4.14 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14)
 provides 24 normal profiles, including MeshTracker X1 and the shared Wio
 Tracker L1 profile. Use the [download manifest](docs/bootloader-download-manifest.md)
 for exact files and checksums. The recovery archive contains 29 profiles.
 Ten source ports, including Heltec RC52 and ThinkNode M4, await hardware
-qualification. See the [release notes](docs/release-2.4.13.md) for test coverage.
+qualification. See the [release notes](docs/release-2.4.14.md) for test coverage.
 
 ## Adafruit Boards
 
@@ -46,7 +46,7 @@ before changing a Tower's storage profile. The historical internal-only target
 is source-only; current downloads use the combined SD-primary profile. Its
 shared identity does not authorize cross-profile LoRa installation.
 
-The five historical dedicated RAK profiles remain in the 2.4.13 recovery
+The five historical dedicated RAK profiles remain in the 2.4.14 recovery
 archive for installed-identity migration. They are not competing normal
 downloads. The historical internal-only Tower is excluded from that archive.
 See [recovery instructions](docs/recovery-allow-all.md).

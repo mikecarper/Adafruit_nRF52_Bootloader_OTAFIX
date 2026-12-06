@@ -8,10 +8,10 @@ are checked. `R_` builds retain a labelled package and the historical
 `3401_AUTO_DFU` and `4631_AUTO_DFU` identities for migration.
 See [bootloader replacement policy](bootloader-open-update-policy.md).
 
-Use `OTAFIX-2.4.13-R_recovery.zip` from the [2.4.13 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.13).
+Use `OTAFIX-2.4.14-R_recovery.zip` from the [2.4.14 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14).
 It contains 29 recovery profiles with inventory and checksums, including
 MeshTracker X1. The ten pending source ports and the historical internal-only
-Tower profile are excluded. See the [2.4.13 release notes](release-2.4.13.md)
+Tower profile are excluded. See the [2.4.14 release notes](release-2.4.14.md)
 for hardware coverage.
 
 The [historical 2.4.11 correction](release-2.4.11-recovery-correction.md)
@@ -19,7 +19,7 @@ records a RAK4631 Bluetooth application update through Nordic nRF Connect
 4.24.3 and MeshCore Open 9.5.5, starting from application 1.17.1.7. Its radio
 tuple and seven compared settings were preserved. That report describes
 qualification images and the historical source-only rebuild tags; use the
-2.4.13 archive for current recovery.
+2.4.14 archive for current recovery.
 
 The published 2.4.12 recovery builds ignore the incoming bootloader's board, name, version,
 BLMF/BLM2 manifest, manifest CRC and layout declarations. They accept older
@@ -33,7 +33,7 @@ address and transfer-completion checks. Remote signed `.mota` updates still
 require their exact board identity, whole-image CRC and layout metadata.
 
 The original 2.4.10 recovery archive predates this policy change and rejects
-the manifest-free 2.3 ZIP. Use a matching 2.4.13 bridge for a compatible direct
+the manifest-free 2.3 ZIP. Use a matching 2.4.14 bridge for a compatible direct
 downgrade; repackaging old binaries does not add the new behavior.
 
 ## Two-step USB recovery

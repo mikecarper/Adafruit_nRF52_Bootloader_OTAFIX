@@ -1,6 +1,8 @@
 # Adafruit nRF52 Bootloader Changelog
 
-## Unreleased
+## OTAFIX 2.4.14
+
+See the [release notes](docs/release-2.4.14.md).
 
 - Reboot from DFU after 12 minutes without firmware-update activity across
   nRF52 targets. Three short taps on a DFU or user button reboot an idle
