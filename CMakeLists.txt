@@ -461,7 +461,7 @@ if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW 
   target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
   target_link_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
 endif ()
-if (BOARD MATCHES "^(wiscore_rak4631_auto|xiao_nrf52840_ble(_sense)?)$" AND
+if (BOARD MATCHES "^(wiscore_rak4631_(auto|w25q16|board_rak15001_slot_c)|xiao_nrf52840_ble(_sense)?|lilygo_t_impulse_plus)$" AND
     OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Pack runtime interrupts with the USB and storage services they call.
   target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)

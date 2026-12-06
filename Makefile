@@ -750,7 +750,9 @@ ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
 endif
 endif
-ifneq ($(filter $(BOARD),wiscore_rak4631_auto xiao_nrf52840_ble xiao_nrf52840_ble_sense),)
+PACKED_IRQ_BOARDS = wiscore_rak4631_auto wiscore_rak4631_w25q16 wiscore_rak4631_board_rak15001_slot_c \
+  xiao_nrf52840_ble xiao_nrf52840_ble_sense lilygo_t_impulse_plus
+ifneq ($(filter $(BOARD),$(PACKED_IRQ_BOARDS)),)
 ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -includesrc/packed_runtime_irqs.h

@@ -123,7 +123,7 @@ jobs:
         cmake --build cmake-build-${{ matrix.board }}
 
     - name: Verify startup with USB interrupts packed into RAM
-      if: ${{ contains(fromJSON('["wiscore_rak4631_auto","xiao_nrf52840_ble","xiao_nrf52840_ble_sense"]'), matrix.board) }}
+      if: ${{ contains(fromJSON('["wiscore_rak4631_auto","wiscore_rak4631_w25q16","wiscore_rak4631_board_rak15001_slot_c","xiao_nrf52840_ble","xiao_nrf52840_ble_sense","lilygo_t_impulse_plus"]'), matrix.board) }}
       env:
         BOARD: ${{ matrix.board }}
       run: |
