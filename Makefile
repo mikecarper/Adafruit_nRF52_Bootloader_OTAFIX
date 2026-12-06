@@ -51,6 +51,13 @@ endif
 
 # Board specific
 -include src/boards/$(BOARD)/board.mk
+ifeq ($(filter 1,$(SIGNED_FW) $(RECOVERY_ALLOW_ALL_BOARDS)),)
+  ifeq ($(BOARD),t1000_e)
+    CFLAGS += -DMOTA_TRACKER_SLOT=0x55
+  else ifeq ($(BOARD),meshtracker_x1)
+    CFLAGS += -DMOTA_TRACKER_SLOT=0x56
+  endif
+endif
 
 # Match the early CMake exception: SD+NOR+internal is not a generic flag mix.
 # Presence, including =0, matters because the C guards use defined(...).

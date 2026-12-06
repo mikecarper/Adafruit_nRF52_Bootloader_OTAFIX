@@ -32,6 +32,9 @@ bool ota_delta_check_and_apply(void);
      defined(MOTA_ROLLBACK_HOST_TEST)) && \
     (defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH))
 #define MOTA_ROLLBACK_ENABLED 1
+#endif
+#if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_TRACKER_SLOT)
+#define MOTA_HAS_RESTORE_RECORD 1
 bool ota_rollback_pending(void);
 void ota_rollback_cancel(void);
 #endif

@@ -6,8 +6,11 @@
 #include "ota_layout.h"
 #include "ota_bl_info.h"
 #include "ota_ram_info.h"
-#if defined(MOTA_ROLLBACK_ENABLED)
+#if defined(MOTA_HAS_RESTORE_RECORD)
   #include "ota_rollback_record.h"
+#endif
+#if defined(MOTA_TRACKER_SLOT)
+  #include "ota_tracker_slot.h"
 #endif
 #if defined(MOTA_RAK_SD_STORE)
   #if !defined(OTA_DELTA_HOST_TEST)
@@ -28,7 +31,7 @@
   #include "ota_qspi.h"
 #endif
 #if defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE) || \
-  defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_ROLLBACK_ENABLED)
+  defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_HAS_RESTORE_RECORD)
   #include "usb/uf2/bootloader_image.h"
 #endif
 #include "detools/detools.h"
@@ -603,6 +606,9 @@ static bool external_staged_source(void) {
 // Only the explicitly selected source is read. An SD failure must never fall
 // back to an older approved container in internal flash (or vice versa).
 static int staged_read(uint32_t address_or_offset, void *dst, uint32_t len) {
+#if defined(MOTA_TRACKER_SLOT)
+  if (tracker_slot_size) return tracker_slot_read(address_or_offset, dst, len);
+#endif
 #if defined(MOTA_SD_CARD)
   if (g_sd_source) {
     if (address_or_offset > g_sd_total_size || len > g_sd_total_size - address_or_offset) {
@@ -1245,7 +1251,7 @@ static int hybrid_authorized_container_valid(void) {
 // compaction. Callers first prove payload_size == image_size and the complete
 // destination range. Read each source page before erasing its destination so
 // the bootloader's forward, overlapping compaction remains safe.
-#if defined(MOTA_BOOTLOADER_UPDATE_ENABLED) || defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH)
+#if defined(MOTA_BOOTLOADER_UPDATE_ENABLED) || defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH) || defined(MOTA_TRACKER_SLOT)
 __attribute__((noinline, noclone)) static uint32_t copy_staged_full_image(
     uint32_t source, uint32_t size, uint32_t destination) {
   for (uint32_t off = 0; off < size; off += PAGE) {
@@ -1279,7 +1285,7 @@ static bool finish_app_update(uint32_t size, const uint8_t hash[32]) {
   return true;
 }
 
-#if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH)
+#if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH) || defined(MOTA_TRACKER_SLOT)
 static bool copy_external_app(uint32_t source, uint32_t size, const uint8_t hash[32]) {
   const uint32_t result = copy_staged_full_image(source, size, APP_BASE);
   if (result) {
@@ -1830,6 +1836,9 @@ static uint32_t rollback_armed_page;
 #endif
 
 static bool finish_apply(bool result) {
+#if defined(MOTA_TRACKER_SLOT)
+  tracker_slot_close();
+#endif
 #if defined(MOTA_SD_CARD)
   // A rejected handoff falls through to the application without a hardware
   // reset, so do not leave SPIM2 or the SD pins owned by the bootloader.
@@ -2119,13 +2128,22 @@ reject:
   return finish_apply(false);
 }
 
+#if defined(MOTA_HAS_RESTORE_RECORD)
 #if defined(MOTA_ROLLBACK_ENABLED)
 __attribute__((used, aligned(4))) static const char rollback_capability[] =
     MOTA_ROLLBACK_CAPABILITY;
+#endif
 
 #if !defined(SIGNED_FW) && !RECOVERY_ALLOW_ALL_BOARDS
 #define MOTA_DUAL_BOOT_ENABLED 1
-__attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY;
+__attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY
+#if defined(MOTA_TRACKER_SLOT)
+    TRACKER_SLOT_CAPABILITY
+#if defined(TRACKER_SLOT_DEFLATE)
+    TRACKER_DEFLATE_CAPABILITY
+#endif
+#endif
+    ;
 static bool slot_request(uint32_t phase) {
   return phase == MOTA_SLOT_ARMED || phase == MOTA_SLOT_COPYING;
 }
@@ -2149,9 +2167,14 @@ static uint32_t rollback_page(bool ready) {
     const uint32_t page = i == 0 ? MOTA_ROLLBACK_EXPANDED_PAGE : MOTA_ROLLBACK_LEGACY_PAGE;
     const mota_rollback_record_t *record = rollback_record_at(page);
     const uint32_t phase = record->phase;
+#if defined(MOTA_TRACKER_SLOT)
+    if (!ready && tracker_slot_media(record->media) && slot_request(phase) &&
+        mota_rollback_valid(record, APP_BASE, page)) return page;
+#else
     if ((ready ? phase == MOTA_ROLLBACK_READY :
          phase == MOTA_ROLLBACK_TRIAL || mota_rollback_should_restore(phase) || slot_request(phase)) &&
         mota_rollback_valid(record, APP_BASE, page)) return page;
+#endif
   }
   return 0;
 }
@@ -2162,6 +2185,7 @@ static bool rollback_phase(uint32_t page, uint32_t phase) {
   return *(const volatile uint32_t *)rollback_pointer(address, sizeof(phase)) == phase;
 }
 
+#if defined(MOTA_ROLLBACK_ENABLED)
 static bool rollback_arm(const struct mota_min *m, uint8_t medium) {
   const uint32_t page = rollback_page(true);
   if (page == 0) return true;
@@ -2203,12 +2227,16 @@ static bool rollback_arm(const struct mota_min *m, uint8_t medium) {
   rollback_armed_page = page;
   return true;
 }
+#endif
 
 static bool rollback_restore(uint32_t page) {
   const mota_rollback_record_t *record = rollback_record_at(page);
   const uint32_t size = record->previous_size;
   uint32_t source = 0;
   bool ready = false;
+#if defined(MOTA_TRACKER_SLOT)
+  ready = tracker_slot_open(record->media, record->offset, size);
+#endif
 #if defined(MOTA_SD_CARD)
   if (record->media == GPREGRET2_OTA_STAGE_SD) {
 #if defined(MOTA_SD_DUAL_STORE) || defined(MOTA_RAK_SD_STORE)
@@ -2281,6 +2309,7 @@ void ota_rollback_cancel(void) {
   if (page) rollback_phase(page, MOTA_ROLLBACK_DONE);
 }
 
+#if defined(MOTA_ROLLBACK_ENABLED)
 static bool rollback_trial_capable(uint32_t limit) {
   const uint32_t *image = (const uint32_t *)rollback_pointer(APP_BASE, limit);
   for (uint32_t words = limit / 4u; words >= 2u; --words, ++image) {
@@ -2301,9 +2330,15 @@ static bool start_trial_watchdog(void) {
 #endif
 }
 #endif
+#endif
 
 bool ota_delta_check_and_apply(void) {
-#if defined(MOTA_ROLLBACK_ENABLED)
+#if defined(MOTA_TRACKER_SLOT)
+  if (*(const volatile char *)slot_capability != 'M') return false;
+  const uint32_t page = gpregret_get() == 0 ? rollback_page(false) : 0;
+  if (page) return rollback_restore(page);
+  return ota_apply_requested();
+#elif defined(MOTA_ROLLBACK_ENABLED)
   if (*(const volatile char *)rollback_capability != 'M') return false;
 #ifdef MOTA_DUAL_BOOT_ENABLED
   if (*(const volatile char *)slot_capability != 'M') return false;

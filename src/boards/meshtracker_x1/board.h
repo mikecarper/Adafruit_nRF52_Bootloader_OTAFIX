@@ -5,7 +5,7 @@
 
 // Supported internal-staging X1 profile, not a Wio Tracker L1 alias.
 // Pin and factory-identity evidence: docs/meshtracker-x1-qualification.md.
-// No external flash, sensor, GNSS, RTC, haptic, or power-latch pins are driven.
+// The external flash rail is enabled only for an explicit saved-slot switch.
 
 #define LEDS_NUMBER 2
 #define LED_PRIMARY_PIN PINNUM(0, 3)

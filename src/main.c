@@ -270,7 +270,7 @@ int main(void) {
   }
 
   if (reset_after_app_update) {
-#if defined(MOTA_ROLLBACK_ENABLED)
+#if defined(MOTA_HAS_RESTORE_RECORD)
     ota_rollback_cancel();
 #endif
 #if defined(MOTA_RAK_SD_STORE)
@@ -451,7 +451,7 @@ static void check_dfu_mode(void) {
   bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
   bool const app_single_tap = APP_ASKS_FOR_SINGLE_TAP_RESET();
 
-#if defined(MOTA_ROLLBACK_ENABLED)
+#if defined(MOTA_HAS_RESTORE_RECORD)
   // Manual transport requests, buttons and reset taps take precedence.
   // A pending rollback supersedes only the automatic DFU fallback.
   bool const rollback_first = !copy_needs_recovery && !dfu_start && !(reason_reset_pin && app_single_tap) &&

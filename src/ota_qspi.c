@@ -3,7 +3,7 @@
 #include "ota_qspi_alignment.h"
 #include "ota_qspi_wake.h"
 
-#if defined(MOTA_QSPI_FLASH) && !defined(OTA_DELTA_HOST_TEST)
+#if (defined(MOTA_QSPI_FLASH) || defined(MOTA_TRACKER_SLOT)) && !defined(OTA_DELTA_HOST_TEST)
 
 #if defined(MOTA_RAK_SD_STORE)
   #include "ota_rak_spi_nor.h"
@@ -14,6 +14,27 @@
   #include "hal/nrf_gpio.h"
   #include "nrf_delay.h"
   #include "watchdog.h"
+
+  #if defined(MOTA_TRACKER_SLOT)
+    // Seeed GD25Q64. X1 and T1000-E share the data pins, but not the power switch.
+    #define MOTA_QSPI_SCK_PIN 19u
+    #define MOTA_QSPI_CSN_PIN 20u
+    #define MOTA_QSPI_IO0_PIN 21u
+    #define MOTA_QSPI_IO1_PIN 22u
+    #define MOTA_QSPI_IO2_PIN 23u
+    #define MOTA_QSPI_IO3_PIN 32u
+    #define MOTA_QSPI_POWER_ACTIVE 1u
+    #if MOTA_TRACKER_SLOT == 0x55
+      #define MOTA_QSPI_POWER_PIN 45u
+    #elif MOTA_TRACKER_SLOT == 0x56
+      #define MOTA_QSPI_POWER_PIN 15u
+    #else
+      #error "Unknown tracker flash rail"
+    #endif
+    #define MOTA_QSPI_JEDEC_MANUFACTURER 0xC8u
+    #define MOTA_QSPI_JEDEC_MEMORY_TYPE 0x40u
+    #define MOTA_QSPI_JEDEC_CAPACITY 0x17u
+  #endif
 
   #define QSPI_APPROVAL_LEN 4u
   #define QSPI_DPD_ENTER            0xB9u
@@ -295,8 +316,8 @@ bool ota_qspi_init(void) {
   #endif
 
   #if defined(MOTA_QSPI_POWER_PIN)
-  nrf_gpio_cfg_output(MOTA_QSPI_POWER_PIN);
   nrf_gpio_pin_write(MOTA_QSPI_POWER_PIN, MOTA_QSPI_POWER_ACTIVE);
+  nrf_gpio_cfg_output(MOTA_QSPI_POWER_PIN);
   nrf_delay_ms(2);
   #endif
 
@@ -424,6 +445,7 @@ static bool read_aligned(uint32_t offset, uint8_t *dst, uint32_t len) {
   return wait_ready();
 }
 
+#if !defined(MOTA_TRACKER_SLOT)
 static bool write_aligned(uint32_t offset, const uint8_t *src, uint32_t len) {
   if ((offset & (OTA_QSPI_DMA_ALIGNMENT - 1u)) != 0 ||
       ((uintptr_t)src & (OTA_QSPI_DMA_ALIGNMENT - 1u)) != 0 ||
@@ -436,6 +458,7 @@ static bool write_aligned(uint32_t offset, const uint8_t *src, uint32_t len) {
   nrf_qspi_task_trigger(NRF_QSPI, NRF_QSPI_TASK_WRITESTART);
   return wait_ready() && wait_memory_ready(QSPI_PROGRAM_WAIT_STEPS);
 }
+#endif
 
 bool ota_qspi_read(uint32_t offset, void *dst, uint32_t len) {
   if (g_capacity == 0 || dst == NULL || offset > g_capacity || len > g_capacity - offset) {
@@ -456,6 +479,7 @@ bool ota_qspi_read(uint32_t offset, void *dst, uint32_t len) {
   return true;
 }
 
+#if !defined(MOTA_TRACKER_SLOT)
 bool ota_qspi_write(uint32_t offset, const void *src, uint32_t len) {
   // The bootloader only clears the four-byte approval word. Keep this helper
   // purpose-specific instead of carrying a general NOR writer.
@@ -481,6 +505,7 @@ bool ota_qspi_write(uint32_t offset, const void *src, uint32_t len) {
          read_aligned(window.offset, verify, window.length) &&
          memcmp(verify, expected, window.length) == 0;
 }
+#endif
 
 #endif // !MOTA_RAK_SD_STORE
-#endif // MOTA_QSPI_FLASH && !OTA_DELTA_HOST_TEST
+#endif // QSPI staging or tracker slot reader on hardware

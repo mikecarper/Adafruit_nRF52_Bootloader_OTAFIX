@@ -497,6 +497,7 @@ sanitize:
 	$(MAKE) CFLAGS="$(SANITIZER_CFLAGS)" check
 
 clean:
+	rm -f tracker_t1000_slot_test tracker_x1_slot_test
 	rm -f bootloader_mota_raw_x1_test bootloader_mota_raw_qspi_test bootloader_mota_raw_sd_test bootloader_mota_raw_only_rak_test
 	rm -f readback_qspi_internal_test
 	rm -f ota_rollback_record_test rak_oled_test muzi_superio_test
@@ -545,3 +546,19 @@ check: rak_auto_apply_4631_test rak_auto_apply_3401_test rak_auto_hybrid_4631_te
 check: readback_x1_internal_v7_test bootloader_mota_x1_internal_v7_test
 check: readback_solar_internal_test bootloader_mota_solar_internal_test
 check: readback_qspi_internal_test
+
+tracker_t1000_slot_test: TRACKER_MEDIA=0x55
+tracker_x1_slot_test: TRACKER_MEDIA=0x56
+tracker_t1000_slot_test tracker_x1_slot_test: TRACKER_CODEC=-DMOTA_TRACKER_DEFLATE_HOST_TEST -I../lib/tinf ../lib/tinf/tinflate.c
+tracker_t1000_slot_test tracker_x1_slot_test: ../lib/tinf/tinflate.c
+tracker_t1000_slot_test tracker_x1_slot_test: tracker_slot_test.c $(SRC)/ota_delta.c $(wildcard $(SRC)/ota*.h) \
+    $(SRC)/detools/detools.c $(SRC)/sha256.c $(SRC)/usb/uf2/bootloader_image.c
+	$(CC) $(CFLAGS) -DMOTA_TRACKER_SLOT=$(TRACKER_MEDIA) -DOTA_DELTA_HOST_TEST -DMOTA_ROLLBACK_HOST_TEST \
+	  -DMOTA_NRF52_APP_BASE=0x27000 $(INC) tracker_slot_test.c $(SRC)/detools/detools.c $(SRC)/sha256.c \
+	  $(SRC)/usb/uf2/bootloader_image.c $(TRACKER_CODEC) -o $@
+
+.PHONY: check-tracker-slots
+check-tracker-slots: tracker_t1000_slot_test tracker_x1_slot_test
+	./tracker_t1000_slot_test
+	./tracker_x1_slot_test
+check: check-tracker-slots

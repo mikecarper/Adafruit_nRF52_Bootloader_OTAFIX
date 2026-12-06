@@ -40,6 +40,7 @@ static uint8_t superblocks[256];
 #define NRF_GPIO_PIN_PULLDOWN 1
 #include BOARD_HEADER
 #include "dfu_entry.h"
+#include "ota_delta.h"
 #include "usb/usb_wait.h"
 #if defined(REQUIRE_SINGLE_BUTTON) && defined(BUTTON_DFU_OTA)
 #error "P0.18 is RESET, not a second T1000 user button"
@@ -60,7 +61,7 @@ void usb_wait_watch_insert(bool after_probe) {
   insert_watch = after_probe ? 2 : 1;
 }
 #if defined(MOTA_ROLLBACK_ENABLED)
-static bool ota_rollback_pending(void) { return rollback_pending && power.GPREGRET == 0; }
+bool ota_rollback_pending(void) { return rollback_pending && power.GPREGRET == 0; }
 #endif
 #if defined(MOTA_RAK_SD_STORE)
 static struct { uint32_t RUNSTATUS, CONFIG, CRV, RREN, TASKS_START; } watchdog;

@@ -38,7 +38,7 @@ when upgrading from existing X1 firmware.
 
 ## Deliberate storage and GPIO limits
 
-The supported profile has `MOTA_INTERNAL_BOOTLOADER_UPDATE` only. It supports signed
+The released 2.4.13 profile has `MOTA_INTERNAL_BOOTLOADER_UPDATE` only. It supports signed
 bootloader self-updates and exact-base application deltas subject to the
 internal workspace and retained-RAM limits. It does **not** support full
 application mOTA images and does not advertise or probe QSPI.
@@ -52,10 +52,38 @@ identity to the internal layout. The name remains unchanged by promotion, so
 existing exact-profile test images and future updates do not acquire a new
 target identity. USB board ID is `0x28860057`, mOTA target `0xCDDA9FF9`.
 
-There are no peripheral GPIO hooks. The flash rail and flash pins, GNSS,
+In 2.4.13 there are no peripheral GPIO hooks. The flash rail and flash pins, GNSS,
 sensors, RTC, haptic driver, buzzer, radio reset and charge/status inputs remain
 undriven at reset. This limits speculative electrical behavior; it does not
 prove that the product power controller will remain awake throughout DFU.
+
+## Saved application slots in standard source builds
+
+New standard X1 builds expose `MC2SX1L1` alongside `MC2SLOT1`. Only an explicit
+saved-slot request powers the GD25Q64 rail on P0.15. The bootloader checks JEDEC
+ID C8 40 17 and follows the saved LittleFS v1 file's 4 KiB block chain. It checks
+the complete image hash against the internal record before the first application
+erase, then verifies the installed bytes. The external device is read-only in
+the bootloader. The normal LoRa staging identity stays `X1INT_DFU`.
+[Seeed hardware diagram, page 4](https://files.seeedstudio.com/Bazaar/product_pdf/100019795.pdf#page=4)
+
+The T1000-E has a separate `MC2ST1E1` reader. Its rail is P1.13. It recognizes
+an application-provisioned raw store using the 16-byte `MCT1SLOT1GD25Q64` marker,
+the otherwise erased first 8 KiB and the slot starts at 5, 6 and 7 MiB. The
+application preserves both published slots while saving a new generation.
+[T1000-E flash pin map](https://github.com/lyusupov/SoftRF/blob/e25313547f49654e4c23336ac08a6865e78d784b/software/firmware/source/SoftRF/src/platform/iomap/Seeed_T1000E.h#L65)
+
+Standard packed builds also expose `MC2X1DZ1` (X1) or `MC2T1DZ1` (T1000-E).
+The application may store independent 2 KiB DEFLATE blocks, keeping individual
+blocks raw when compression would increase their size. X1 uses an ordinary
+LittleFS file. On a newly provisioned T1000-E, the `MCT1SLOT2GD25Q64` marker
+records the three equal, page-aligned extent sizes at the end of the chip.
+Each extent begins with the length of its stored stream. Both readers check
+the complete decoded image hash before copying any firmware page.
+
+The host tests exercise both readers and interrupted page copies. Physical
+qualification still needs a slot switch on battery and on USB with existing
+user data, followed by a power interruption during a switch and recovery.
 
 ## Linux Legacy BLE application updates
 
