@@ -122,11 +122,13 @@ jobs:
         grep -Fxq 'SIGNED_FW:BOOL=OFF' cmake-build-${{ matrix.board }}/CMakeCache.txt
         cmake --build cmake-build-${{ matrix.board }}
 
-    - name: Verify the packed RAK4631 startup image
-      if: ${{ matrix.board == 'wiscore_rak4631_auto' }}
+    - name: Verify startup with USB interrupts packed into RAM
+      if: ${{ contains(fromJSON('["wiscore_rak4631_auto","xiao_nrf52840_ble","xiao_nrf52840_ble_sense"]'), matrix.board) }}
+      env:
+        BOARD: ${{ matrix.board }}
       run: |
         pip3 install unicorn==2.1.4
-        image=cmake-build-wiscore_rak4631_auto/bootloader
+        image="cmake-build-$BOARD/bootloader"
         python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
 
     - name: Select normal release profile

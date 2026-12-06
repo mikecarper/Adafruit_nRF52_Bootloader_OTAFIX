@@ -748,7 +748,11 @@ ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 # Unsigned Secure DFU with populated USB information files on the three-backend RAK4631.
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
-ifeq ($(OTAFIX_PACKED_CODE),1)
+endif
+endif
+ifneq ($(filter $(BOARD),wiscore_rak4631_auto xiao_nrf52840_ble xiao_nrf52840_ble_sense),)
+ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)
+ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -includesrc/packed_runtime_irqs.h
 endif
 endif
