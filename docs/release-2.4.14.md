@@ -34,6 +34,11 @@ Keep a copy of the application's settings and its exact-board firmware
 before a combined SoftDevice/bootloader update. Reinstall the application
 afterward and check its version and identity.
 
+If a board on 2.4.13 runs stock firmware and copying the bootloader UF2
+leaves the old version installed, use the exact-board USB DFU ZIP to make
+the first upgrade. Version 2.4.14 can also stage a bootloader UF2 when
+it can verify the stock application boundary and the scratch space.
+
 Use `OTAFIX-2.4.14-bootloader-mota.zip` for the signed LoRa bootloader
 packages. The separate `OTAFIX-2.4.14-R_recovery.zip` contains temporary
 bridges for migrating installed bootloader identities.
@@ -59,3 +64,9 @@ image at the start of the transfer. The protected range allowed 708,608
 application bytes. A 547,968-byte Room Server image then succeeded on the
 same port in the same DFU session. After reboot, the running application,
 radio identity and storage layout matched the original.
+
+The T1000-E also completed a Bluetooth recovery to its original 606,016-byte
+Companion application with an occupied rollback journal. USB readback
+confirmed the original application hash, identity and channel records.
+The tracker kept its existing storage contents. A/B staging requires a
+usable rollback journal as well as enough space for both application slots.
