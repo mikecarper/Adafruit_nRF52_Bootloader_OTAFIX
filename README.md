@@ -322,13 +322,11 @@ the mounted drive.
   every real USB event and limits only the deferred MSC retry. Each retry now
   performs at most one complete page erase (about 85 ms on nRF52840/833), with
   a complete USB queue drain between busy retries.
-- Legacy serial DFU completes a page-rounded erase of the entire destination
-  bank during START_DFU preparation, before reporting ready or accepting DATA.
-  An attempted USB optimization that moved later page erases into the ordered
-  DATA stream disconnected a real XIAO transfer at a page boundary, so both
-  USB CDC and hardware-UART builds retain the proven erase-free DATA path. The
-  expected multi-second START preparation is intentional, and each page erase
-  feeds an inherited watchdog.
+- Legacy serial DFU acknowledges each accepted packet after processing it. An
+  image outside the board's application region stops at START, and a fitting
+  image can be retried on the same port. USB CDC and hardware UART erase each
+  destination page as needed. The sender waits for the acknowledgement while
+  the bootloader writes each packet.
 The XIAO failure used for the second scheduler correction was not a released
 2.4.4 image. Its exact INFO string was
 `0.11.0-OTAFIX2.4.3-3-gffb1580-dirty-test-version-0x02040401`, identifying a

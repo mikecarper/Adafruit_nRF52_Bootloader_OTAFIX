@@ -103,6 +103,7 @@
 #define HCI_TRANSPORT_H__
 
 #include <stdint.h>
+#include <stdbool.h>
 #include "nrf_error.h"
 
 #ifdef __cplusplus
@@ -243,12 +244,13 @@ uint32_t hci_transport_rx_pkt_extract(uint8_t ** pp_buffer, uint16_t * p_length)
  * RX memory pointed to by p_buffer is freed and can be reused by the underlying transport layer.
  *
  * @param[in] p_buffer              Pointer to the buffer that has been consumed.
+ * @param[in] accepted              Advance the reliable ACK only after successful processing.
  *
  * @retval NRF_SUCCESS              Operation success.
  * @retval NRF_ERROR_NO_MEM         Operation failure. No packet available to consume.
  * @retval NRF_ERROR_INVALID_ADDR   Operation failure. Not a valid pointer.
  */
-uint32_t hci_transport_rx_pkt_consume(uint8_t * p_buffer);
+uint32_t hci_transport_rx_pkt_consume(uint8_t * p_buffer, bool accepted);
 
 
 #ifdef __cplusplus

@@ -13,11 +13,11 @@ static bool bootloader_dfu_control_idle(void) { return !uf2_active; }
 #include "capability_reply.inc"
 #ifdef NRF52832_XXAA
 static const uint8_t payload[] = {4, 0, 0, 0};
-static bool defer;
-static uint8_t *deferred;
 #else
 static const uint8_t payload[] = {1, 0xc0, 0xdb, 0}; // Exercise both SLIP escape codes.
 #endif
+static bool defer;
+static uint8_t *deferred;
 
 unsigned tud_cdc_available(void) { return input_size - input_read; }
 bool uf2_file_write_active(void) { return uf2_active; }
@@ -68,10 +68,8 @@ static void on_packet(hci_transport_evt_t event) {
   assert(hci_transport_rx_pkt_extract(&data, &length) == NRF_SUCCESS);
   bool const control = serial_dfu_exit_packet(data, length);
   assert(control || (length == sizeof(payload) && memcmp(data, payload, length) == 0));
-#ifdef NRF52832_XXAA
   if (!control && defer) { assert(!deferred); deferred = data; ++delivered; return; }
-#endif
-  assert(hci_transport_rx_pkt_consume(data) == NRF_SUCCESS);
+  assert(hci_transport_rx_pkt_consume(data, true) == NRF_SUCCESS);
   if (control) ++controls;
   else ++delivered;
 }
@@ -152,21 +150,25 @@ int main(void) {
   vendor(1, false);
   assert(delivered == 0 && output_size == 0);
   uf2_active = false;
+  // A policy rejection releases its buffer without acknowledging sequence 1.
+  // A new acceptable START can use sequence 1 on the same open transport.
+  defer = true;
+  vendor(1, false);
+  assert(deferred && !output_size && delivered == 1);
+  assert(hci_transport_rx_pkt_consume(deferred, false) == NRF_SUCCESS && !output_size);
+  deferred = NULL;
+  delivered = 0;
   const unsigned initial_controls = controls;
   for (unsigned i = 1; i <= 10; ++i) {
     unsigned seq = i & 7u, next = (seq + 1u) & 7u;
-#ifdef NRF52832_XXAA
     defer = true;
     vendor(seq, false);
     assert(deferred && !output_size && delivered == i);
     vendor(seq, false); // host retries before page erase completes
     assert(!output_size && delivered == i);
-    assert(hci_transport_rx_pkt_consume(deferred) == NRF_SUCCESS);
+    assert(hci_transport_rx_pkt_consume(deferred, true) == NRF_SUCCESS);
     deferred = NULL;
     defer = false;
-#else
-    vendor(seq, false);
-#endif
     expect_ack(next);
     assert(delivered == i);
     vendor_payload(0, false, exit_payload, sizeof(exit_payload) - 1);

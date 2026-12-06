@@ -284,13 +284,12 @@ BOT/bus reset which releases an abandoned command and incomplete eject without
 blessing or cancelling a complete pending image. Abort/session-reset paths
 still cancel rather than bless an incomplete image.
 
-The Legacy serial DFU erase regression guards the separate CDC/UART contract in
-both the single- and dual-bank implementations. Every page covering the full
-announced image is erased during START preparation, before the ready callback;
-the DATA path writes into that prepared bank without any erase state or page
-boundary stall. The test also pins the page-alignment/round-up behavior and
-checks that this serial correction did not replace MSC's separately retryable
-one-complete-page erase phase.
+The Legacy serial DFU tests exercise the HCI wire format and the firmware
+handler. A rejected packet leaves the receive sequence available for a retry.
+Accepted intermediate DATA advances the sequence, and a failed final check
+withholds the STOP acknowledgement. The erase regression checks page-paced
+writes on USB CDC and hardware UART for both banks, and the independent MSC
+retry for UF2 files.
 
 The Legacy DFU bounds regression also pins HCI's physical and declared payload
 length checks, serial START framing, queue publication order, coherent update

@@ -27,6 +27,7 @@
 #include "usb/uf2/bootloader_image.h"
 #include "system_reset.h"
 #include "sdk_common.h"
+#include "legacy_serial_write.h"
 
 #include "boards.h"
 #ifdef DUAL_BLE_DFU
@@ -387,14 +388,7 @@ static uint32_t store_data(uint8_t *data, uint32_t length, uint32_t offset)
         return result;
     }
 
-    // The first page was erased by prepare. Erase each further page once,
-    // including when a serial packet crosses a page boundary.
-    uint32_t next_page = MAX(CODE_PAGE_SIZE, NRFX_CEIL_DIV(offset, CODE_PAGE_SIZE) * CODE_PAGE_SIZE);
-    if (next_page < offset + length)
-    {
-        flash_nrf5x_erase(DFU_BANK_0_REGION_START + next_page, offset + length - next_page);
-    }
-    flash_nrf5x_write_erased(DFU_BANK_0_REGION_START + offset, data, length);
+    serial_dfu_write(DFU_BANK_0_REGION_START, offset, data, length);
     return NRF_SUCCESS;
 }
 

@@ -97,6 +97,8 @@ static void flash_nrf5x_write_erased(uint32_t a, const void *p, uint32_t n) {
     ++stores;
 }
 
+#include "legacy_serial_write.h"
+
 @BANK@
 
 static void complete_erase(void) {

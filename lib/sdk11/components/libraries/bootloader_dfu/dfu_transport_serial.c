@@ -111,7 +111,7 @@ static void data_queue_init(void)
  *
  * @param[in] element_index index of the element.
  */
-static uint32_t data_queue_element_free(uint8_t element_index)
+static uint32_t data_queue_element_free(uint8_t element_index, bool accepted)
 {
     uint8_t * p_data;
     uint32_t  retval;
@@ -125,7 +125,7 @@ static uint32_t data_queue_element_free(uint8_t element_index)
         {
             m_data_queue.count--;
             data_queue_element_init (element_index);
-            retval = hci_transport_rx_pkt_consume((p_data - 4));
+            retval = hci_transport_rx_pkt_consume(p_data - 4, accepted);
             APP_ERROR_CHECK(retval);
         }
     }
@@ -180,7 +180,7 @@ static void data_queue_flush(void)
     for (index = 0; index < MAX_BUFFERS; index++)
     {
          // In this case it does not matter if free succeeded or not as data packets are being flushed because DFU Trnsport was closed
-        (void)data_queue_element_free(index);
+        (void)data_queue_element_free(index, false);
     }
 }
 
@@ -215,13 +215,16 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                 switch (DATA_QUEUE_ELEMENT_GET_PTYPE(index))
                 {
                     case DATA_PACKET:
-                        (void)dfu_data_pkt_handle(packet);
+                        retval = dfu_data_pkt_handle(packet);
+                        // Both banks report this while waiting for more DATA.
+                        if (retval == NRF_ERROR_INVALID_LENGTH) retval = NRF_SUCCESS;
                         break;
 
                     case START_PACKET:
                         packet->params.start_packet =
                             (dfu_start_packet_t*)packet->params.data_packet.p_data_packet;
-                        if (dfu_start_pkt_handle(packet) == NRF_SUCCESS)
+                        retval = dfu_start_pkt_handle(packet);
+                        if (retval == NRF_SUCCESS)
                         {
                             m_serial_started = true;
                         }
@@ -247,11 +250,8 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                             if (NRF_SUCCESS == retval)
                             {
                                 led_state(STATE_WRITING_FINISHED);
-                                return;
                             }
                         }
-                        // A rejected STOP falls through to normal cleanup so it
-                        // cannot remain at the queue head and block later data.
                         break;
 
                     case SERIAL_DFU_EXIT_PACKET: {
@@ -260,7 +260,7 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
 #ifdef MOTA_DUAL_BOOT_ENABLED
                         const uint8_t target = ((const uint8_t *)packet->params.data_packet.p_data_packet)[11];
 #endif
-                        retval = data_queue_element_free(index);
+                        retval = data_queue_element_free(index, true);
                         APP_ERROR_CHECK(retval);
 #ifdef MOTA_DUAL_BOOT_ENABLED
                         if (target == 'A' || target == 'B') {
@@ -274,12 +274,14 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                     }
 
                     default:
-                        // No implementation needed.
+                        retval = NRF_ERROR_INVALID_PARAM;
                         break;
                 }
 
-                // Free the processed element.
-                retval = data_queue_element_free(index);
+                // A rejected START leaves the old app and the initial sequence
+                // intact. After an accepted START, reopen DFU on a fatal error.
+                if (retval != NRF_SUCCESS && m_serial_started) bootloader_dfu_restart();
+                retval = data_queue_element_free(index, retval == NRF_SUCCESS);
                 APP_ERROR_CHECK(retval);
             }
         }
@@ -338,7 +340,7 @@ void rpc_transport_event_handler(hci_transport_evt_t event)
     if (p_rpc_cmd_buffer != NULL && NRF_SUCCESS != retval)
     {
         // Free the packet that could not be processed.
-        retval = hci_transport_rx_pkt_consume(p_rpc_cmd_buffer);
+        retval = hci_transport_rx_pkt_consume(p_rpc_cmd_buffer, false);
         APP_ERROR_CHECK(retval);
     }
 }

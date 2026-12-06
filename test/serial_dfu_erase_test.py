@@ -63,19 +63,6 @@ def require_prepare_erase(
         raise AssertionError(f"{signature} reports ready before its complete erase")
 
 
-def require_erase_free_data(source: str, direct_write: str) -> None:
-    for forbidden in ("m_direct_erase_next", "packet_end"):
-        if forbidden in source:
-            raise AssertionError(f"serial DATA erase state remains: {forbidden}")
-    data = function_source(source, "uint32_t dfu_data_pkt_handle(")
-    if "flash_nrf5x_erase(" in data:
-        raise AssertionError("Legacy serial DATA handling must never erase flash")
-    if direct_write not in data:
-        raise AssertionError("Legacy serial DATA handling lost its direct write")
-    if "flash_nrf5x_flush(false);" not in data:
-        raise AssertionError("Legacy serial DATA completion lost its final flush")
-
-
 def main() -> None:
     single = SINGLE_BANK_SOURCE.read_text()
     dual = DUAL_BANK_SOURCE.read_text()
@@ -92,7 +79,7 @@ def main() -> None:
     require_prepare_erase(
         dual,
         "static void prepare_selected_bank(",
-        "flash_nrf5x_erase(mp_storage_handle_active->block_id, image_size);",
+        "flash_nrf5x_erase(mp_storage_handle_active->block_id, CODE_PAGE_SIZE);",
         "pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_CLEAR_OP_CODE",
     )
     dual_start = function_source(dual, "uint32_t dfu_start_pkt_handle(")
@@ -111,11 +98,11 @@ def main() -> None:
         raise AssertionError("Legacy SD+bootloader page-count model changed")
 
     store = function_source(single, "static uint32_t store_data(")
-    assert store.index("flash_nrf5x_erase(") < store.index("flash_nrf5x_write_erased(")
-    require_erase_free_data(
-        dual,
-        "mp_storage_handle_active->block_id + m_data_received",
-    )
+    dual_data = function_source(dual, "uint32_t dfu_data_pkt_handle(")
+    assert "serial_dfu_write(DFU_BANK_0_REGION_START, offset, data, length);" in store
+    assert "serial_dfu_write(mp_storage_handle_active->block_id, m_data_received, p_data, data_length);" in dual_data
+    serial_write = (ROOT / "src/legacy_serial_write.h").read_text()
+    assert serial_write.index("flash_nrf5x_erase(") < serial_write.index("flash_nrf5x_write_erased(")
 
     # This rollback is serial-only. MSC application writes must retain their
     # separately retryable, one-complete-page erase phase.
@@ -132,7 +119,7 @@ def main() -> None:
 
     print(
         "Legacy serial DFU erase checks passed: "
-        f"single-bank page pacing, dual-bank {legacy_pages} pages upfront, MSC retry preserved"
+        "page-paced writes in both banks, MSC retry preserved"
     )
 
 

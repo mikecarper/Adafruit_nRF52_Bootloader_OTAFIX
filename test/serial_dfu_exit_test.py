@@ -56,7 +56,8 @@ static unsigned m_update_status, exits, app_checks, consumed, mutations, schedul
 static bool bank_idle, msc_busy, secure_session, valid_app, foreground;
 static uint8_t packets[24][64];
 static bool owned[24];
-static unsigned extracted, allocated, schedule_error;
+static unsigned extracted, allocated, schedule_error, accepted_count, restart_count, bank_result;
+static void bootloader_dfu_restart(void) { ++restart_count; }
 static void (*scheduled[24])(void *, uint16_t);
 static bool flash_pending, slot_available;
 static unsigned slot_checked;
@@ -77,8 +78,8 @@ static void bootloader_dfu_update_process(dfu_update_status_t const *status) {
 }
 static void led_state(unsigned state) { (void)state; }
 static void dfu_register_callback(void (*callback)(uint32_t, uint32_t, uint8_t *)) { (void)callback; }
-static uint32_t dfu_data_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutations; return 0; }
-static uint32_t dfu_start_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutations; bank_idle = false; return 0; }
+static uint32_t dfu_data_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutations; return bank_result; }
+static uint32_t dfu_start_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutations; if (!bank_result) bank_idle = false; return bank_result; }
 static uint32_t dfu_init_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutations; return 0; }
 static uint32_t dfu_init_pkt_complete(void) { ++mutations; return 0; }
 static uint32_t dfu_image_validate(void) { ++mutations; return NRF_ERROR_INVALID_STATE; }
@@ -93,7 +94,8 @@ static uint16_t extract_length;
 static uint32_t hci_transport_rx_pkt_extract(uint8_t **data, uint16_t *length) {
   *data = packets[extracted]; *length = extract_length; return NRF_SUCCESS;
 }
-static uint32_t hci_transport_rx_pkt_consume(uint8_t *data) {
+static uint32_t hci_transport_rx_pkt_consume(uint8_t *data, bool accepted) {
+  if (accepted) ++accepted_count;
   unsigned index = (unsigned)(data - &packets[0][0]) / sizeof(packets[0]);
   assert(index < 24 && owned[index]); owned[index] = false; ++consumed; return NRF_SUCCESS;
 }
@@ -115,6 +117,7 @@ static void reset(void) {
   assert(!foreground);
   for (unsigned i = 0; i < allocated; ++i) assert(!owned[i]);
   allocated = scheduled_count = consumed = mutations = exits = app_checks = schedule_error = 0;
+  accepted_count = restart_count = bank_result = 0;
   bank_idle = valid_app = true; msc_busy = secure_session = false;
   m_update_status = BOOTLOADER_UPDATING;
   data_queue_init(); m_serial_started = false; flash_pending = false;
@@ -168,6 +171,18 @@ int main(void) {
   // A queued START before exit wins ownership and exit cannot interrupt it.
   reset();
   uint8_t start[4 + sizeof(dfu_start_packet_t)] = {START_PACKET};
+  bank_result = NRF_ERROR_INVALID_PARAM; // e.g. ordinary image exceeds board's app limit
+  receive(start, sizeof(start)); run();
+  assert(!accepted_count && !restart_count && bank_idle && !m_serial_started && consumed == 1);
+  bank_result = NRF_SUCCESS;
+  receive(start, sizeof(start)); run();
+  assert(accepted_count == 1 && !restart_count && !bank_idle && m_serial_started);
+  uint8_t data[] = {DATA_PACKET,0,0,0,1,2,3,4};
+  bank_result = NRF_ERROR_INVALID_LENGTH; // incomplete but accepted DATA
+  receive(data, sizeof(data)); run(); assert(accepted_count == 2 && !restart_count);
+  uint8_t stop[] = {STOP_DATA_PACKET,0,0,0};
+  receive(stop, sizeof(stop)); run(); assert(accepted_count == 2 && restart_count == 1);
+  reset();
   receive(start, sizeof(start)); receive(command, sizeof(command) - 1); run();
   assert(mutations == 1 && !exits && consumed == 2 && !bank_idle);
   // An already queued write also wins when the control arrived first.

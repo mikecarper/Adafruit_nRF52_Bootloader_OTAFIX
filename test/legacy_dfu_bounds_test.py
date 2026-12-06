@@ -193,7 +193,7 @@ def require_serial_framing_bounds() -> None:
     stop_case = processor.index("case STOP_DATA_PACKET:")
     stop_validate = processor.index("dfu_image_validate()", stop_case)
     stop_activate = processor.index("dfu_image_activate()", stop_validate)
-    stop_cleanup = processor.index("data_queue_element_free(index)", stop_activate)
+    stop_cleanup = processor.index("data_queue_element_free(index, retval == NRF_SUCCESS)", stop_activate)
     if not (
         start_case
         < start_handle

@@ -43,10 +43,7 @@
 #include "hci_slip.h"
 #include "crc16.h"
 #include "hci_mem_pool.h"
-#if defined(NRF52832_XXAA) && !defined(DUALBANK_FW)
-#include "dfu_types.h"
-static const uint8_t *m_uart_data_pending;
-#endif
+static const uint8_t *m_rx_pending;
 #include "serial_dfu_control.h"
 #include "app_timer.h"
 #include "app_error.h"
@@ -295,22 +292,17 @@ static void rx_vendor_specific_pkt_type_handle(const uint8_t * p_buffer, uint32_
             p_buffer + PKT_HDR_SIZE, length - PKT_HDR_SIZE - PKT_CRC_SIZE);
         if (packet_number_expected_get() == rx_seq_number || exit_request)
         {
-#if defined(NRF52832_XXAA) && !defined(DUALBANK_FW)
-            // UART cannot receive the following frame during an NVMC page
-            // erase. Release DATA's stop-and-wait ACK after its buffer is consumed.
-            if (m_uart_data_pending != NULL)
+            // The host treats an advanced ACK as successful DFU processing.
+            // A retry while the original packet is still scheduled must wait.
+            if (m_rx_pending != NULL)
             {
                 APP_ERROR_CHECK(hci_slip_rx_buffer_register(mp_slip_used_rx_buffer, HCI_RX_BUF_SIZE));
                 return;
             }
-            if (p_buffer[PKT_HDR_SIZE] == DATA_PACKET)
-                m_uart_data_pending = p_buffer + PKT_HDR_SIZE;
-            else
-#endif
-            {
-                if (!exit_request) packet_number_expected_inc();
+            if (exit_request)
                 ack_transmit();
-            }
+            else
+                m_rx_pending = p_buffer + PKT_HDR_SIZE;
 
             m_is_slip_decode_ready = true;
 
@@ -654,9 +646,7 @@ void hci_transport_timeout_handle(void * p_context)
 uint32_t hci_transport_open(void)
 {
     uint32_t err_code;
-#if defined(NRF52832_XXAA) && !defined(DUALBANK_FW)
-    m_uart_data_pending = NULL;
-#endif
+    m_rx_pending = NULL;
     m_is_slip_decode_ready       = false;
     m_packet_expected_seq_number = INITIAL_ACK_NUMBER_EXPECTED;
 #ifndef HCI_DFU_RECEIVE_ONLY
@@ -858,17 +848,15 @@ uint32_t hci_transport_rx_pkt_extract(uint8_t ** pp_buffer, uint16_t * p_length)
 }
 
 
-uint32_t hci_transport_rx_pkt_consume(uint8_t * p_buffer)
+uint32_t hci_transport_rx_pkt_consume(uint8_t * p_buffer, bool accepted)
 {
     uint32_t result = hci_mem_pool_rx_consume(p_buffer - PKT_HDR_SIZE);
-#if defined(NRF52832_XXAA) && !defined(DUALBANK_FW)
-    if (result == NRF_SUCCESS && p_buffer == m_uart_data_pending)
+    if (result == NRF_SUCCESS && p_buffer == m_rx_pending)
     {
-        m_uart_data_pending = NULL;
-        packet_number_expected_inc();
-        ack_transmit();
+        if (accepted) packet_number_expected_inc();
+        m_rx_pending = NULL;
+        if (accepted) ack_transmit();
     }
-#endif
     return result;
 }
 #endif //NRF_MODULE_ENABLED(HCI_TRANSPORT)

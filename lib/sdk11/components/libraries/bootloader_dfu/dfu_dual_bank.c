@@ -27,6 +27,7 @@
 #include "dfu_init.h"
 #include "dfu_image_policy.h"
 #include "sdk_common.h"
+#include "legacy_serial_write.h"
 
 static dfu_state_t                  m_dfu_state;                /**< Current DFU state. */
 static uint32_t                     m_image_size;               /**< Size of the image that will be transmitted. */
@@ -118,7 +119,7 @@ static void prepare_selected_bank(uint32_t image_size)
     }
     else
     {
-        flash_nrf5x_erase(mp_storage_handle_active->block_id, image_size);
+        flash_nrf5x_erase(mp_storage_handle_active->block_id, CODE_PAGE_SIZE);
         pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
     }
 }
@@ -439,9 +440,7 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             }
             else
             {
-                flash_nrf5x_write(
-                    mp_storage_handle_active->block_id + m_data_received,
-                    p_data, data_length, false);
+                serial_dfu_write(mp_storage_handle_active->block_id, m_data_received, p_data, data_length);
                 pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_data, data_length);
             }
 
@@ -454,7 +453,6 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             }
             else
             {
-                if ( !is_ota() ) flash_nrf5x_flush(false);
 
                 // The entire image has been received. Return NRF_SUCCESS.
                 err_code = NRF_SUCCESS;
