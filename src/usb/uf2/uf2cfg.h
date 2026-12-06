@@ -31,5 +31,10 @@
 // Bootloader end address
 #define BOOTLOADER_ADDR_END           BOOTLOADER_MBR_PARAMS_PAGE_ADDRESS
 
-// Address where new bootloader is written before activation (skip application data)
+// Keep the complete UF2 copy below even an internal Companion ExtraFS.
+#if defined(NRF52840_XXAA)
+#include "ota_layout.h"
+#define BOOTLOADER_ADDR_NEW_RECEIVED  (MOTA_NRF52_EXTRAFS_START-DFU_BL_IMAGE_MAX_SIZE)
+#else
 #define BOOTLOADER_ADDR_NEW_RECEIVED  (USER_FLASH_END-DFU_BL_IMAGE_MAX_SIZE)
+#endif

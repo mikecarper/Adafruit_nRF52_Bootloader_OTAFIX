@@ -57,8 +57,9 @@ static uint32_t *dbl_reset_mem = &dbl_reset_word;
 static bool _ota_dfu, _sd_inited, single_tap, host_mounts = true;
 static bool application_valid = true, rollback_pending, copy_needs_recovery;
 static unsigned insert_watch;
-void usb_wait_watch_insert(bool after_probe) {
-  insert_watch = after_probe ? 2 : 1;
+void usb_wait_watch_insert(bool after_probe, bool valid_app, bool reconnecting) {
+  (void)valid_app;
+  insert_watch = reconnecting ? 3 : (after_probe ? 2 : 1);
 }
 #if defined(MOTA_ROLLBACK_ENABLED)
 bool ota_rollback_pending(void) { return rollback_pending && power.GPREGRET == 0; }
@@ -367,6 +368,9 @@ int main(int argc, char **argv) {
                 self.assertEqual((host["usb_calls"], host["ota"], host["cancel"], host["insert_watch"]), (1, 0, 1, 0))
                 self.assertEqual(self.run_entry(board=board, valid_app=False, magic=0xa8)["insert_watch"], 1)
                 self.assertEqual(self.run_entry(board=board, valid_app=True, magic=0xa8)["insert_watch"], 1)
+                self.assertEqual(self.run_entry(board=board, valid_app=True, magic=0xab)["insert_watch"], 3)
+                self.assertEqual(self.run_entry(board=board, valid_app=False, magic=0xab)["insert_watch"], 3)
+                self.assertEqual(self.run_entry(board=board, valid_app=True, magic=0xaa)["usb_calls"], 1)
 
 
 if __name__ == "__main__":

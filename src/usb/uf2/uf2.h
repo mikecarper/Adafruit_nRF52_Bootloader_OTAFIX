@@ -63,6 +63,7 @@ typedef struct {
     uint32_t numWritten;
     uint32_t bootloaderEraseOffset;
     uint32_t appMaximumWrittenEnd;
+    uint32_t appWriteLimit;
     uint32_t appStart;
     uint32_t appSize;
 

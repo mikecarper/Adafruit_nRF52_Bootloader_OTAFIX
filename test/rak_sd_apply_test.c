@@ -230,7 +230,8 @@ static bool run_rollback(const uint8_t *base, uint32_t base_len,
     if (!ota_rollback_pending() || !ota_delta_check_and_apply()) return false;
   }
   if (scenario == 4) {
-    return saved->phase == MOTA_ROLLBACK_FAILED && g_bank0 == BANK_INVALID_APP_V &&
+    return saved->phase == MOTA_ROLLBACK_FAILED && g_bank0 == BANK_VALID_APP_V &&
+           memcmp(FLASH + APP_BASE, next, next_len) == 0 && g_gpregret == DFU_MAGIC_OTA_RESET &&
            g_gpregret2 == 0xADu && !ota_rollback_pending();
   }
   return saved->phase == MOTA_ROLLBACK_DONE && g_bank0 == BANK_VALID_APP_V &&

@@ -327,13 +327,18 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
 
     if (IS_UPDATING_SD(m_start_packet))
     {
+        uint32_t const base = DFU_BANK_0_REGION_START;
+        if (m_image_size > bootloader_app_write_limit(base) - base)
+            return NRF_ERROR_DATA_SIZE;
         mp_storage_handle_active = &m_storage_handle_app;
         m_functions.cleared  = dfu_cleared_func_app;
         m_functions.activate = dfu_activate_sd;
     }
     else
     {
-        if (m_image_size > DFU_IMAGE_MAX_SIZE_BANKED)
+        uint32_t const limit = bootloader_app_write_limit(DFU_BANK_0_REGION_START);
+        if (m_image_size > DFU_IMAGE_MAX_SIZE_BANKED || DFU_BANK_1_REGION_START >= limit ||
+            m_image_size > limit - DFU_BANK_1_REGION_START)
         {
             return NRF_ERROR_DATA_SIZE;
         }

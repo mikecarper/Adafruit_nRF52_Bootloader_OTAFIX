@@ -54,6 +54,8 @@ bool bootloader_dfu_app_update_complete(void);
  * @retval     false         If Application region is not valid.
  */
 bool bootloader_app_is_valid(void);
+uint32_t bootloader_app_write_limit(uint32_t app_base);
+bool bootloader_flash_is_erased(uint32_t start, uint32_t end);
 
 /**@brief Function for starting the Device Firmware Update.
  * 

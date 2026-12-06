@@ -104,11 +104,12 @@ uint16_t otah_crc16(uint32_t address, uint32_t len) {
   return 0x1234;
 }
 
-void otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
+bool otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
   g_bank0 = bank0;
   g_crc   = crc;
   g_size  = size;
   g_settings_writes++;
+  return true;
 }
 
 #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0

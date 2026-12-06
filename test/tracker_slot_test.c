@@ -12,6 +12,8 @@ static uint8_t flash[1024 * 1024], nor[8 * 1024 * 1024], image[18013];
 static uint32_t gpreg, diagnostics, capacity, bank, erased;
 static unsigned probes, closes, journal_erases;
 static uint32_t interrupt_at;
+static unsigned fail_bank;
+static uint32_t fail_phase;
 static const unsigned page = MOTA_ROLLBACK_LEGACY_PAGE;
 
 static bool watchdog_ok = true;
@@ -20,7 +22,11 @@ uint32_t otah_gpregret_get(void) { return gpreg; }
 void otah_gpregret_set(uint32_t v) { gpreg = v; }
 uint32_t otah_gpregret2_get(void) { return diagnostics; }
 void otah_gpregret2_set(uint32_t v) { diagnostics = v; }
-void otah_settings_commit(uint16_t kind, uint16_t crc, uint32_t size) { bank = kind; }
+bool otah_settings_commit(uint16_t kind, uint16_t crc, uint32_t size) {
+  if (kind == fail_bank) return false;
+  bank = kind;
+  return true;
+}
 uint16_t otah_crc16(uint32_t address, uint32_t len) { return 42; }
 const uint8_t *otah_flash_pointer(uint32_t address, uint32_t n) {
   assert(address <= sizeof(flash) && n <= sizeof(flash) - address);
@@ -36,6 +42,7 @@ void otah_erase(uint32_t a) {
 }
 void otah_write_words(uint32_t a, const uint32_t *src, uint32_t words) {
   const uint8_t *in = (const uint8_t *)src;
+  if (a == page + offsetof(mota_rollback_record_t, phase) && *src == fail_phase) return;
   if (interrupt_at && a == interrupt_at) return;
   for (uint32_t i = 0; i < 4 * words; ++i) flash[a + i] &= in[i];
 }
@@ -84,6 +91,7 @@ static unsigned write_file(const uint8_t *data, unsigned n) {
 static unsigned prepare(void) {
   gpreg = diagnostics = erased = probes = closes = interrupt_at = journal_erases = 0;
   bank = 1;
+  fail_phase = fail_bank = 0;
   capacity = sizeof(nor);
   memset(flash, 0xff, sizeof(flash));
   memset(nor, 0xff, sizeof(nor));
@@ -271,10 +279,27 @@ static void check_automatic_trial(void) {
   prepare_trial();
   assert(ota_delta_check_and_apply() && !ota_delta_check_and_apply());
   capacity = 0;  // Restore medium disappeared after B started.
-  assert(!ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_RUNNING && bank == 0xff);
+  uint32_t before = erased;
+  assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
+  assert(erased == before && !memcmp(flash + APP_BASE, image, sizeof(image)) && gpreg == DFU_MAGIC_OTA_RESET);
   capacity = sizeof(nor);
   gpreg = 0;
-  assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
+  assert(!ota_rollback_pending());
+  prepare_trial();
+  fail_phase = MOTA_ROLLBACK_FAILED;
+  assert(!ota_rollback_cancel() && ota_rollback_pending());
+  fail_phase = 0;
+  assert(ota_rollback_cancel() && !ota_rollback_pending());
+  prepare_trial();
+  fail_bank = 0xff;
+  assert(ota_delta_check_and_apply() && !erased && bank == 1 && diagnostics == 0xADu && gpreg == DFU_MAGIC_OTA_RESET);
+  prepare_trial();
+  fail_bank = 1;
+  assert(ota_delta_check_and_apply() && bank == 0xff && record()->phase == MOTA_ROLLBACK_INSTALLING);
+  prepare_trial();
+  fail_phase = MOTA_ROLLBACK_TRIAL;
+  assert(ota_delta_check_and_apply() && bank == 1 && record()->phase == MOTA_ROLLBACK_INSTALLING);
+  assert(diagnostics == 0xADu && gpreg == DFU_MAGIC_OTA_RESET);
   prepare_trial();
   record()->next_hash[0] ^= 1;
   seal();
@@ -322,7 +347,7 @@ int main(void) {
   assert(!ota_delta_check_and_apply() && !erased);
   prepare();
   interrupt_at = APP_BASE + 4096;
-  assert(!ota_delta_check_and_apply() && erased > 0 && record()->phase == MOTA_SLOT_COPYING);
+  assert(ota_delta_check_and_apply() && gpreg == DFU_MAGIC_OTA_RESET && erased > 0 && record()->phase == MOTA_SLOT_COPYING);
   assert(bank == 0xff);
   gpreg = interrupt_at = 0; // next reset, same source
   assert(ota_delta_check_and_apply() && bank == 1 && record()->phase == MOTA_ROLLBACK_DONE);
@@ -330,7 +355,7 @@ int main(void) {
 #if defined(TRACKER_SLOT_DEFLATE)
   prepare_compressed();
   interrupt_at = APP_BASE + 4096;
-  assert(!ota_delta_check_and_apply() && record()->phase == MOTA_SLOT_COPYING);
+  assert(ota_delta_check_and_apply() && gpreg == DFU_MAGIC_OTA_RESET && record()->phase == MOTA_SLOT_COPYING);
   gpreg = interrupt_at = 0;
   assert(ota_delta_check_and_apply() && !memcmp(flash + APP_BASE, image, sizeof(image)));
   assert(record()->phase == MOTA_ROLLBACK_DONE && bank == 1);

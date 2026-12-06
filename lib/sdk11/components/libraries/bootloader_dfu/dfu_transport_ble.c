@@ -939,14 +939,9 @@ static void advertising_start(void)
 }
 
 
-bool dfu_transport_ble_release_for_usb(bool copy_needs_recovery)
+bool dfu_transport_ble_release_for_usb(void)
 {
     if (IS_CONNECTED() || m_tear_down_in_progress) return false;
-#ifdef DUAL_BLE_DFU
-    if (secure_dfu_ble_has_session()) return false;
-#endif
-    // A live connection or resumable transfer must not pause for a full app CRC.
-    if (!copy_needs_recovery && bootloader_app_is_valid()) return false;
     // This SVC also closes the race with a central connecting before its
     // CONNECTED event has been dispatched. Only a live advertiser may yield.
     return sd_ble_gap_adv_stop(_adv_handle) == NRF_SUCCESS;

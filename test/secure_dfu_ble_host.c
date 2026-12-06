@@ -12,6 +12,7 @@
 #define DFU_BANK_0_REGION_START TEST_APP_BASE
 #undef SD_FWID_GET
 #define SD_FWID_GET(base) 0xB6u
+uint32_t bootloader_app_write_limit(uint32_t base) { return base + TEST_BLE_FLASH_BYTES; }
 #include "../src/secure_dfu_ble.c"
 #include "sha256.h"
 #include <assert.h>

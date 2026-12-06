@@ -36,7 +36,6 @@ class BleRecoveryTest(unittest.TestCase):
     def test_usb_insert_yields_only_from_idle_ble(self):
         transport = (CORE / "dfu_transport_ble.c").read_text()
         main = (ROOT / "src/main.c").read_text()
-        secure = (ROOT / "src/secure_dfu_ble.c").read_text()
         harness = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -44,9 +43,6 @@ class BleRecoveryTest(unittest.TestCase):
 #include "dfu_entry.h"
 #define NRF_SUCCESS 0u
 static bool connected, m_tear_down_in_progress, stack_connected, inserted;
-static bool app_valid, copy_needs_recovery;
-static unsigned app_checks;
-static bool bootloader_app_is_valid(void) { ++app_checks; return app_valid; }
 static unsigned stops, disables, resets, _adv_handle;
 static struct { uint32_t GPREGRET; } power;
 #define NRF_POWER (&power)
@@ -56,37 +52,23 @@ static unsigned sd_ble_gap_adv_stop(unsigned handle) {
   ++stops; return stack_connected ? 8 : NRF_SUCCESS;
 }
 static bool usb_wait_inserted(void) {
-  bool edge = inserted; inserted = false; return edge;
+  return inserted;
 }
 static void disable_softdevice(void) { ++disables; }
 static void otafix_system_reset(void) { ++resets; }
-#ifdef DUAL_BLE_DFU
-static struct { uint32_t command_size; bool failed; } session;
 '''
-        harness += function(secure, "bool secure_dfu_ble_has_session(void)") + "\n#endif\n"
-        harness += function(transport, "bool dfu_transport_ble_release_for_usb(bool copy_needs_recovery)") + "\n"
+        harness += function(transport, "bool dfu_transport_ble_release_for_usb(void)") + "\n"
         harness += function(main, "void dfu_poll_usb_hotplug(void)") + r'''
 int main(void) {
   power.GPREGRET = 0xadu; // RAK retry with the inherited BLE watchdog.
-  app_valid = true;
-  inserted = true;
+  inserted = false;
   dfu_poll_usb_hotplug();
-  assert(!resets && !stops && !disables); // A healthy application keeps its chosen BLE mode.
-  app_valid = false; // An interrupted transfer can invalidate it after BLE entry.
+  assert(!resets && !stops && !disables); // No eligible cable, or in the reconnect window.
   inserted = true; connected = true;
   dfu_poll_usb_hotplug();
+  assert(!resets && !stops && !disables);
   connected = false;
-  dfu_poll_usb_hotplug();
-  assert(!resets && !stops && !disables && app_checks == 1);
-#ifdef DUAL_BLE_DFU
-  inserted = true; session.command_size = 122;
-  dfu_poll_usb_hotplug();
-  assert(!resets && !stops && app_checks == 1); // Disconnected sender may resume.
-  session.failed = true;
-  dfu_poll_usb_hotplug();
-  assert(!resets && !stops); // Same cable cannot take over after BLE ends.
-#endif
-  inserted = true; m_tear_down_in_progress = true;
+  m_tear_down_in_progress = true;
   dfu_poll_usb_hotplug();
   assert(!resets && !stops);
   inserted = true; m_tear_down_in_progress = false; stack_connected = true;
@@ -100,10 +82,6 @@ int main(void) {
 #else
   assert(power.GPREGRET == DFU_MAGIC_OTA_USB);
 #endif
-  // A failed staged copy still needs recovery even if the previous app validates.
-  app_valid = true; copy_needs_recovery = true; inserted = true;
-  dfu_poll_usb_hotplug();
-  assert(resets == 2 && stops == 3 && disables == 2);
 }
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-usb-hotplug-") as directory:
@@ -271,7 +249,10 @@ int main(void) {
   assert(power.GPREGRET == 0x6B);
 }
 '''
-        harness = header + start + release + "\nstatic void enter_ble(uint32_t gpregret, bool ble_usb) {\n" + entry + "}\n" + cases
+        harness = header + start + release + """
+static void enter_ble(uint32_t gpregret, bool ble_usb) {
+  bool ble_reconnecting = (gpregret & ~DFU_MAGIC_OTA_WDT) == DFU_MAGIC_OTA_RESUME;
+""" + entry + "}\n" + cases
         with tempfile.TemporaryDirectory(prefix="otafix-owned-watchdog-") as directory:
             binary = Path(directory) / ("watchdog.exe" if os.name == "nt" else "watchdog")
             subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",

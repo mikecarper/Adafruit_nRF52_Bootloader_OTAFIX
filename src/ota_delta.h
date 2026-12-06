@@ -44,7 +44,7 @@ enum { OTA_SLOT_REJECTED, OTA_SLOT_ARMED, OTA_SLOT_CURRENT };
 uint8_t ota_slot_select(uint8_t slot, bool valid_app);
 #endif
 bool ota_rollback_pending(void);
-void ota_rollback_cancel(void);
+bool ota_rollback_cancel(void);
 #endif
 
 #if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || \

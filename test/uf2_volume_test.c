@@ -23,6 +23,7 @@ _Static_assert(CFG_TUD_MSC == 1, "Expected a UF2 volume");
 static uint8_t flash_image[1024u * 1024u];
 static unsigned erases, programs, invalidations, bootloader_writes, bootloader_validations;
 static bool live_app_fits = true;
+static bool app_valid = true;
 static bool serial_active, fault_on_program;
 
 static const void *flash_pointer(const void *ptr, size_t len) {
@@ -83,8 +84,16 @@ bool flash_nrf5x_matches(uint32_t dst, const void *src, uint32_t len) {
   return memcmp(flash_image + dst, src, len) == 0;
 }
 void flash_nrf5x_flush(bool need_erase) { (void)need_erase; }
-bool bootloader_app_is_valid(void) { return true; }
-bool ota_delta_live_app_fits_below(uint32_t ceiling) { (void)ceiling; return live_app_fits; }
+bool bootloader_app_is_valid(void) { return app_valid; }
+uint32_t bootloader_app_write_limit(uint32_t base) { assert(base == DFU_BANK_0_REGION_START); return MOTA_NRF52_EXTRAFS_START; }
+bool bootloader_flash_is_erased(uint32_t start, uint32_t end) {
+  for (uint32_t i = start; i < end; i++) if (flash_image[i] != 0xff) return false;
+  return true;
+}
+bool ota_delta_live_app_fits_below(uint32_t ceiling) {
+  assert(ceiling == BOOTLOADER_ADDR_NEW_RECEIVED);
+  return live_app_fits;
+}
 uint32_t dfu_image_policy_validate(const uint8_t *image, uint32_t size,
                                    const dfu_start_packet_t *packet) {
   assert((uintptr_t)image == BOOTLOADER_ADDR_NEW_RECEIVED);
@@ -233,6 +242,16 @@ static void test_volume(void) {
     .numBlocks = 1, .familyID = CFG_UF2_BOARD_APP_ID
   };
   memcpy(app.data, vectors, sizeof(vectors));
+  UF2_Block oversized = app;
+  oversized.numBlocks = (MOTA_NRF52_EXTRAFS_START - DFU_BANK_0_REGION_START) / 256u + 1;
+  assert(write_block(free_lba, (uint8_t *)&oversized, &state) == -1);
+  assert(state.aborted && !erases && !invalidations && !programs);
+  state = (WriteState){0};
+  oversized.numBlocks = 1;
+  oversized.targetAddr = MOTA_NRF52_EXTRAFS_START;
+  assert(write_block(free_lba, (uint8_t *)&oversized, &state) == -1);
+  assert(state.aborted && !erases && !invalidations && !programs);
+  state = (WriteState){0};
   serial_active = true;
   assert(write_block(free_lba, (uint8_t*)&app, &state) == UF2_WRITE_CONFLICT);
   assert(!state.updateKind && !state.aborted && !invalidations && !erases && !programs);
@@ -305,6 +324,10 @@ static void test_bootloader_writes(void) {
   UF2_Block first = bootloader_block(0, 2);
   UF2_Block last = bootloader_block(1, 2);
   bootloader_writes = bootloader_validations = 0;
+  app_settings.bank_0 = BANK_VALID_APP;
+  app_settings.bank_0_size = CODE_PAGE_SIZE;
+  _Static_assert(BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52_EXTRAFS_START,
+                 "UF2 bootloader writes must preserve the entire Companion ExtraFS");
   send_bootloader_block(&first, &state);
   assert(bootloader_writes == 1 && state.numWritten == 1);
   send_bootloader_block(&first, &state);
@@ -346,14 +369,22 @@ static void test_bootloader_writes(void) {
   assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&uicr, &state) == -1);
   assert(state.aborted);
 
-#if defined(MOTA_QSPI_BOOTLOADER_UPDATE)
   state = (WriteState){0};
   live_app_fits = false;
+  app_settings.bank_0_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START + 4u;
   unsigned const previous_erases = erases;
   assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
   assert(state.aborted && erases == previous_erases);
   live_app_fits = true;
-#endif
+  app_valid = false;
+  state = (WriteState){0};
+  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
+  assert(state.aborted && erases == previous_erases);
+  memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  state = (WriteState){0};
+  send_bootloader_block(&first, &state);
+  assert(!state.aborted);
+  app_valid = true;
 }
 
 int main(void) {

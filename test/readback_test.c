@@ -140,8 +140,9 @@ int otah_hybrid_ram_read(uint32_t offset, void *dst, uint32_t len) {
 }
 #endif
 uint16_t otah_crc16(uint32_t a, uint32_t len)              { (void)a; (void)len; return 0x1234; }
-void otah_settings_commit(uint16_t b, uint16_t c, uint32_t s) {
+bool otah_settings_commit(uint16_t b, uint16_t c, uint32_t s) {
     g_bank0 = b; g_crc = c; g_size = s; g_committed = (b == 0x01); g_settings_writes++;
+    return true;
 }
 #if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
 int otah_crc_bound_app_size(uint32_t *size) {

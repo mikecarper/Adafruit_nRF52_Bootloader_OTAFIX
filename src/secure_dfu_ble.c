@@ -73,7 +73,8 @@ static bool flash_wait(bool settings) {
 }
 
 uint32_t secure_dfu_max_image(void) {
-  return DFU_IMAGE_MAX_SIZE_FULL;
+  uint32_t const base = DFU_BANK_0_REGION_START;
+  return bootloader_app_write_limit(base) - base;
 }
 uint16_t secure_dfu_fwid(void) {
   return SD_FWID_GET(MBR_SIZE);

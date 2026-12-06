@@ -38,7 +38,8 @@ def require_start_bounds(path: Path) -> None:
     copy = start.index("m_start_packet = ")
     validated = start.index("dfu_start_packet_validate(&m_start_packet")
     assigned = start.index("&m_image_size", validated)
-    region_bound = start.index("m_image_size > DFU_IMAGE_MAX_SIZE_FULL", assigned)
+    region_bound = start.index("m_image_size > bootloader_app_write_limit(base) - base" if single_bank
+                               else "m_image_size > DFU_IMAGE_MAX_SIZE_FULL", assigned)
     functions = start.index("m_functions.", region_bound)
     activity = start.index("bootloader_dfu_activity_mark()")
     if not idle < copy < validated < assigned < region_bound < functions < activity:

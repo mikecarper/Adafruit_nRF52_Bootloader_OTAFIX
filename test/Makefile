@@ -361,6 +361,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test bootloade
 	python3 lfclk_source_test.py
 	python3 svc_ipa_guard_test.py
 	python3 legacy_dfu_bounds_test.py
+	python3 dfu_flash_limits_test.py
 	python3 hci_dfu_wire_test.py
 	python3 serial_dfu_exit_test.py
 	python3 secure_dfu_test.py

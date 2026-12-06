@@ -20,7 +20,7 @@
 #define MOTA_NRF52_BL_SIZE     0x0000A000u   // raw padded region copied by the MBR
 #define MOTA_NRF52_INTERNAL_BL_SLOT_START 0x000E2000u // shared internal .mota/raw MBR source
 #define MOTA_NRF52_INTERNAL_BL_SLOT_END   MOTA_NRF52_APP_END
-// Fixed raw MBR source used by the established XIAO QSPI path and by legacy/manual UF2 DFU.
+// Fixed raw MBR source used by the established XIAO QSPI path.
 // The generic internal-LoRa path does not reserve or write this range independently.
 #define MOTA_NRF52_BL_SCRATCH_START 0x000E0000u
 #define MOTA_NRF52_STAGE_CEILING_LEGACY   MOTA_NRF52_EXTRAFS_START

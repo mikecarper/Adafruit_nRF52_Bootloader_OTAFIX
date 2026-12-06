@@ -207,6 +207,10 @@ STATIC_ASSERT( CLUSTER_COUNT >= 0x1015 && CLUSTER_COUNT < 0xFFD5 );
 
 #define UF2_FIRMWARE_BYTES_PER_SECTOR 256
 STATIC_ASSERT((USER_FLASH_END - USER_FLASH_START) % UF2_FIRMWARE_BYTES_PER_SECTOR == 0);
+STATIC_ASSERT(BOOTLOADER_ADDR_NEW_RECEIVED % CODE_PAGE_SIZE == 0);
+#if defined(NRF52840_XXAA)
+STATIC_ASSERT(BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52_EXTRAFS_START);
+#endif
 
 #define FS_START_FAT0_SECTOR      BPB_RESERVED_SECTORS
 #define FS_START_FAT1_SECTOR      (FS_START_FAT0_SECTOR + BPB_SECTORS_PER_FAT)
@@ -454,17 +458,28 @@ static bool erase_bootloader_staging(WriteState* state) {
     return true;
   }
 
-#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || \
-    (defined(MOTA_QSPI_BOOTLOADER_UPDATE) && !defined(MOTA_QSPI_XIAO_IDENTITY))
-  // Legacy/manual UF2 receives a bootloader at the fixed E0000 scratch range.
-  // Internal and generic external application layouts do not reserve that range, so a valid
-  // application may extend into it. Refuse before the first erase unless its hash-bound
-  // EndF proves the complete live image is below the fixed scratch start. A
-  // recovery device with no valid app may still receive a bootloader UF2.
-  if (state->bootloaderEraseOffset == 0 && bootloader_app_is_valid() &&
-      !ota_delta_live_app_fits_below(MOTA_NRF52_BL_SCRATCH_START)) {
-    state->aborted = true;
-    return false;
+#if defined(NRF52840_XXAA)
+  if (!state->bootloaderEraseOffset) {
+    const uint32_t start = BOOTLOADER_ADDR_NEW_RECEIVED;
+    bool room;
+    if (bootloader_app_is_valid()) {
+#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
+      room = ota_delta_live_app_fits_below(start);
+#else
+      const bootloader_settings_t *settings;
+      bootloader_util_settings_get(&settings);
+      uint32_t const base = DFU_BANK_0_REGION_START;
+      room = settings->bank_0 == BANK_VALID_APP && base < start &&
+             settings->bank_0_size - 1u < start - base;
+#endif
+    } else {
+      // A missing first app page does not make other programmed pages free.
+      room = bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
+    }
+    if (!room) {
+      state->aborted = true;
+      return false;
+    }
   }
 #endif
 
@@ -548,6 +563,20 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
   // Share its runtime-derived boundary across every validation below.
   const uint32_t app_start = DFU_BANK_0_REGION_START;
 
+  if (update_kind == UF2_UPDATE_KIND_APPLICATION && !state->numBlocks) {
+    // Keep this snapshot for the entire write: newly received app bytes
+    // must never be reclassified as pre-existing user data on a retry.
+    state->appWriteLimit = bootloader_app_write_limit(app_start);
+    const bool app_only = block->targetAddr >= app_start &&
+                          (block->targetAddr - app_start) / UF2_TRANSFER_BLOCK_SIZE == block->blockNo;
+    uint32_t const first_address = app_only ? app_start : 0;
+    if (state->appWriteLimit < first_address ||
+        block->numBlocks > (state->appWriteLimit - first_address) / UF2_TRANSFER_BLOCK_SIZE) {
+      state->aborted = true;
+      return -1;
+    }
+  }
+
   // UICR declarations have the same fixed-address checks on initial receipt
   // and replay. Validate them before either path can accept the block.
   if (update_kind == UF2_UPDATE_KIND_BOOTLOADER && in_uicr_space(block->targetAddr)) {
@@ -572,7 +601,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
   if (transfer_result == UF2_TRANSFER_DUPLICATE) {
     uf2_application_target_t const target_kind =
       uf2_application_target_classify(block->targetAddr, USER_FLASH_START,
-                                      app_start, USER_FLASH_END);
+                                      app_start, state->appWriteLimit);
     bool destination_matches =
       update_kind != UF2_UPDATE_KIND_APPLICATION ||
       (target_kind != UF2_APPLICATION_TARGET_REQUIRE_MATCH &&
@@ -603,7 +632,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
   }
 
   bool const tracks_target = update_kind == UF2_UPDATE_KIND_APPLICATION ?
-                              block->targetAddr < USER_FLASH_END :
+                              block->targetAddr < state->appWriteLimit :
                               in_bootloader_space(block->targetAddr);
   if (tracks_target &&
       uf2_transfer_target_prepare(block->targetAddr, CFG_UF2_FLASH_SIZE,
@@ -617,7 +646,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
 
       uf2_application_target_t const target_kind =
         uf2_application_target_classify(block->targetAddr, USER_FLASH_START,
-                                        app_start, USER_FLASH_END);
+                                        app_start, state->appWriteLimit);
 
       if (target_kind == UF2_APPLICATION_TARGET_PROGRAM) {
         if (!prepare_app_block(block, state)) {
@@ -725,7 +754,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
       if (!state->appSettingsInvalidated ||
           !uf2_application_finalize(
             state->targetMask, sizeof(state->targetMask), app_start,
-            USER_FLASH_END, state->appMaximumWrittenEnd, initial_sp,
+            state->appWriteLimit, state->appMaximumWrittenEnd, initial_sp,
             reset_vector, ram_end, &state->appSize)) {
         state->aborted = true;
       } else {

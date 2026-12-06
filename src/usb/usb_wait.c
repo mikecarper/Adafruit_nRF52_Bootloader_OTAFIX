@@ -70,14 +70,24 @@ static void usb_wait_delay_ms(uint32_t delay_ms) {
 
 #endif
 
-static bool last_vbus, stable_vbus, watching;
-static uint32_t last_sample_ms;
+static bool last_vbus, stable_vbus, watching, pending, wait_for_phone, grace;
+static uint32_t last_sample_ms, disconnected_at;
 
-void usb_wait_watch_insert(bool after_probe) {
+void usb_wait_ble_disconnected(void) {
+  disconnected_at = board_millis();
+  grace = true;
+  wait_for_phone = false;
+}
+
+void usb_wait_watch_insert(bool after_probe, bool valid_app, bool reconnecting) {
   // Seed from the final probe sample so a cable inserted while BLE starts
   // is seen, but a charger that just timed out cannot trigger a reset loop.
   if (!after_probe) last_vbus = usb_wait_vbus_present();
   stable_vbus = last_vbus;
+  pending = reconnecting && last_vbus;
+  wait_for_phone = valid_app;
+  grace = false;
+  if (reconnecting) usb_wait_ble_disconnected();
   last_sample_ms = board_millis();
   watching = true;
 }
@@ -91,8 +101,11 @@ bool usb_wait_inserted(void) {
   if (!usb_wait_ble_vbus(&vbus)) return false;
   bool const stable_change = vbus == last_vbus && vbus != stable_vbus;
   last_vbus = vbus;
-  if (stable_change) stable_vbus = vbus;
-  return stable_change && vbus;
+  if (stable_change) pending = stable_vbus = vbus;
+  if (grace && now - disconnected_at >= 60000u) grace = false;
+  // Keep the cable pending until unplug or a successful handoff/reset. Only
+  // report at the sampling interval and require the current VBUS reading too.
+  return pending && vbus && !wait_for_phone && !grace;
 }
 
 bool usb_wait_for_mount(uint32_t timeout_ms) {

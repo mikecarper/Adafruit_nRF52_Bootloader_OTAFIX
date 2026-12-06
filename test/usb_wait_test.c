@@ -168,23 +168,23 @@ int main(void) {
                      "a cable arriving after the initial probe is handled by the BLE monitor");
   printf("%s\n", failures == before ? "PASS" : "FAIL");
 
-  printf("[13] insertion during BLE startup is debounced and consumed once: ");
+  printf("[13] insertion during BLE startup is debounced and retained: ");
   before = failures;
   ++now_ms; // Cable appeared just after the no-image probe returned.
-  usb_wait_watch_insert(true);
+  usb_wait_watch_insert(true, false, false);
   now_ms += 32;
   failures += expect(!usb_wait_inserted(), "one high sample must not start USB");
   now_ms += 32;
   failures += expect(usb_wait_inserted(), "stable late cable must start a new probe");
   now_ms += 32;
-  failures += expect(!usb_wait_inserted(), "held VBUS must not trigger repeated resets");
+  failures += expect(usb_wait_inserted(), "held VBUS must remain available if the phone owned the transfer");
   printf("%s\n", failures == before ? "PASS" : "FAIL");
 
   printf("[14] a charger cannot re-trigger until a stable unplug and replug: ");
   before = failures;
   reset_probe(UINT32_MAX, UINT32_MAX);
   usb_wait_for_mount(128);
-  usb_wait_watch_insert(true);
+  usb_wait_watch_insert(true, false, false);
   now_ms += 64;
   failures += expect(!usb_wait_inserted(), "the charger was already probed");
   vbus_arrive_at_ms = UINT32_MAX;
@@ -205,6 +205,29 @@ int main(void) {
   failures += expect(!usb_wait_inserted(), "first new high sample");
   now_ms += 32;
   failures += expect(usb_wait_inserted(), "a fresh cable should start recovery");
+  printf("%s\n", failures == before ? "PASS" : "FAIL");
+
+  printf("[15] BLE reconnect grace renews on each disconnect, including clock wrap: ");
+  before = failures;
+  now_ms = UINT32_MAX - 16000u;
+  usb_wait_ble_disconnected();
+  now_ms += 16032;
+  failures += expect(!usb_wait_inserted(), "owned by the reconnecting phone");
+  usb_wait_ble_disconnected();
+  now_ms += 59968u;
+  failures += expect(!usb_wait_inserted(), "give the phone its whole grace period");
+  now_ms += 32u;
+  failures += expect(usb_wait_inserted(), "hand off the same cable at 60 seconds");
+  printf("%s\n", failures == before ? "PASS" : "FAIL");
+
+  printf("[16] Legacy reconnect after a stack reset preserves the cable: ");
+  before = failures;
+  reset_probe(UINT32_MAX, UINT32_MAX);
+  usb_wait_watch_insert(false, true, true);
+  now_ms += 59968u;
+  failures += expect(!usb_wait_inserted(), "allow Legacy reconnection after its reset");
+  now_ms += 32u;
+  failures += expect(usb_wait_inserted(), "remember the cable through the Legacy reset");
   printf("%s\n", failures == before ? "PASS" : "FAIL");
 
   printf("\n%s (%d failure%s)\n", failures ? "SUITE FAILED" : "SUITE PASSED", failures,

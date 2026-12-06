@@ -304,12 +304,14 @@ int main(void) {
   }
 
   if (reset_after_app_update) {
+    uint32_t entry = 0;
 #if defined(MOTA_HAS_RESTORE_RECORD)
-    ota_rollback_cancel();
+    if (!ota_rollback_cancel()) entry = DFU_MAGIC_OTA_RESET;
 #endif
 #if defined(MOTA_RAK_SD_STORE)
-    ble_watchdog_release(0);
+    ble_watchdog_release(entry);
 #endif
+    NRF_POWER->GPREGRET = entry;
     otafix_system_reset();
   }
 
@@ -361,7 +363,15 @@ int main(void) {
 
   // Reset the system with the OTA DFU update in case we were in it,
   // to allow completion of FLASHING, otherwise, default to normal reset
-#if !defined(MOTA_RAK_SD_STORE)
+#if defined(NRF_USBD)
+  if (bootloader_must_be_reentered && _ota_was_connected) {
+    uint32_t entry = DFU_MAGIC_OTA_RESUME;
+#if defined(MOTA_RAK_SD_STORE)
+    entry |= NRF_POWER->GPREGRET & DFU_MAGIC_OTA_WDT;
+#endif
+    NRF_POWER->GPREGRET = entry;
+  }
+#elif !defined(MOTA_RAK_SD_STORE)
   if (_ota_was_connected) {
     NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
   }
@@ -382,16 +392,19 @@ static void check_dfu_mode(void) {
 #if defined(MOTA_RAK_SD_STORE)
   // main() has already converted any legacy direct jump to a hardware reset.
   uint32_t const ble_mode = gpregret & ~DFU_MAGIC_OTA_WDT;
-  bool const ble_usb = ble_mode == DFU_MAGIC_OTA_USB && !valid_app;
-  _ota_dfu = (ble_mode & ~1u) == DFU_MAGIC_OTA_RESET;
+  bool const ble_usb = ble_mode == DFU_MAGIC_OTA_USB;
+  bool const ble_reconnecting = ble_mode == DFU_MAGIC_OTA_RESUME;
+  _ota_dfu = (ble_mode & ~1u) == DFU_MAGIC_OTA_RESET || ble_reconnecting;
 #else
 #ifdef NRF_USBD
-  bool const ble_usb = gpregret == DFU_MAGIC_OTA_USB && !valid_app;
+  bool const ble_usb = gpregret == DFU_MAGIC_OTA_USB;
+  bool const ble_reconnecting = gpregret == DFU_MAGIC_OTA_RESUME;
 #else
   bool const ble_usb = false;
+  bool const ble_reconnecting = false;
 #endif
   _sd_inited = gpregret == DFU_MAGIC_OTA_APPJUM;
-  _ota_dfu = (gpregret == DFU_MAGIC_OTA_APPJUM) || (gpregret == DFU_MAGIC_OTA_RESET);
+  _ota_dfu = (gpregret == DFU_MAGIC_OTA_APPJUM) || (gpregret == DFU_MAGIC_OTA_RESET) || ble_reconnecting;
 #endif
 
   // Serial only mode
@@ -553,7 +566,7 @@ static void check_dfu_mode(void) {
   // serviced USB probe rather than a one-shot cold VBUS sample, then fall back
   // to BLE when no host arrives. Explicit application transport requests win.
   dfu_single_button_route_t const button_route = dfu_entry_single_button_route(
-    gpregret == DFU_MAGIC_OTA_APPJUM || gpregret == DFU_MAGIC_OTA_RESET,
+    gpregret == DFU_MAGIC_OTA_APPJUM || gpregret == DFU_MAGIC_OTA_RESET || ble_reconnecting,
     serial_only_dfu || uf2_dfu, double_reset, dfu_button_pressed);
   bool const single_button_probe = button_route == DFU_SINGLE_BUTTON_USB_PROBE;
   if (button_route == DFU_SINGLE_BUTTON_USB_PROBE) {
@@ -607,6 +620,8 @@ static void check_dfu_mode(void) {
       // Keep the retry state and watchdog ownership across software resets.
       if (ble_usb) {
         NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RETRY | (gpregret & DFU_MAGIC_OTA_WDT);
+      } else if (ble_reconnecting) {
+        NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET | (gpregret & DFU_MAGIC_OTA_WDT);
       } else if (!dfu_ble_recovery_magic(gpregret)) {
         NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
       }
@@ -621,7 +636,7 @@ static void check_dfu_mode(void) {
       }
 #endif
 #ifdef NRF_USBD
-      if (!wired_locked) usb_wait_watch_insert(probe_usb);
+      if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app, ble_reconnecting);
 #endif
       if (!_sd_inited) mbr_init_sd();
       _sd_inited = true;
@@ -658,9 +673,9 @@ static void check_dfu_mode(void) {
 
 #ifdef NRF_USBD
 void dfu_poll_usb_hotplug(void) {
-  // A connected phone owns the transport, including a Secure DFU object
-  // held for reconnect. A cable inserted during that time needs a fresh edge.
-  if (!usb_wait_inserted() || !dfu_transport_ble_release_for_usb(copy_needs_recovery)) return;
+  // The cable is retained across link loss. A connected phone still owns
+  // the transport until its 60-second reconnect window has elapsed.
+  if (!usb_wait_inserted() || !dfu_transport_ble_release_for_usb()) return;
   // Start the normal bounded USB probe from a clean reset. Only a configured
   // host keeps USB recovery active. Power alone falls back to BLE.
   disable_softdevice();
@@ -869,6 +884,9 @@ uint32_t proc_ble(void) {
 
       case BLE_GAP_EVT_DISCONNECTED:
         _ota_connected = false;
+#ifdef NRF_USBD
+        usb_wait_ble_disconnected();
+#endif
         led_state(STATE_BLE_DISCONNECTED);
 #ifdef DFU_WAIT_SCREEN
         board_display_backlight(true);

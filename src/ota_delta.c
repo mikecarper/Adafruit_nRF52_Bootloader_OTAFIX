@@ -218,7 +218,7 @@ extern void     otah_gpregret_set(uint32_t v);
 extern uint32_t otah_gpregret2_get(void);
 extern void     otah_gpregret2_set(uint32_t v);
 extern uint16_t otah_crc16(uint32_t addr, uint32_t len);
-extern void     otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size);
+extern bool     otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size);
 #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
 extern uint32_t otah_resetreas_get(void);
 extern void     otah_hybrid_handoff_read(void *dst, uint32_t len);
@@ -358,7 +358,7 @@ static int hybrid_ram_read(uint32_t offset, void *dst, uint32_t len) {
   return 1;
 }
 #endif
-static void otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
+static bool otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
   bootloader_settings_t s;
   memset(&s, 0, sizeof(s));
   s.bank_0      = bank0;
@@ -373,6 +373,7 @@ static void otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
                         &words[2], sizeof(s) / sizeof(uint32_t) - 2u);
   nrfx_nvmc_word_write(BOOTLOADER_SETTINGS_ADDRESS + sizeof(uint32_t), words[1]);
   nrfx_nvmc_word_write(BOOTLOADER_SETTINGS_ADDRESS, words[0]);
+  return memcmp((const void *)BOOTLOADER_SETTINGS_ADDRESS, &s, sizeof(s)) == 0;
 }
   #define BANK_VALID_APP_V   0x01u
   #define BANK_INVALID_APP_V 0xFFu
@@ -1280,7 +1281,10 @@ static bool finish_app_update(uint32_t size, const uint8_t hash[32]) {
   inherited_watchdog_feed();
   uint16_t image_crc = crc16_region(APP_BASE, size);
   inherited_watchdog_feed();
-  otah_settings_commit(BANK_VALID_APP_V, image_crc, size);
+  if (!otah_settings_commit(BANK_VALID_APP_V, image_crc, size)) {
+    gpregret2_set(0xBFu);
+    return false;
+  }
   gpregret2_set(0xB8);
   return true;
 }
@@ -1357,10 +1361,6 @@ typedef char boot_update_start_must_match_dfu
   [(BOOTLOADER_ADDR_START == MOTA_NRF52_BL_START) ? 1 : -1];
 typedef char boot_update_size_must_match_dfu
   [(DFU_BL_IMAGE_MAX_SIZE == MOTA_NRF52_BL_SIZE) ? 1 : -1];
-#if defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
-typedef char boot_update_scratch_must_match_dfu
-  [(BOOTLOADER_ADDR_NEW_RECEIVED == MOTA_NRF52_BL_SCRATCH_START) ? 1 : -1];
-#endif
 #endif
 
 #if !defined(MOTA_QSPI_XIAO_IDENTITY)
@@ -2061,7 +2061,7 @@ static bool ota_apply_requested(void) {
   // Commit point: make every subsequent reset enter DFU BEFORE the first destructive application write.
   // This is essential for UF2-installed apps, whose zero CRC otherwise makes a partial image bootable.
   inherited_watchdog_feed();
-  otah_settings_commit(BANK_INVALID_APP_V, 0, 0);
+  if (!otah_settings_commit(BANK_INVALID_APP_V, 0, 0)) return fail_apply(0xBFu);
 
 #if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH)
   if (full_external) {
@@ -2429,30 +2429,44 @@ static bool rollback_restore(uint32_t page) {
     }
   }
 #endif
-  otah_settings_commit(BANK_INVALID_APP_V, 0, 0);
-  bool restored = source_valid && copy_external_app(source, size, hash);
+  if (!source_valid) {
+    // No destructive write is justified. If B is intact, retire the failed
+    // trial so a crashing B cannot trigger an endless automatic rollback.
+    // The stored A remains selectable if its medium is recovered later.
+    if (record->phase == MOTA_ROLLBACK_RUNNING &&
+        region_hash_valid(APP_BASE, record->next_size, record->next_hash, false, UINT32_MAX)) {
+      rollback_phase(page, MOTA_ROLLBACK_FAILED);
+    }
+    goto recovery;
+  }
+  if (!otah_settings_commit(BANK_INVALID_APP_V, 0, 0)) goto recovery;
+  bool restored = copy_external_app(source, size, hash);
 #ifdef MOTA_DUAL_BOOT_ENABLED
   if (!restored && guarded) {
     // An interrupted B copy returns directly to its sealed A rollback. If
     // restoring A fails, preserve its descriptor and offer DFU recovery.
     if (completed == MOTA_ROLLBACK_TRIAL) return finish_apply(true);
-    gpregret_set(DFU_MAGIC_OTA_RESET);
-    return fail_apply(0xADu);
+    goto recovery;
   }
 #endif
-  rollback_phase(page, restored ? completed : MOTA_ROLLBACK_FAILED);
+  if (!rollback_phase(page, restored ? completed : MOTA_ROLLBACK_FAILED)) goto recovery;
   gpregret2_set(restored ? 0xACu : 0xADu);
   return finish_apply(true);
+
+recovery:
+  gpregret_set(DFU_MAGIC_OTA_RESET);
+  gpregret2_set(0xADu);
+  return finish_apply(true); // Reset once into recovery with the journal preserved on write failure.
 }
 
 bool ota_rollback_pending(void) {
   return gpregret_get() == 0 && rollback_page(false) != 0;
 }
 
-void ota_rollback_cancel(void) {
+bool ota_rollback_cancel(void) {
   const uint32_t page = rollback_page(false);
-  if (page) rollback_phase(page, rollback_record_at(page)->magic == MOTA_SLOT_TRIAL_MAGIC ?
-                           MOTA_ROLLBACK_FAILED : MOTA_ROLLBACK_DONE);
+  return !page || rollback_phase(page, rollback_record_at(page)->magic == MOTA_SLOT_TRIAL_MAGIC ?
+                                 MOTA_ROLLBACK_FAILED : MOTA_ROLLBACK_DONE);
 }
 
 #if defined(MOTA_ROLLBACK_ENABLED)
@@ -2503,8 +2517,11 @@ bool ota_delta_check_and_apply(void) {
   page = rollback_armed_page;
   if (page) {
     if (applied) {
-      rollback_phase(page, rollback_trial_capable(rollback_record_at(page)->next_size) ?
-                           MOTA_ROLLBACK_TRIAL : MOTA_ROLLBACK_DONE);
+      if (!rollback_phase(page, rollback_trial_capable(rollback_record_at(page)->next_size) ?
+                                MOTA_ROLLBACK_TRIAL : MOTA_ROLLBACK_DONE)) {
+        gpregret_set(DFU_MAGIC_OTA_RESET);
+        gpregret2_set(0xADu);
+      }
     }
     return true;
   }

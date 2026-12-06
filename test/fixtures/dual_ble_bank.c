@@ -17,6 +17,7 @@
 #undef DFU_IMAGE_MAX_SIZE_FULL
 #define DFU_BANK_0_REGION_START 0x26000u
 #define DFU_IMAGE_MAX_SIZE_FULL 0xC4000u
+uint32_t bootloader_app_write_limit(uint32_t base) { return base + DFU_IMAGE_MAX_SIZE_FULL; }
 #define VERIFY_SUCCESS(code) do { if (code) return code; } while (0)
 #define VERIFY_PARAM_NOT_NULL(p) do { if (!(p)) return NRF_ERROR_NULL; } while (0)
 #define APP_ERROR_CHECK(code) assert((code) == NRF_SUCCESS)

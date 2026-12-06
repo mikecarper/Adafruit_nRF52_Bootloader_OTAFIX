@@ -306,7 +306,8 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
 
     err_code = dfu_start_packet_validate(&m_start_packet, &m_image_size);
     VERIFY_SUCCESS(err_code);
-    if (m_image_size > DFU_IMAGE_MAX_SIZE_FULL)
+    uint32_t const base = DFU_BANK_0_REGION_START;
+    if (m_image_size > bootloader_app_write_limit(base) - base)
     {
         return NRF_ERROR_DATA_SIZE;
     }

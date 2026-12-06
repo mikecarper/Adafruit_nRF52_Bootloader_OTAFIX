@@ -8,8 +8,10 @@
 // longer covers the bootloader settings page.
 #define DFU_MAGIC_OTA_APPJUM 0xB1u
 #define DFU_MAGIC_OTA_RESET  0xA8u
-// Internal no-application retry after USB is plugged into idle BLE recovery.
+// Internal transport handoff after USB is plugged into BLE recovery.
 #define DFU_MAGIC_OTA_USB    0xAAu
+// A Legacy link dropped and needs a clean stack. Let the phone return before USB.
+#define DFU_MAGIC_OTA_RESUME 0xABu
 
 #if defined(MOTA_RAK_SD_STORE)
 // RAK4631 BLE sessions keep their fault phase in GPREGRET across a system reset.
