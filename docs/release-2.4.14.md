@@ -39,6 +39,10 @@ leaves the old version installed, use the exact-board USB DFU ZIP to make
 the first upgrade. Version 2.4.14 can also stage a bootloader UF2 when
 it can verify the stock application boundary and the scratch space.
 
+Buttonless entry into Bluetooth DFU also depends on the running application.
+On the T1000-E, a compatible Companion accepted `start ota`; the older
+1.18.0-dev-db54a6ad Companion needed manual DFU entry or USB.
+
 Use `OTAFIX-2.4.14-bootloader-mota.zip` for the signed LoRa bootloader
 packages. The separate `OTAFIX-2.4.14-R_recovery.zip` contains temporary
 bridges for migrating installed bootloader identities.
@@ -70,3 +74,16 @@ Companion application with an occupied rollback journal. USB readback
 confirmed the original application hash, identity and channel records.
 The tracker kept its existing storage contents. A/B staging requires a
 usable rollback journal as well as enough space for both application slots.
+
+On the MeshTracker X1, a Companion using the legacy storage layout staged
+and booted a 677,460-byte candidate on external flash. The healthy
+candidate became the active application. A second candidate withheld its
+health confirmation. The watchdog restarted the board, and the previous
+working application returned with its original identity. The board's
+expanded layout contained an unrecognized journal header. Testing used
+the verified free legacy journal and preserved the expanded page.
+
+On the RAK3401, the board-specific USB ZIP upgraded the bootloader while
+running stock firmware without an OTA trailer. The 2.4.14 UF2 then installed
+successfully. Independent flash readback matched the bootloader, the original
+stock application and 128 KiB of reserved storage.
