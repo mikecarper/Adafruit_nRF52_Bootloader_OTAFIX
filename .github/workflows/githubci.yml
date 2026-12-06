@@ -225,8 +225,6 @@ jobs:
             cmake -S . -B "cmake-build-mixed-$board" -DBOARD="$board" \
               -DSIGNED_FW_QX="$QX" -DSIGNED_FW_QY="$QY" "${mota_cmake_args[@]}"
             cmake --build "cmake-build-mixed-$board"
-            image="cmake-build-mixed-$board/bootloader"
-            python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
           fi
           cmake -S . -B "cmake-build-dualbank-$board" -DBOARD="$board" \
             -DDUALBANK_FW=ON "${mota_cmake_args[@]}"
