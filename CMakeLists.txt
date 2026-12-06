@@ -444,6 +444,12 @@ if (BOARD STREQUAL "lilygo_techo_lite" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BL
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
   target_link_options(bootloader PRIVATE ${mixed_key_size_options})
 endif ()
+if (BOARD STREQUAL "heltec_t096" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
+    DFU_VERIFY_SIGNATURES AND NOT SIGNED_FW)
+  # These handlers run only after the packed code is restored to RAM.
+  target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
+  target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
+endif ()
 if (MOTA_SD_DUAL_STORE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Sharing the calibrated delay loop and using these branch options saved
   # 160 flash bytes in the MeshTower SD build with USB information files.
@@ -452,10 +458,12 @@ if (MOTA_SD_DUAL_STORE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT
   target_link_options(bootloader PRIVATE -fno-if-conversion -mbranch-cost=2)
 endif ()
 if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
-  # Keeping both options at compile and LTO link time saved 32 flash bytes
-  # in the unsigned RAK build with USB information files.
   target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
   target_link_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
+  if (OTAFIX_PACKED_CODE)
+    # Pack runtime interrupts with the USB and storage services they call.
+    target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
+  endif ()
 endif ()
 
 target_compile_definitions(bootloader PUBLIC

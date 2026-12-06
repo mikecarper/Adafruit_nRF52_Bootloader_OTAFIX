@@ -122,6 +122,13 @@ jobs:
         grep -Fxq 'SIGNED_FW:BOOL=OFF' cmake-build-${{ matrix.board }}/CMakeCache.txt
         cmake --build cmake-build-${{ matrix.board }}
 
+    - name: Verify the packed RAK4631 startup image
+      if: ${{ matrix.board == 'wiscore_rak4631_auto' }}
+      run: |
+        pip3 install unicorn==2.1.4
+        image=cmake-build-wiscore_rak4631_auto/bootloader
+        python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
+
     - name: Select normal release profile
       id: release-profile
       run: |

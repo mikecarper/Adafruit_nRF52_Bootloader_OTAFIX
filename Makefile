@@ -739,10 +739,18 @@ CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap -fno-c
   -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
 endif
 endif
+ifeq ($(BOARD):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),heltec_t096:1:1:1)
+ifneq ($(SIGNED_FW),1)
+CFLAGS += -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
+endif
+endif
 ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 # Unsigned Secure DFU with populated USB information files on the three-backend RAK4631.
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
+ifeq ($(OTAFIX_PACKED_CODE),1)
+CFLAGS += -includesrc/packed_runtime_irqs.h
+endif
 endif
 endif
 
