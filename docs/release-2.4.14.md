@@ -18,7 +18,9 @@ version shows `0x02040EFF`.
   the layout is uncertain the bootloader uses the smaller application area.
   Choose a compatible build that fits this area. Serial DFU now withholds
   acknowledgement when the bootloader rejects an image. You can retry with
-  a smaller image in the same DFU session.
+  a smaller image in the same DFU session. After a successful transfer,
+  the bootloader gives USB up to 50 milliseconds to deliver the final
+  acknowledgement before restarting.
 - Compatible Companion firmware can stage a new application in slot B and
   keep its working application in slot A on supported hardware. An idle
   bootloader with a user button and a valid B slot also accepts four taps
