@@ -37,11 +37,7 @@ if (BOARD STREQUAL "heltec_t114" AND DUALBANK_FW)
     -DOTAFIX_SHARED_DELAY=1 -fno-code-hoisting -fno-tree-dominator-opts
     -fno-tree-tail-merge -fno-schedule-insns -fno-if-conversion -mbranch-cost=2)
 endif ()
-if (MOTA_RAK_SD_STORE AND BOARD STREQUAL "wiscore_rak4631_auto")
-  set(MOTA_ARM_GCC_MINIMUM "15.3")
-  # Apply to compilation AND the LTO link. These pass choices preserve C
-  # object identity, all update/recovery features and every validation check.
-  set(MOTA_RAK_SD_SIZE_OPTIONS
+set(MOTA_COMPACT_SIZE_OPTIONS
     -fno-schedule-insns
     -fno-schedule-insns2
     -fno-code-hoisting
@@ -54,6 +50,9 @@ if (MOTA_RAK_SD_STORE AND BOARD STREQUAL "wiscore_rak4631_auto")
     -fno-tree-loop-im
     -fearly-inlining
     -fno-move-loop-invariants)
+if (MOTA_RAK_SD_STORE AND BOARD STREQUAL "wiscore_rak4631_auto")
+  set(MOTA_ARM_GCC_MINIMUM "15.3")
+  set(MOTA_RAK_SD_SIZE_OPTIONS ${MOTA_COMPACT_SIZE_OPTIONS})
 endif ()
 
 function(mota_require_arm_gcc compiler_id compiler_version)

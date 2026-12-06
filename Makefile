@@ -381,7 +381,13 @@ endif
 endif
 endif
 
-ifneq ($(filter 1 lilygo_techo_lite muzi_base,$(OTAFIX_DUAL_BLE) $(BOARD)),)
+ifeq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
+PACKED_VARIANT := $(filter $(BOARD),$(file <tools/packed_recovery_boards.txt))
+endif
+ifeq ($(DUALBANK_FW),1)
+PACKED_VARIANT += $(filter $(BOARD),heltec_t096 heltec_t114)
+endif
+ifneq ($(strip $(PACKED_VARIANT) $(filter 1 lilygo_techo_lite muzi_base,$(OTAFIX_DUAL_BLE) $(BOARD))),)
 ifneq ($(DEBUG),1)
 OTAFIX_PACKED_CODE := 1
 LD_FILE = linker/nrf52840_packed.ld
@@ -720,11 +726,18 @@ ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -DOTAFIX_SHARED_DELAY=1 -fno-if-conversion -mbranch-cost=2
 endif
 endif
-ifneq ($(call mota_feature_flag,MOTA_RAK_SD_STORE),)
-CFLAGS += -fno-schedule-insns -fno-schedule-insns2 -fno-code-hoisting \
+MOTA_COMPACT_SIZE_OPTIONS := -fno-schedule-insns -fno-schedule-insns2 -fno-code-hoisting \
   -fno-tree-ter -fno-tree-dominator-opts -fno-tree-tail-merge \
   -fno-optimize-sibling-calls -fno-if-conversion -mbranch-cost=3 \
   -fno-tree-loop-im -fearly-inlining -fno-move-loop-invariants
+ifneq ($(call mota_feature_flag,MOTA_RAK_SD_STORE),)
+CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS)
+endif
+ifeq ($(BOARD):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1:1:1)
+ifneq ($(SIGNED_FW),1)
+CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap -fno-caller-saves \
+  -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
+endif
 endif
 ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)

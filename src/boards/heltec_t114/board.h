@@ -25,6 +25,11 @@
 #ifndef _HELTEC_T114_H
 #define _HELTEC_T114_H
 
+#if defined(DUAL_BLE_DFU) && defined(DFU_VERIFY_SIGNATURES) && !defined(SIGNED_FW)
+// Keep both Bluetooth transports, UF2 and the configured P-256 key in flash.
+#define OTAFIX_PACK_THUMB_CALLS 1
+#endif
+
 #define _PINNUM(port, pin)    ((port)*32 + (pin))
 
 /*------------------------------------------------------------------*/

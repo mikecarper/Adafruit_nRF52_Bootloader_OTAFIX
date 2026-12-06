@@ -225,6 +225,8 @@ jobs:
             cmake -S . -B "cmake-build-mixed-$board" -DBOARD="$board" \
               -DSIGNED_FW_QX="$QX" -DSIGNED_FW_QY="$QY" "${mota_cmake_args[@]}"
             cmake --build "cmake-build-mixed-$board"
+            image="cmake-build-mixed-$board/bootloader"
+            python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
           fi
           cmake -S . -B "cmake-build-dualbank-$board" -DBOARD="$board" \
             -DDUALBANK_FW=ON "${mota_cmake_args[@]}"
@@ -234,11 +236,16 @@ jobs:
             -DDUALBANK_FW=ON "${mota_cmake_args[@]}"
           cmake --build "cmake-build-signed-dualbank-$board"
 
-      - name: Verify T-Echo Lite packed recovery startup
-        if: ${{ matrix.board == 'lilygo_techo_lite' }}
+      - name: Verify packed recovery and optional-key startup
+        env:
+          BOARD: ${{ matrix.board }}
         run: |
-          image=cmake-build-recovery-lilygo_techo_lite/R_lilygo_techo_lite_bootloader
+          image="cmake-build-recovery-$BOARD/R_${BOARD}_bootloader"
           python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
+          if [[ "$OTAFIX_RELEASE_BUILD" != "true" ]]; then
+            image="cmake-build-mixed-$BOARD/bootloader"
+            python3 test/packed_startup_test.py --elf "$image.elf" --image "$image.bin"
+          fi
 
   bootloader-mota:
     if: ${{ (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_build)) && !startsWith(github.ref_name, 'R_') && !startsWith(github.ref_name, 'S_') }}

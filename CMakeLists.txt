@@ -63,7 +63,15 @@ if (SECURE_DFU_TEST AND (NOT OTAFIX_DUAL_BLE OR NOT MOTA_BOOTLOADER_TEST_BUILD O
   message(FATAL_ERROR "SECURE_DFU_TEST requires single-bank nrf52840 and an explicit test version")
 endif ()
 set(OTAFIX_PACKED_CODE OFF)
-if ((OTAFIX_DUAL_BLE OR BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$") AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+if (RECOVERY_ALLOW_ALL_BOARDS)
+  set(recovery_packing_list "${CMAKE_CURRENT_LIST_DIR}/tools/packed_recovery_boards.txt")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${recovery_packing_list}")
+  file(STRINGS "${recovery_packing_list}" packed_recovery_boards)
+endif ()
+if ((OTAFIX_DUAL_BLE OR BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$"
+     OR (RECOVERY_ALLOW_ALL_BOARDS AND BOARD IN_LIST packed_recovery_boards)
+     OR (DUALBANK_FW AND BOARD MATCHES "^heltec_t(096|114)$"))
+    AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
   set(OTAFIX_PACKED_CODE ON)
 elseif (OTAFIX_DUAL_BLE AND SIGNED_FW AND FORCE_UF2)
   message(FATAL_ERROR "Signed BLE DFU with UF2 requires the standard flash layout")
@@ -425,6 +433,16 @@ endif ()
 if (MOTA_MANUAL_DFU_SIZE_OPTIONS)
   target_compile_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
   target_link_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
+endif ()
+if (BOARD STREQUAL "lilygo_techo_lite" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
+    DFU_VERIFY_SIGNATURES AND NOT SIGNED_FW)
+  # Fit public-key verification alongside UF2 and the e-paper driver.
+  set(mixed_key_size_options ${MOTA_COMPACT_SIZE_OPTIONS}
+    -mslow-flash-data -fno-shrink-wrap -fno-caller-saves)
+  target_compile_options(bootloader PRIVATE ${mixed_key_size_options}
+    -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
+  target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
+  target_link_options(bootloader PRIVATE ${mixed_key_size_options})
 endif ()
 if (MOTA_SD_DUAL_STORE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Sharing the calibrated delay loop and using these branch options saved
