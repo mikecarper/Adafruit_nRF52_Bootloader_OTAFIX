@@ -112,19 +112,21 @@ void bootloader_mark_usb_mounted(void)
 
 void bootloader_dfu_exit_if_idle(void)
 {
-  if (m_update_status != BOOTLOADER_UPDATING || !dfu_bank_is_idle()) return;
+  if (m_update_status != BOOTLOADER_UPDATING || !dfu_bank_is_idle() || pstorage_write_pending()) return;
 #if defined(CFG_TUD_MSC) && CFG_TUD_MSC
   if (uf2_write_session_busy()) return;
 #endif
 #ifdef DUAL_BLE_DFU
   if (secure_dfu_ble_has_session()) return;
 #endif
-  // Check an invalid image once per idle interval. Transport processing runs
-  // first, so an active SCSI command can finish before we leave USB.
-  m_last_dfu_activity_ms = board_millis();
   if (bootloader_app_is_valid()) {
     dfu_update_status_t const exit_status = {.status_code = DFU_TIMEOUT};
     bootloader_dfu_update_process(&exit_status);
+  } else {
+    // The host has acknowledged eject and the USB flash bank is idle. Use
+    // a clean reset to start Bluetooth even if the charging cable stays in.
+    NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
+    m_update_status = BOOTLOADER_RESET_TO_SELF;
   }
 }
 

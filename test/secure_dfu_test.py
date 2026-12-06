@@ -82,7 +82,7 @@ class SecureDfuTest(unittest.TestCase):
         self.packet(self.dat)
         self.assertEqual(self.control(b'\x03'), struct.pack('<II', len(self.dat), zlib.crc32(self.dat)))
         self.control(b'\x04')
-        self.assertEqual(self.lib.test_begins(), 1)
+        self.assertEqual(self.lib.test_begins(), 0)
         self.select(2)
 
     def write_until(self, start, end, mtu=243):
@@ -132,6 +132,23 @@ class SecureDfuTest(unittest.TestCase):
                 self.lib.test_reset()
                 self.run_transfer(drop)
 
+    def test_first_page_is_preserved_until_a_complete_object_is_executed(self):
+        self.begin()
+        self.create(2, 4096)
+        self.write_until(0, 4095)
+        self.control(b'\x04', 8)
+        self.select(1)
+        self.control(b'\x04')
+        self.assertEqual(self.select(2), (4096, 4095, zlib.crc32(self.image[:4095])))
+        self.assertEqual(ctypes.string_at(self.lib.test_flash(), 4096), b'\xa5' * 4096)
+        self.packet(self.image[4095:4096])
+        self.assertEqual(self.lib.test_begins(), 0)
+        self.assertEqual(ctypes.string_at(self.lib.test_flash(), 4096), b'\xa5' * 4096)
+        self.control(b'\x04')
+        self.control(b'\x04')
+        self.assertEqual((self.lib.test_begins(), self.lib.test_writes()), (1, 1))
+        self.assertEqual(ctypes.string_at(self.lib.test_flash(), 4096), self.image[:4096])
+
     def test_signed_container_without_a_trusted_key(self):
         from cryptography.hazmat.primitives.asymmetric import ec
         self.dat = init_packet(self.image, signing_key=ec.generate_private_key(ec.SECP256R1()))
@@ -166,7 +183,7 @@ class SecureDfuTest(unittest.TestCase):
             self.assertEqual(self.select(1), (256, split, zlib.crc32(self.dat[:split])))
             self.packet(self.dat[split:])
             self.control(b'\x04')
-            self.assertEqual(self.lib.test_begins(), 1)
+            self.assertEqual(self.lib.test_begins(), 0)
 
     def test_crc_retry_rolls_back_only_unexecuted_object(self):
         self.begin()
@@ -246,7 +263,8 @@ class SecureDfuTest(unittest.TestCase):
                 self.create(1, len(command))
                 self.packet(command)
                 self.control(b'\x04', 1 if accepted else 5)
-                self.assertEqual(self.lib.test_begins(), int(accepted))
+                self.create(2, 4096, 1 if accepted else 8)
+                self.assertEqual(self.lib.test_begins(), 0)
 
     def test_invalid_lengths_and_types(self):
         self.control(b'\x06\x00', 7)
@@ -282,7 +300,7 @@ class SecureDfuTest(unittest.TestCase):
         # COMMAND is already executed: a stray write must not undo it.
         self.assertEqual(self.call('test_packet', b'X'), b'\x60\x08\x08')
         self.control(b'\x04')
-        self.assertEqual(self.lib.test_begins(), 1)
+        self.assertEqual(self.lib.test_begins(), 0)
 
     def test_rejected_data_packet_preserves_object_and_allows_completion(self):
         self.begin()

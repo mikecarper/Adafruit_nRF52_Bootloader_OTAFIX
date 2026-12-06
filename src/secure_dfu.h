@@ -38,8 +38,9 @@ size_t secure_dfu_packet(secure_dfu_t *s, const uint8_t *in, size_t len, uint8_t
 bool   secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_image, uint16_t fwid,
                                 secure_dfu_image_t *image);
 
-// Platform hooks: begin only after complete metadata validation; write returns
-// only after the entire object is durable; finish verifies SHA-256 and vectors.
+// Platform hooks: begin only when executing the validated first DATA object.
+// Write returns after the entire object is durable. Finish verifies SHA-256
+// and vectors.
 uint32_t secure_dfu_max_image(void);
 uint16_t secure_dfu_fwid(void);
 bool     secure_dfu_begin(const secure_dfu_image_t *image);

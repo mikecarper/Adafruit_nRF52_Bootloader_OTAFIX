@@ -104,11 +104,13 @@ back to Bluetooth after 30 seconds.
 
 To leave an idle UF2 drive, eject it in the operating system. Once the host
 acknowledges eject, the bootloader starts the installed application if it
-passes its validity checks. An incomplete copy leaves recovery available.
+passes its validity checks. With no bootable application, eject switches to
+Bluetooth DFU even if the cable remains attached. An incomplete copy leaves
+USB recovery available for another attempt.
 DFU reboots after 12 minutes without firmware-update activity. Reading the
 drive or scanning its directory does not extend this interval. A valid
 application starts after the reboot. A board without a valid application
-stays available for recovery.
+starts Bluetooth recovery. Reconnect USB to switch back while Bluetooth is idle.
 
 Press the DFU or user button three times in two seconds to reboot sooner
 while DFU is idle. Release the button used to enter DFU before tapping.

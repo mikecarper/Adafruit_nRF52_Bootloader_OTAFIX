@@ -10,6 +10,8 @@
 #include "system_reset.h"
 #include <string.h>
 
+_Static_assert(SECURE_DFU_OBJECT_MAX == CODE_PAGE_SIZE, "Buffer the whole first flash page before erasing");
+
 static secure_dfu_t      session;
 static volatile bool     flash_done;
 static volatile uint32_t flash_result;
@@ -79,8 +81,8 @@ void secure_dfu_activity(void) {
 }
 
 bool secure_dfu_begin(const secure_dfu_image_t *image) {
-  // All prior commands were RAM-only. Take over the bank callback only once
-  // the Secure receiver has checked the init command and owns this transfer.
+  // All prior commands and first-object receipt were RAM-only. Take over the
+  // bank callback now that the validated update is ready to write that object.
   dfu_register_callback(flash_callback);
   flash_done = false;
   dfu_secure_connection_policy(true);

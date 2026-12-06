@@ -32,6 +32,11 @@ if (BOARD STREQUAL "heltec_mesh_tower_v2_sdcard" OR BOARD STREQUAL "wiscore_rak3
   list(APPEND MOTA_MANUAL_DFU_SIZE_OPTIONS
     -fno-code-hoisting -fno-tree-dominator-opts -fno-tree-tail-merge)
 endif ()
+if (BOARD STREQUAL "heltec_t114" AND DUALBANK_FW)
+  list(APPEND MOTA_MANUAL_DFU_SIZE_OPTIONS
+    -DOTAFIX_SHARED_DELAY=1 -fno-code-hoisting -fno-tree-dominator-opts
+    -fno-tree-tail-merge -fno-schedule-insns -fno-if-conversion -mbranch-cost=2)
+endif ()
 if (MOTA_RAK_SD_STORE AND BOARD STREQUAL "wiscore_rak4631_auto")
   set(MOTA_ARM_GCC_MINIMUM "15.3")
   # Apply to compilation AND the LTO link. These pass choices preserve C

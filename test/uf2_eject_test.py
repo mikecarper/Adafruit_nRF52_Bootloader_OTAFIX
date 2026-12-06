@@ -27,6 +27,7 @@ class Uf2EjectTests(unittest.TestCase):
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "dfu_entry.h"
 #include "dfu_timeout.h"
 #define DUAL_BLE_DFU 1
 #define CFG_TUD_MSC 1
@@ -40,6 +41,8 @@ static struct { bool aborted; unsigned updateKind; } _wr_state;
 static bool _app_msc_command_active, _app_completion_pending, m_usb_was_mounted, m_startup_dfu_has_activity;
 static bool flash_pending;
 static bool bank_idle = true, secure_session, valid_app = true;
+static struct { uint32_t GPREGRET; } power;
+#define NRF_POWER (&power)
 static uint32_t now, m_last_dfu_activity_ms;
 static unsigned m_update_status, passes, checks, exits;
 static uint32_t board_millis(void) { return now; }
@@ -133,13 +136,20 @@ int main(void) {
   valid_app = false;
   poll(BOOTLOADER_UPDATING);
   assert(m_update_status == BOOTLOADER_IDLE_RESET && !checks && !exits);
-  // Explicit UF2 eject retains the old idle-and-valid-app requirements.
+  // A mounted recovery drive can hand off to Bluetooth after a clean eject.
   m_update_status = BOOTLOADER_UPDATING;
+  flash_pending = true;
   bootloader_dfu_exit_if_idle();
+  assert(m_update_status == BOOTLOADER_UPDATING && !checks && !exits && !power.GPREGRET);
+  flash_pending = false;
+  bootloader_dfu_exit_if_idle();
+  assert(m_update_status == BOOTLOADER_RESET_TO_SELF && power.GPREGRET == DFU_MAGIC_OTA_RESET);
   assert(checks == 1 && !exits);
+  m_update_status = BOOTLOADER_UPDATING;
+  power.GPREGRET = 0;
   valid_app = true;
   bootloader_dfu_exit_if_idle();
-  assert(m_update_status == BOOTLOADER_TIMEOUT && checks == 2 && exits == 1);
+  assert(m_update_status == BOOTLOADER_TIMEOUT && checks == 2 && exits == 1 && !power.GPREGRET);
 }
 '''
         with tempfile.TemporaryDirectory() as directory:

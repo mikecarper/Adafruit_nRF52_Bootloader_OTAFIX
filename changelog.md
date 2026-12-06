@@ -7,6 +7,10 @@
   bootloader sooner. Active flash writes complete before the idle reset.
 - On T1000-E and MeshTracker X1, allow the USB-to-Bluetooth recovery fallback
   after a physical double reset when no USB host enumerates.
+- Switch to Bluetooth recovery when an idle UF2 drive is ejected or DFU reboots
+  from inactivity and there is no bootable application.
+- Secure Bluetooth DFU keeps the existing application intact until the first
+  complete data object is buffered and accepted for writing.
 
 ## OTAFIX 2.4.13
 

@@ -121,12 +121,13 @@ class SignedSecureDfuTest(unittest.TestCase):
             with self.subTest(corrupt=corrupt):
                 self.lib.test_reset()
                 self.command(dat)
-                self.assertEqual(self.lib.test_begins(), 1)
+                self.assertEqual(self.lib.test_begins(), 0)
                 self.control(b'\x01\x02' + struct.pack('<I', len(self.image)))
                 payload = self.image[:-1] + bytes([self.image[-1] ^ corrupt])
                 self.call('test_packet', payload[:160])
                 self.call('test_packet', payload[160:])
                 self.control(b'\x04', 5 if corrupt else 1)
+                self.assertEqual(self.lib.test_begins(), 1)
                 self.assertEqual(self.lib.test_completed(), not corrupt)
 
     def test_signed_legacy_usb_recovery_validates_the_application(self):

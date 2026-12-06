@@ -702,6 +702,11 @@ endif
 ifneq ($(filter $(BOARD),heltec_mesh_tower_v2_sdcard wiscore_rak3401_auto),)
 CFLAGS += -fno-code-hoisting -fno-tree-dominator-opts -fno-tree-tail-merge
 endif
+ifeq ($(BOARD):$(DUALBANK_FW),heltec_t114:1)
+# Keep the unpacked dual-bank display build within its fixed flash region.
+CFLAGS += -DOTAFIX_SHARED_DELAY=1 -fno-code-hoisting -fno-tree-dominator-opts \
+  -fno-tree-tail-merge -fno-schedule-insns -fno-if-conversion -mbranch-cost=2
+endif
 ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),heltec_mesh_tower_v2_sdcard:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 # Secure DFU with populated USB information files on the dual-storage MeshTower.

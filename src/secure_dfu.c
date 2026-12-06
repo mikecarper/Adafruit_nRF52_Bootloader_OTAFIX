@@ -274,10 +274,6 @@ __attribute__((noinline)) static uint8_t execute(secure_dfu_t *s) {
         !secure_dfu_parse_command(s->command, s->command_size, secure_dfu_max_image(), secure_dfu_fwid(), &s->image)) {
       return BAD_OBJECT;
     }
-    if (!secure_dfu_begin(&s->image)) {
-      s->failed = true;
-      return FAILED;
-    }
     s->initialized = true;
     return OK;
   }
@@ -290,7 +286,11 @@ __attribute__((noinline)) static uint8_t execute(secure_dfu_t *s) {
   if (!s->object_size || s->object_offset != s->object_size) {
     return NOT_PERMITTED;
   }
-  if (!secure_dfu_write(s->data, s->object_size)) {
+  // The first complete DATA object is already in RAM. Wait until this
+  // EXECUTE to erase anything, so a lost link during setup or receipt leaves
+  // the existing app bootable. A smaller image fits entirely in one object.
+  if ((s->committed == 0 && !secure_dfu_begin(&s->image)) ||
+      !secure_dfu_write(s->data, s->object_size)) {
     s->failed = true;
     return FAILED;
   }

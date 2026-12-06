@@ -264,8 +264,8 @@ int main(void) {
       ble_watchdog_release(DFU_MAGIC_IDLE_APP);
 #endif
       NRF_POWER->GPREGRET = DFU_MAGIC_IDLE_APP;
-    } else if (_ota_dfu && NRF_POWER->GPREGRET == 0) {
-      NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
+    } else {
+      NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
     }
     otafix_system_reset();
   }

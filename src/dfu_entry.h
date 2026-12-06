@@ -27,6 +27,17 @@ static inline uint8_t dfu_entry_reset_magic(uint8_t gpregret) {
   return gpregret == DFU_MAGIC_OTA_APPJUM ? DFU_MAGIC_OTA_RESET : gpregret;
 }
 
+static inline uint32_t dfu_ble_recovery_reset_magic(uint32_t previous) {
+#if defined(MOTA_RAK_SD_STORE)
+  if (dfu_ble_recovery_magic(previous)) {
+    return DFU_MAGIC_OTA_RESET | (previous & DFU_MAGIC_OTA_WDT);
+  }
+#else
+  (void)previous;
+#endif
+  return DFU_MAGIC_OTA_RESET;
+}
+
 typedef enum {
   DFU_SINGLE_BUTTON_UNCHANGED,
   DFU_SINGLE_BUTTON_USB,
