@@ -24,6 +24,9 @@
 #include "boards.h"
 #include "usb/dfu_write_owner.h"
 #include "serial_dfu_control.h"
+#ifdef NRF_USBD
+#include "tusb.h"
+#endif
 
 #define MAX_BUFFERS          4u                                                      /**< Maximum number of buffers that can be received queued without being consumed. */
 
@@ -281,8 +284,22 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                 // A rejected START leaves the old app and the initial sequence
                 // intact. After an accepted START, reopen DFU on a fatal error.
                 if (retval != NRF_SUCCESS && m_serial_started) bootloader_dfu_restart();
+#ifdef NRF_USBD
+                bool const final_ack = packet->packet_type == STOP_DATA_PACKET && retval == NRF_SUCCESS;
+#endif
                 retval = data_queue_element_free(index, retval == NRF_SUCCESS);
                 APP_ERROR_CHECK(retval);
+#ifdef NRF_USBD
+                if (final_ack) {
+                    // The ACK is queued. Give USB and the host's serial driver
+                    // time to deliver it to the uploader before reboot drops CDC.
+                    uint32_t const start = board_millis();
+                    while (tud_mounted() && (uint32_t)(board_millis() - start) < 50u) {
+                        tud_cdc_write_flush();
+                        tud_task();
+                    }
+                }
+#endif
             }
         }
     }

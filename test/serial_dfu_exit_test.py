@@ -31,6 +31,7 @@ class SerialDfuExitTests(unittest.TestCase):
 #include "dfu_timeout.h"
 #include "serial_dfu_control.h"
 #define DUAL_BLE_DFU 1
+#define NRF_USBD 1
 #define CFG_TUD_MSC 1
 enum { NRF_SUCCESS, NRF_ERROR_INVALID_PARAM, NRF_ERROR_NO_MEM,
        NRF_ERROR_INVALID_LENGTH, NRF_ERROR_INVALID_STATE };
@@ -57,6 +58,13 @@ static bool bank_idle, msc_busy, secure_session, valid_app, foreground;
 static uint8_t packets[24][64];
 static bool owned[24];
 static unsigned extracted, allocated, schedule_error, accepted_count, restart_count, bank_result;
+static uint32_t now, flushes, validation_result, activation_result;
+static bool mounted = true;
+static uint32_t board_millis(void) { return now; }
+static bool tud_mounted(void) { return mounted; }
+static void tud_task(void) { ++now; }
+static void tud_cdc_write_flush(void) { assert(accepted_count >= 1); ++flushes; }
+static void hci_slip_process_pending_rx(void) {}
 static void bootloader_dfu_restart(void) { ++restart_count; }
 static void (*scheduled[24])(void *, uint16_t);
 static bool flash_pending, slot_available;
@@ -82,8 +90,8 @@ static uint32_t dfu_data_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutatio
 static uint32_t dfu_start_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutations; if (!bank_result) bank_idle = false; return bank_result; }
 static uint32_t dfu_init_pkt_handle(dfu_update_packet_t *p) { (void)p; ++mutations; return 0; }
 static uint32_t dfu_init_pkt_complete(void) { ++mutations; return 0; }
-static uint32_t dfu_image_validate(void) { ++mutations; return NRF_ERROR_INVALID_STATE; }
-static uint32_t dfu_image_activate(void) { ++mutations; return NRF_ERROR_INVALID_STATE; }
+static uint32_t dfu_image_validate(void) { ++mutations; return validation_result; }
+static uint32_t dfu_image_activate(void) { ++mutations; return activation_result; }
 static uint32_t app_sched_event_put(void *data, unsigned size, void (*callback)(void *, uint16_t)) {
   assert(data == NULL && size == 0 && !foreground);
   if (schedule_error) return NRF_ERROR_NO_MEM;
@@ -114,6 +122,8 @@ static uint32_t hci_transport_evt_handler_reg(void (*callback)(hci_transport_evt
         harness += function(boot, "bool bootloader_dfu_request_slot(uint8_t slot)")
         harness += r'''
 static void reset(void) {
+  validation_result = activation_result = NRF_ERROR_INVALID_STATE;
+  flushes = 0;
   assert(!foreground);
   for (unsigned i = 0; i < allocated; ++i) assert(!owned[i]);
   allocated = scheduled_count = consumed = mutations = exits = app_checks = schedule_error = 0;
@@ -182,6 +192,16 @@ int main(void) {
   receive(data, sizeof(data)); run(); assert(accepted_count == 2 && !restart_count);
   uint8_t stop[] = {STOP_DATA_PACKET,0,0,0};
   receive(stop, sizeof(stop)); run(); assert(accepted_count == 2 && restart_count == 1);
+  assert(flushes == 0);
+  reset();
+  validation_result = 0;
+  receive(start, sizeof(start)); run();
+  receive(stop, sizeof(stop)); run(); assert(accepted_count == 1 && restart_count == 1 && !flushes);
+  reset();
+  validation_result = activation_result = 0;
+  receive(start, sizeof(start)); run();
+  now = UINT32_MAX - 25u;
+  receive(stop, sizeof(stop)); run(); assert(accepted_count == 2 && !restart_count && flushes == 50);
   reset();
   receive(start, sizeof(start)); receive(command, sizeof(command) - 1); run();
   assert(mutations == 1 && !exits && consumed == 2 && !bank_idle);
