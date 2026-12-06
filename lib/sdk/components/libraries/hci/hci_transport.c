@@ -562,6 +562,12 @@ void slip_event_handle(hci_slip_evt_t event)
 #endif
                 /* fall-through */
                 default:
+                    if (event.packet_length == PKT_HDR_SIZE &&
+                        memcmp(event.packet, SERIAL_DFU_CAPABILITY_QUERY, PKT_HDR_SIZE) == 0)
+                    {
+                        const uint8_t *reply = bootloader_dfu_capability_reply();
+                        if (reply != NULL) UNUSED_VARIABLE(hci_slip_write(reply, PKT_HDR_SIZE));
+                    }
                     // RX packet dropped: reset memory buffer to slip in order to avoid RX buffer
                     // overflow.
                     // If existing mem pool produced RX buffer exists reuse that one. If existing

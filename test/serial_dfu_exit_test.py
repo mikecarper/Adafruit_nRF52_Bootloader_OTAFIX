@@ -105,6 +105,7 @@ static uint32_t hci_transport_evt_handler_reg(void (*callback)(hci_transport_evt
 '''
         harness += serial
         harness += function(boot, "static bool bootloader_dfu_control_idle(void)")
+        harness += function(boot, "uint8_t const *bootloader_dfu_capability_reply(void)")
         harness += function(boot, "static void bootloader_dfu_leave(void)")
         harness += function(boot, "void bootloader_dfu_request_current(void)")
         harness += "\nstatic uint8_t m_requested_slot;\n"
@@ -181,6 +182,8 @@ int main(void) {
       secure_session = state == 3; msc_busy = state == 4; flash_pending = state == 5;
       m_serial_started = state == 6; valid_app = false;
       if (state == 7) m_update_status = BOOTLOADER_SETTINGS_SAVING;
+      assert((bootloader_dfu_capability_reply() != NULL) == (state < 2));
+      assert(!slot_checked && !app_checks && !mutations && !scheduled_count && !exits);
       receive(slot_command,16); assert(scheduled_count == 1 && !slot_checked);
       run();
       assert(slot_checked == (state < 2 ? which+1 : 0));

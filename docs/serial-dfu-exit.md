@@ -53,6 +53,19 @@ also required; physical serial-exit qualification remains a separate step.
 
 ## Start a saved slot
 
+### Discover the installed boot controls
+
+On the selected bootloader port, SLIP-frame the four bytes `2b 0d 00 c8`.
+This read-only HCI type 13 request leaves the firmware transfer sequence and
+idle timeout untouched. An idle bootloader replies with four SLIP-framed
+bytes: `40 | flags`, `0d`, `00`, and the two's-complement header checksum.
+Bit 0 advertises starting the current application, bit 1 advertises selecting
+saved slots A and B, and bit 2 advertises four button taps to start slot B.
+The flags describe the controls compiled into the installed bootloader.
+The usual validity and saved-slot checks take place when a control is used.
+Older bootloaders and busy sessions can stay silent. An ordinary HCI ACK
+does not advertise any of these controls.
+
 With a slot-capable standard bootloader, an explicitly selected idle USB DFU
 port also accepts `OTAFIX-SLOTA` or `OTAFIX-SLOTB` in place of the twelve
 ASCII bytes `OTAFIX-EXIT1`. The type, sequence, length, checksum, CRC and SLIP

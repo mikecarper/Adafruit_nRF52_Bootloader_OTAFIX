@@ -9,6 +9,8 @@ static uint8_t input[64], output[64];
 static unsigned input_size, input_read, output_size, delivered, controls;
 static bool cdc_full;
 static bool uf2_active;
+static bool bootloader_dfu_control_idle(void) { return !uf2_active; }
+#include "capability_reply.inc"
 #ifdef NRF52832_XXAA
 static const uint8_t payload[] = {4, 0, 0, 0};
 static bool defer;
@@ -93,6 +95,25 @@ int main(void) {
   assert(hci_transport_evt_handler_reg(on_packet) == NRF_SUCCESS);
   const uint8_t host_ack[] = {0x10, 0, 0, 0xf0};
   feed(host_ack, sizeof(host_ack));
+  uint8_t query[] = {0x2b, 13, 0, 0xc8, 0};
+  const uint8_t flags = 0x40 | EXPECT_CONTROLS;
+  const uint8_t reply[] = {0xc0, flags, 13, 0, (uint8_t)-(flags + 13), 0xc0};
+  feed(query, 4);
+  assert(output_size == sizeof(reply) && memcmp(output, reply, sizeof(reply)) == 0);
+  output_size = 0;
+  feed(query, 3);
+  feed(query, 5);
+  for (unsigned i = 0; i < 4; ++i) {
+    query[i] ^= 0x10;
+    feed(query, 4);
+    query[i] ^= 0x10;
+  }
+  // A different selector with a valid checksum must not reply with boot controls.
+  feed((const uint8_t[]){0x2a, 13, 0, 0xc9}, 4);
+  uf2_active = true;
+  feed(query, 4);
+  uf2_active = false;
+  assert(!output_size && !controls && !delivered);
   const uint8_t exit_payload[] = SERIAL_DFU_EXIT_PAYLOAD;
   vendor_payload(0, true, exit_payload, sizeof(exit_payload) - 1);
   assert(output_size == 0 && controls == 0);

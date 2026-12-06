@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from ble_recovery_test import function
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,15 +64,25 @@ class HciDfuWireTests(unittest.TestCase):
             for header in ("app_uart.h", "nrf_error.h", "app_timer.h", "app_error.h", "tusb.h"):
                 (d / header).write_text('#include "sdk_common.h"\n')
             (d / "dfu_types.h").write_text("#define DATA_PACKET 4\n")
-            for receive_only, uart_pacing, slots in ((False, False, False), (True, False, True), (False, True, False)):
-                with self.subTest(receive_only=receive_only, uart_pacing=uart_pacing):
+            boot = (ROOT / "lib/sdk11/components/libraries/bootloader_dfu/bootloader.c").read_text()
+            (d / "capability_reply.inc").write_text(function(boot, "uint8_t const *bootloader_dfu_capability_reply(void)"))
+            profiles = [
+                (False, False, [], 1),
+                (True, False, ["MOTA_TRACKER_SLOT=0x55"], 3),
+                (True, False, ["MOTA_TRACKER_SLOT=0x55", "BUTTON_DFU=2"], 7),
+                (True, False, ["MOTA_TRACKER_SLOT=0x55", "BUTTON_DFU_OTA=2", "DFU_BUTTON_UNCONNECTED=1"], 3),
+                (True, False, ["MOTA_TRACKER_SLOT=0x55", "BUTTON_DFU=2", "SIGNED_FW=1"], 1),
+                (True, False, ["MOTA_TRACKER_SLOT=0x55", "BUTTON_DFU=2", "RECOVERY_ALLOW_ALL_BOARDS=1"], 1),
+                (False, True, [], 1),
+            ]
+            for receive_only, uart_pacing, defines, mask in profiles:
+                with self.subTest(defines=defines, receive_only=receive_only, uart_pacing=uart_pacing):
                     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
                              "-I", str(d), "-I", str(ROOT / "src"),
                              "-I", str(LIB / "hci"), "-I", str(LIB / "crc16")]
                     if receive_only:
                         flags += ["-DHCI_DFU_RECEIVE_ONLY=1"]
-                    if slots:
-                        flags += ["-DMOTA_TRACKER_SLOT=0x55"]
+                    flags += ["-D" + define for define in defines] + [f"-DEXPECT_CONTROLS={mask}"]
                     if uart_pacing:
                         flags += ["-DNRF52832_XXAA"]
                     out = d / ("wire.exe" if os.name == "nt" else "wire")

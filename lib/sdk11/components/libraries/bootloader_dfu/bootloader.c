@@ -40,6 +40,7 @@
 #include "usb/dfu_write_owner.h"
 #include "dfu_entry.h"
 #include "ota_delta.h"
+#include "serial_dfu_control.h"
 
 #ifdef NRF_USBD
 #include "usb_wait.h"
@@ -137,6 +138,20 @@ static bool bootloader_dfu_control_idle(void) {
 static void bootloader_dfu_leave(void) {
   dfu_update_status_t const exit_status = {.status_code = DFU_TIMEOUT};
   bootloader_dfu_update_process(&exit_status);
+}
+
+uint8_t const *bootloader_dfu_capability_reply(void) {
+  enum { flags = 0x40u | SERIAL_DFU_CAN_BOOT_CURRENT
+#ifdef MOTA_DUAL_BOOT_ENABLED
+      | SERIAL_DFU_CAN_BOOT_SLOTS
+#if (defined(BUTTON_DFU) || defined(BUTTON_DFU_OTA)) && !defined(DFU_BUTTON_UNCONNECTED)
+      | SERIAL_DFU_CAN_QUAD_TAP
+#endif
+#endif
+  };
+  // The SLIP encoder may retain this buffer while the serial endpoint drains.
+  static const uint8_t reply[] = { flags, 13u, 0, (uint8_t)-(flags + 13u) };
+  return bootloader_dfu_control_idle() ? reply : NULL;
 }
 
 void bootloader_dfu_request_current(void) {
