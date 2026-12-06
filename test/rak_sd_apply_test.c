@@ -89,6 +89,72 @@ static void cold_boot(void) {
   rollback_armed_page = 0;
 }
 
+// Each transition uses the same sealed request the application publishes.
+static bool switch_slot(uint32_t medium, uint32_t offset, const uint8_t* src,
+                        uint32_t len, const uint8_t* live, uint32_t live_len,
+                        unsigned fault) {
+  const uint32_t page = MOTA_ROLLBACK_EXPANDED_PAGE;
+  mota_rollback_record_t r = {
+    .magic = MOTA_ROLLBACK_MAGIC, .media = medium, .offset = offset,
+    .previous_size = len, .next_size = live_len, .phase = MOTA_SLOT_ARMED,
+  };
+  sha256_bytes(src, len, r.previous_hash);
+  sha256_bytes(live, live_len, r.next_hash);
+  if (fault == 1) r.previous_hash[0] ^= 1;
+  if (fault == 2) r.next_hash[0] ^= 1;
+  if (fault == 3 || fault == 6) {
+    // Simulate a reset after arming, bank invalidation and a partial copy.
+    r.phase = MOTA_SLOT_COPYING;
+    g_bank0 = BANK_INVALID_APP_V;
+    memcpy(FLASH + APP_BASE, src, len / 2);
+  }
+  uint8_t* external = medium == GPREGRET2_OTA_STAGE_SD ? SD_CARD + offset * 512u : QSPI_FLASH + offset;
+  if (fault == 6) external[64] ^= 1; // Different card or flash contents after the power cut.
+  if (fault == 5) r.offset = UINT32_MAX / 512u;
+  r.crc32 = mota_rollback_crc(&r);
+  memcpy(FLASH + page, &r, sizeof(r));
+  cold_boot();
+  if (!ota_rollback_pending()) return false;
+  bool reset = ota_delta_check_and_apply();
+  if (fault == 6) {
+    if (reset || g_bank0 != BANK_INVALID_APP_V || g_gpregret != DFU_MAGIC_OTA_RESET ||
+        rollback_record_at(page)->phase != MOTA_SLOT_COPYING) return false;
+    external[64] ^= 1; // Reinsert original media and power cycle.
+    cold_boot();
+    reset = ota_delta_check_and_apply();
+  }
+  const uint32_t phase = rollback_record_at(page)->phase;
+  if (fault && fault != 3 && fault != 6) {
+    // The simulator also counts journal phase writes as application-region
+    // writes. Compare the live image and its persisted bank settings directly.
+    return !reset && phase == MOTA_ROLLBACK_FAILED && g_bank0 == BANK_VALID_APP_V &&
+           g_settings_writes == 0 && g_size == live_len && !memcmp(FLASH + APP_BASE, live, live_len);
+  }
+  cold_boot();
+  return reset && phase == MOTA_ROLLBACK_DONE && !ota_rollback_pending() &&
+         !ota_delta_check_and_apply() && g_bank0 == BANK_VALID_APP_V && g_size == len &&
+         !memcmp(FLASH + APP_BASE, src, len);
+}
+
+static bool test_slot_pair(uint32_t medium, uint8_t* a, uint32_t a_size,
+                           uint8_t* b, uint32_t b_size, unsigned fault) {
+  const uint32_t vectors[] = { 0x20020000u, APP_BASE + 0x41u };
+  memcpy(a, vectors, sizeof(vectors));
+  memcpy(b, vectors, sizeof(vectors));
+  if (fault == 4) b[4] &= 0xFEu; // Valid SHA, invalid reset handler.
+  prepare(a, a_size);
+  const bool sd = medium == GPREGRET2_OTA_STAGE_SD;
+  const uint32_t oa = sd ? 128u : 0x100000u;
+  const uint32_t ob = sd ? 256u : 0x110000u;
+  uint8_t* saved_a = sd ? SD_CARD + oa * 512u : QSPI_FLASH + oa;
+  uint8_t* saved_b = sd ? SD_CARD + ob * 512u : QSPI_FLASH + ob;
+  memcpy(saved_a, a, a_size);
+  memcpy(saved_b, b, b_size);
+  if (!switch_slot(medium, ob, b, b_size, a, a_size, fault)) return false;
+  if (fault == 0 && !switch_slot(medium, oa, a, a_size, b, b_size, 0)) return false;
+  return !memcmp(saved_a, a, a_size) && !memcmp(saved_b, b, b_size);
+}
+
 static bool run_rollback(const uint8_t *base, uint32_t base_len,
                          uint8_t *next, uint32_t next_len,
                          const uint8_t *delta, uint32_t delta_len,
@@ -289,6 +355,9 @@ int main(int argc, char **argv) {
          g_mota_rak_sd_info.stage_marker == GPREGRET2_OTA_STAGE_SD &&
          g_mota_rak_sd_info.reserved[0] == 0u && g_mota_rak_sd_info.reserved[1] == 0u;
 #ifdef MOTA_ROLLBACK_HOST_TEST
+  } else if (scenario >= 17 && scenario < 24) {
+    ok = test_slot_pair(GPREGRET2_OTA_STAGE_SD, base, base_len, expected, expected_len, scenario - 17) &&
+         test_slot_pair(GPREGRET2_OTA_STAGE_QSPI, base, base_len, expected, expected_len, scenario - 17);
   } else if (scenario >= 10 && scenario < 17) {
     const uint32_t media[] = {GPREGRET2_OTA_STAGE_SD, GPREGRET2_OTA_STAGE_RAK15001,
                               GPREGRET2_OTA_STAGE_QSPI, GPREGRET2_OTA_STAGE_HEADER_W25};

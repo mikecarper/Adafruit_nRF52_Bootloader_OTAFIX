@@ -99,6 +99,11 @@ class RakSdStoreTests(unittest.TestCase):
             with self.subTest(scenario=scenario):
                 self.assertIn("PASS", self.run_fixture("apply", scenario))
 
+    def test_user_selected_slots_on_sd_and_nor(self):
+        for scenario in range(17, 24):
+            with self.subTest(scenario=scenario):
+                self.assertIn("PASS", self.run_fixture("apply", scenario))
+
     def test_sd_auth_is_one_shot_fail_closed_before_probe(self):
         self.run_fixture("apply", 2)
 

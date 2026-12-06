@@ -2,6 +2,7 @@
 // See ota_delta.h for the contract. Compiles for the device (nrfx/SDK) and for a host test harness
 // (OTA_DELTA_HOST_TEST: the test TU provides the otah_* flash/settings/gpregret stubs + crc16).
 #include "ota_delta.h"
+#include "dfu_entry.h"
 #include "ota_layout.h"
 #include "ota_bl_info.h"
 #include "ota_ram_info.h"
@@ -27,7 +28,7 @@
   #include "ota_qspi.h"
 #endif
 #if defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE) || \
-  defined(MOTA_INTERNAL_BOOTLOADER_UPDATE)
+  defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_ROLLBACK_ENABLED)
   #include "usb/uf2/bootloader_image.h"
 #endif
 #include "detools/detools.h"
@@ -2122,6 +2123,16 @@ reject:
 __attribute__((used, aligned(4))) static const char rollback_capability[] =
     MOTA_ROLLBACK_CAPABILITY;
 
+#if !defined(SIGNED_FW) && !RECOVERY_ALLOW_ALL_BOARDS
+#define MOTA_DUAL_BOOT_ENABLED 1
+__attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY;
+static bool slot_request(uint32_t phase) {
+  return phase == MOTA_SLOT_ARMED || phase == MOTA_SLOT_COPYING;
+}
+#else
+#define slot_request(phase) false
+#endif
+
 #ifdef MOTA_ROLLBACK_HOST_TEST
 extern bool otah_start_trial_watchdog(void);
 #define rollback_pointer(address, size) otah_flash_pointer(address, size)
@@ -2139,7 +2150,7 @@ static uint32_t rollback_page(bool ready) {
     const mota_rollback_record_t *record = rollback_record_at(page);
     const uint32_t phase = record->phase;
     if ((ready ? phase == MOTA_ROLLBACK_READY :
-         phase == MOTA_ROLLBACK_TRIAL || mota_rollback_should_restore(phase)) &&
+         phase == MOTA_ROLLBACK_TRIAL || mota_rollback_should_restore(phase) || slot_request(phase)) &&
         mota_rollback_valid(record, APP_BASE, page)) return page;
   }
   return 0;
@@ -2222,9 +2233,40 @@ static bool rollback_restore(uint32_t page) {
     g_qspi_total_size = ota_qspi_capacity();
   }
 #endif
+  bool source_valid = ready && region_hash_valid(source, size, record->previous_hash, true, UINT32_MAX);
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  if (slot_request(record->phase)) {
+    uint8_t vectors[8];
+    source_valid = source_valid && size <= APP_APPLY_END - APP_BASE &&
+        staged_read(source, vectors, sizeof(vectors)) &&
+        bootloader_image_vectors_valid(vectors, sizeof(vectors), APP_BASE, size);
+    if (source_valid && record->phase == MOTA_SLOT_ARMED) {
+      source_valid = region_hash_valid(APP_BASE, record->next_size, record->next_hash, false, UINT32_MAX) &&
+                     rollback_phase(page, MOTA_SLOT_COPYING);
+    }
+    // A missing or replaced card must leave the running app intact. A power
+    // cut during the copy retains COPYING and retries the same verified image.
+    if (!source_valid) {
+      if (record->phase == MOTA_SLOT_COPYING) {
+        // Keep the exact source pinned for a power cycle after reinserting the
+        // card. Offer recovery on the next reset even if the app is incomplete.
+        gpregret_set(DFU_MAGIC_OTA_RESET);
+        return fail_apply(0xADu);
+      }
+      rollback_phase(page, MOTA_ROLLBACK_FAILED);
+      gpregret2_set(0xADu);
+      return finish_apply(false);
+    }
+  }
+#endif
   otah_settings_commit(BANK_INVALID_APP_V, 0, 0);
-  bool restored = ready && region_hash_valid(source, size, record->previous_hash, true, UINT32_MAX) &&
-                  copy_external_app(source, size, record->previous_hash);
+  bool restored = source_valid && copy_external_app(source, size, record->previous_hash);
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  if (!restored && record->phase == MOTA_SLOT_COPYING) {
+    gpregret_set(DFU_MAGIC_OTA_RESET);
+    return fail_apply(0xADu);
+  }
+#endif
   rollback_phase(page, restored ? MOTA_ROLLBACK_DONE : MOTA_ROLLBACK_FAILED);
   gpregret2_set(restored ? 0xACu : 0xADu);
   return finish_apply(true);
@@ -2263,6 +2305,9 @@ static bool start_trial_watchdog(void) {
 bool ota_delta_check_and_apply(void) {
 #if defined(MOTA_ROLLBACK_ENABLED)
   if (*(const volatile char *)rollback_capability != 'M') return false;
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  if (*(const volatile char *)slot_capability != 'M') return false;
+#endif
   uint32_t page = gpregret_get() == 0 ? rollback_page(false) : 0;
   if (page) {
     if (rollback_record_at(page)->phase != MOTA_ROLLBACK_TRIAL ||

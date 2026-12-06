@@ -16,6 +16,11 @@
 #define MOTA_ROLLBACK_RUNNING        0xFFFFFFF8u
 #define MOTA_ROLLBACK_DONE           0xFFFFFFF0u
 #define MOTA_ROLLBACK_FAILED         0xFFFFFFE0u
+// User-selected firmware uses the same sealed source descriptor. These phases
+// are distinct from trial rollback and only clear bits at each transition.
+#define MOTA_SLOT_ARMED              0xFFFFFFFDu
+#define MOTA_SLOT_COPYING            0xFFFFFFF9u
+#define MOTA_DUAL_BOOT_CAPABILITY    "MC2SLOT1"
 #define MOTA_ROLLBACK_CAPABILITY     "MOTARBK1"
 #define MOTA_ROLLBACK_APP_CAPABILITY "MOTAOKB1"
 
