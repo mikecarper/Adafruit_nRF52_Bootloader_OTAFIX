@@ -5,6 +5,8 @@
 - Reboot from DFU after 12 minutes without firmware-update activity across
   nRF52 targets. Three short taps on a DFU or user button reboot an idle
   bootloader sooner. Active flash writes complete before the idle reset.
+- On T1000-E and MeshTracker X1, allow the USB-to-Bluetooth recovery fallback
+  after a physical double reset when no USB host enumerates.
 
 ## OTAFIX 2.4.13
 

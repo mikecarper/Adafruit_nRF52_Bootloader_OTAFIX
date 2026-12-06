@@ -98,6 +98,9 @@ no bootable application starts USB recovery if Bluetooth DFU is idle. A phone
 connection or a resumable Secure DFU transfer keeps Bluetooth in control.
 Unplug and reconnect the cable after that session ends to try USB again.
 A charger returns the board to Bluetooth after the USB enumeration window.
+On T1000-E and MeshTracker X1, a physical double reset also uses this USB
+probe. A data host keeps USB recovery available, and a wall charger falls
+back to Bluetooth after 30 seconds.
 
 To leave an idle UF2 drive, eject it in the operating system. Once the host
 acknowledges eject, the bootloader starts the installed application if it

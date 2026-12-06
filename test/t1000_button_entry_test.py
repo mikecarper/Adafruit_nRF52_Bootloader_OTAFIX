@@ -228,6 +228,23 @@ int main(int argc, char **argv) {
         self.assertEqual((state["usb_calls"], state["ble_calls"], state["ota"]), (0, 1, 1))
         self.assertEqual((state["elapsed_ms"], state["gpio_reads"]), (0, 0))
 
+    def test_single_button_double_reset_probes_usb_then_falls_back_to_ble(self):
+        for board in ("t1000_e", "meshtracker_x1"):
+            for app_valid in (False, True):
+                for host in (False, True):
+                    with self.subTest(board=board, app_valid=app_valid, host=host):
+                        state = self.run_entry(board=board, double_reset=True, valid_app=app_valid, host=host)
+                        self.assertEqual((state["usb_calls"], state["dfu_calls"], state["ble_calls"],
+                                          state["ota"], state["cancel"], state["timeout_ms"]),
+                                         (1, 1, not host, not host, 1, 0))
+
+    def test_explicit_serial_or_uf2_still_takes_priority_over_double_reset(self):
+        for magic in (0x4e, 0x57):
+            with self.subTest(magic=magic):
+                state = self.run_entry(double_reset=True, magic=magic, host=False)
+                self.assertEqual((state["usb_calls"], state["ble_calls"], state["ota"], state["timeout_ms"]),
+                                 (1, 0, 0, 30000))
+
     def test_system_off_skip_allows_qualified_wake_hold(self):
         for host in (True, False):
             with self.subTest(host=host):

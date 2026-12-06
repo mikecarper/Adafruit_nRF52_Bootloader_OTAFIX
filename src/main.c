@@ -528,6 +528,10 @@ static void check_dfu_mode(void) {
     probe_usb = true;
   } else if (button_route == DFU_SINGLE_BUTTON_USB) {
     _ota_dfu = false;
+    // Cable reconnection can register as a double reset on a single-button
+    // tracker. Give a USB host time to enumerate, then allow Bluetooth when
+    // the cable supplies only power. Keep explicit software USB requests.
+    probe_usb |= double_reset && !serial_only_dfu && !uf2_dfu;
   } else if (button_route == DFU_SINGLE_BUTTON_BLE) {
     _ota_dfu = true;
   }
@@ -601,10 +605,8 @@ static void check_dfu_mode(void) {
       uint32_t const timeout_ms = dfu_buttonless_timeout_ms(serial_only_dfu, uf2_dfu);
       bootloader_dfu_start(_ota_dfu, timeout_ms, true);
     } else {
-      // No short startup timeout for a deliberate double reset. A
-      // real held X1 button also overrides MakeCode's brief single-tap timeout.
-      // no-application USB probe still exits when VBUS is removed so the next
-      // reset can fall back to BLE recovery without requiring a reset button.
+      // USB probes already waited for a host. If VBUS is then removed, an idle
+      // session can exit so the next boot can offer Bluetooth recovery.
       bootloader_dfu_start(_ota_dfu, 0, probe_usb);
     }
 
