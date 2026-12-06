@@ -2134,8 +2134,7 @@ __attribute__((used, aligned(4))) static const char rollback_capability[] =
     MOTA_ROLLBACK_CAPABILITY;
 #endif
 
-#if !defined(SIGNED_FW) && !RECOVERY_ALLOW_ALL_BOARDS
-#define MOTA_DUAL_BOOT_ENABLED 1
+#ifdef MOTA_DUAL_BOOT_ENABLED
 __attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY
 #if defined(MOTA_TRACKER_SLOT)
     TRACKER_SLOT_CAPABILITY
@@ -2145,7 +2144,7 @@ __attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUA
 #endif
     ;
 static bool slot_request(uint32_t phase) {
-  return phase == MOTA_SLOT_ARMED || phase == MOTA_SLOT_COPYING;
+  return phase == MOTA_SLOT_ARMED || phase == MOTA_SLOT_RECOVER_ARMED || phase == MOTA_SLOT_COPYING;
 }
 #else
 #define slot_request(phase) false
@@ -2184,6 +2183,93 @@ static bool rollback_phase(uint32_t page, uint32_t phase) {
   fl_write_words(address, &phase, 1);
   return *(const volatile uint32_t *)rollback_pointer(address, sizeof(phase)) == phase;
 }
+
+#ifdef MOTA_DUAL_BOOT_ENABLED
+#include "ota_slot_catalog.h"
+
+// Only offer sources the installed board's reader can actually open.
+static bool named_slot(const ota_slot_catalog_t *c, uint8_t slot) {
+  if (slot > 1 || !c->slots[slot].offset || c->slots[slot].size < 56 ||
+      c->slots[slot].size > c->ceiling - PAGE - APP_BASE ||
+      c->slots[slot].size > APP_APPLY_END - APP_BASE) return false;
+  const uint32_t medium = c->slots[slot].media;
+#ifdef MOTA_TRACKER_SLOT
+  return tracker_slot_media(medium);
+#else
+#ifdef MOTA_SD_CARD
+  if (medium == GPREGRET2_OTA_STAGE_SD) return true;
+#endif
+#ifdef MOTA_QSPI_FLASH
+  return nor_stage_selected(medium);
+#else
+  return false;
+#endif
+#endif
+}
+
+bool ota_slot_available(uint8_t slot) {
+  ota_slot_catalog_t c;
+  return ota_slot_catalog_read(&c) && named_slot(&c, slot);
+}
+
+// Called at fresh boot with the SoftDevice off. App and bootloader use the
+// same authoritative catalog, source checks, and power-loss recovery record.
+uint8_t ota_slot_select(uint8_t slot, bool valid_app) {
+  ota_slot_catalog_t c;
+  if (!ota_slot_catalog_read(&c) || !named_slot(&c, slot) ||
+      rollback_page(false) || rollback_page(true)) return OTA_SLOT_REJECTED;
+  const uint32_t page = c.ceiling - PAGE;
+  const uint8_t other = slot ^ 1u;
+  if (valid_app) {
+    if (region_hash_valid(APP_BASE, c.slots[slot].size, c.slots[slot].sha256, false, UINT32_MAX))
+      return OTA_SLOT_CURRENT;
+    // Never replace a working application that hasn't been saved to either slot.
+    if (!named_slot(&c, other) ||
+        !region_hash_valid(APP_BASE, c.slots[other].size, c.slots[other].sha256, false, UINT32_MAX))
+      return OTA_SLOT_REJECTED;
+#ifndef OTA_DELTA_HOST_TEST
+    const bootloader_settings_t *settings;
+    bootloader_util_settings_get(&settings);
+    if (settings && settings->bank_0 == BANK_VALID_APP_V && settings->bank_0_size > page - APP_BASE)
+      return OTA_SLOT_REJECTED;
+#endif
+  }
+  mota_rollback_record_t record = { .magic = MOTA_ROLLBACK_MAGIC,
+    .media = c.slots[slot].media, .offset = c.slots[slot].offset,
+    .previous_size = c.slots[slot].size, .next_size = valid_app ? c.slots[other].size : c.slots[slot].size,
+    .phase = valid_app ? MOTA_SLOT_ARMED : MOTA_SLOT_RECOVER_ARMED };
+  memcpy(record.previous_hash, c.slots[slot].sha256, sizeof(record.previous_hash));
+  if (valid_app) memcpy(record.next_hash, c.slots[other].sha256, sizeof(record.next_hash));
+  record.crc32 = mota_rollback_crc(&record);
+  const mota_rollback_record_t *old = rollback_record_at(page);
+  const uint32_t *words = (const uint32_t *)rollback_pointer(page, PAGE);
+  const uint32_t *desired = (const uint32_t *)&record;
+  const unsigned count = sizeof(record)/4;
+  unsigned first = 1;
+  for (unsigned i = sizeof(record)/4; i < PAGE/4; ++i)
+    if (words[i] != UINT32_MAX) return OTA_SLOT_REJECTED;
+  if (old->magic == UINT32_MAX) {
+    // The body is written in order. Resume an exact prefix without an erase.
+    while (first < count && words[first] == desired[first]) ++first;
+    for (unsigned i = first; i < count; ++i)
+      if (words[i] != UINT32_MAX) return OTA_SLOT_REJECTED;
+  } else {
+    if (!mota_rollback_valid(old, APP_BASE, page) ||
+        (old->phase != MOTA_ROLLBACK_DONE && old->phase != MOTA_ROLLBACK_FAILED)) {
+      return OTA_SLOT_REJECTED;
+    }
+    if (!flash_page_erase_verified(page)) return OTA_SLOT_REJECTED;
+  }
+  if (first < count) fl_write_words(page + 4*first, desired + first, count - first);
+  mota_rollback_record_t check;
+  fl_read(page, &check, sizeof(check));
+  check.magic = record.magic;
+  if (memcmp(&check, &record, sizeof(record))) return OTA_SLOT_REJECTED;
+  fl_write_words(page, &record.magic, 1);
+  fl_read(page, &check, sizeof(check));
+  return !memcmp(&check, &record, sizeof(record)) ? OTA_SLOT_ARMED : OTA_SLOT_REJECTED;
+}
+#endif
 
 #if defined(MOTA_ROLLBACK_ENABLED)
 static bool rollback_arm(const struct mota_min *m, uint8_t medium) {
@@ -2268,8 +2354,9 @@ static bool rollback_restore(uint32_t page) {
     source_valid = source_valid && size <= APP_APPLY_END - APP_BASE &&
         staged_read(source, vectors, sizeof(vectors)) &&
         bootloader_image_vectors_valid(vectors, sizeof(vectors), APP_BASE, size);
-    if (source_valid && record->phase == MOTA_SLOT_ARMED) {
-      source_valid = region_hash_valid(APP_BASE, record->next_size, record->next_hash, false, UINT32_MAX) &&
+    if (source_valid && record->phase != MOTA_SLOT_COPYING) {
+      source_valid = (record->phase == MOTA_SLOT_RECOVER_ARMED ||
+                      region_hash_valid(APP_BASE, record->next_size, record->next_hash, false, UINT32_MAX)) &&
                      rollback_phase(page, MOTA_SLOT_COPYING);
     }
     // A missing or replaced card must leave the running app intact. A power

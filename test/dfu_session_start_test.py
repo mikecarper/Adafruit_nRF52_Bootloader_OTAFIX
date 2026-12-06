@@ -292,7 +292,14 @@ int main(void) {
 #define CFG_TUD_MSC 0
 #include "dfu_timeout.h"
 static uint32_t m_last_dfu_activity_ms;
-static uint32_t board_millis(void) { return 100; }
+#define MOTA_DUAL_BOOT_ENABLED 1
+#define BUTTON_DFU_OTA 6
+static unsigned gesture, ms, requests;
+static uint32_t board_millis(void) { return gesture ? ms : 100; }
+static bool button_pressed(unsigned pin) {
+  assert(pin == BUTTON_DFU_OTA);
+  return gesture && ms >= 200 && (ms < 1000 || (gesture == 4 && ms >= 1200 && ms < 2000)) && ms % 200 < 80;
+}
 '''
         harness += declaration(source, "bootloader_status_t;")
         harness += r'''
@@ -300,17 +307,35 @@ static bootloader_status_t m_update_status;
 static unsigned scheduled, storage, polls, reloads;
 static bool watchdog_running;
 static bool flash_pending, unplug_test, m_startup_dfu_has_activity;
+static bool bootloader_dfu_control_idle(void) {
+  return m_update_status == BOOTLOADER_UPDATING && !flash_pending &&
+         (!m_startup_dfu_has_activity || (gesture == 4 && ms >= 900));
+}
+static bool bootloader_dfu_request_slot(uint8_t slot) {
+  assert(slot == 1 && bootloader_dfu_control_idle());
+  ++requests;
+  if (gesture == 2) return false;  /* Absent slot B never turns into a triple reboot. */
+  m_update_status = BOOTLOADER_SYS_RESET; return true;
+}
 static bool pstorage_write_pending(void) { return flash_pending; }
 static void otafix_watchdog_feed(void) {
   if (watchdog_running) reloads += 8;
 }
 static void app_sched_execute(void) {
+  if (gesture) {
+    ms += 10;
+    if (gesture >= 3 && ms == 700) m_startup_dfu_has_activity = true;
+    if (ms == 3000) m_update_status = BOOTLOADER_COMPLETE;
+    assert(ms <= 3000);
+    return;
+  }
   ++scheduled;
   assert(scheduled <= 2);
   /* End after one active iteration, so a wrong classification cannot hang the test. */
   if (scheduled == 2 && !unplug_test) m_update_status = BOOTLOADER_COMPLETE;
 }
 static void pstorage_process(void) {
+  if (gesture) return;
   assert(m_update_status == BOOTLOADER_UPDATING ||
          m_update_status == BOOTLOADER_SETTINGS_SAVING ||
          m_update_status == BOOTLOADER_APP_SETTINGS_SAVING);
@@ -319,7 +344,7 @@ static void pstorage_process(void) {
 }
 #ifdef DUAL_BLE_DFU
 static bool secure_dfu_ble_waiting_for_receipt(void) { return false; }
-static void dfu_transport_ble_poll(void) { assert(storage == 1); ++polls; }
+static void dfu_transport_ble_poll(void) { if (!gesture) { assert(storage == 1); ++polls; } }
 #endif
 #ifdef NRF_USBD
 #define POWER_USBREGSTATUS_VBUSDETECT_Msk 1u
@@ -383,6 +408,18 @@ int main(void) {
   bootloader_dfu_activity_mark();
   assert(m_startup_dfu_has_activity);
 #endif
+  for (gesture = 1; gesture <= 4; ++gesture) {
+#ifdef NRF_USBD
+    power.USBREGSTATUS = 1;
+#endif
+    ms = requests = m_last_dfu_activity_ms = 0;
+    m_startup_dfu_has_activity = false;
+    m_update_status = BOOTLOADER_UPDATING;
+    wait_for_events();
+    assert(requests == (gesture == 3 ? 0u : 1u));
+    assert(m_update_status == (gesture == 1 || gesture == 4 ? BOOTLOADER_SYS_RESET : BOOTLOADER_COMPLETE));
+    if (gesture == 4) assert(ms >= 1800); // Only four fresh taps after the clean cancellation.
+  }
   return 0;
 }
 '''

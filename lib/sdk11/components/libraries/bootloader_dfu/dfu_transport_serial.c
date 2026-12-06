@@ -254,12 +254,24 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                         // cannot remain at the queue head and block later data.
                         break;
 
-                    case SERIAL_DFU_EXIT_PACKET:
-                        // Foreground only: the common exit gate refuses an
-                        // active transfer or invalid application without
-                        // transfer activation, flash writes or settings changes.
-                        bootloader_dfu_exit_if_idle();
-                        break;
+                    case SERIAL_DFU_EXIT_PACKET: {
+                        // Remove this control before checking serial ownership. A
+                        // queued firmware packet wins, even if it arrived later.
+#ifdef MOTA_DUAL_BOOT_ENABLED
+                        const uint8_t target = ((const uint8_t *)packet->params.data_packet.p_data_packet)[11];
+#endif
+                        retval = data_queue_element_free(index);
+                        APP_ERROR_CHECK(retval);
+#ifdef MOTA_DUAL_BOOT_ENABLED
+                        if (target == 'A' || target == 'B') {
+                            bootloader_dfu_request_slot(target - 'A');
+                        } else
+#endif
+                        {
+                            bootloader_dfu_request_current();
+                        }
+                        continue;
+                    }
 
                     default:
                         // No implementation needed.
@@ -285,7 +297,7 @@ void rpc_transport_event_handler(hci_transport_evt_t event)
     retval = hci_transport_rx_pkt_extract(&p_rpc_cmd_buffer, &rpc_cmd_length_read);
     if (NRF_SUCCESS == retval)
     {
-        const uint32_t packet_type = uint32_decode(p_rpc_cmd_buffer);
+        const uint32_t packet_type = rpc_cmd_length_read >= sizeof(uint32_t) ? uint32_decode(p_rpc_cmd_buffer) : INVALID_PACKET;
 
         if ((packet_type < INIT_PACKET) || (packet_type > SERIAL_DFU_EXIT_PACKET) ||
             (packet_type == STOP_INIT_PACKET))

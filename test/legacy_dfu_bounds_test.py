@@ -160,7 +160,9 @@ def require_serial_framing_bounds() -> None:
     serial = (DFU_ROOT / "dfu_transport_serial.c").read_text()
     handler = function_source(serial, "void rpc_transport_event_handler(")
     extract = handler.index("hci_transport_rx_pkt_extract")
-    packet_type = handler.index("const uint32_t packet_type = uint32_decode")
+    packet_type = handler.index(
+        "rpc_cmd_length_read >= sizeof(uint32_t) ? uint32_decode(p_rpc_cmd_buffer) : INVALID_PACKET"
+    )
     known_type = handler.index("packet_type < INIT_PACKET")
     unsupported_type = handler.index("packet_type == STOP_INIT_PACKET")
     start_shape = handler.index("sizeof(uint32_t) + sizeof(dfu_start_packet_t)")

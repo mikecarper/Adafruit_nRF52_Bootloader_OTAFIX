@@ -48,6 +48,7 @@ static uint32_t now, m_last_dfu_activity_ms;
 static unsigned m_update_status, passes, checks, exits;
 static uint32_t board_millis(void) { return now; }
 static bool pstorage_write_pending(void) { return flash_pending; }
+bool dfu_serial_write_active(void) { return false; }
 static bool dfu_bank_is_idle(void) { return bank_idle; }
 static bool secure_dfu_ble_has_session(void) { return secure_session; }
 static bool bootloader_app_is_valid(void) { ++checks; return valid_app; }
@@ -77,6 +78,8 @@ static int write_block(uint32_t lba, uint8_t *data, void *state) {
             (msc, "bool uf2_write_pending(void)"),
             (msc, "int32_t tud_msc_read10_cb ("),
             (msc, "int32_t tud_msc_write10_cb ("),
+            (boot, "static bool bootloader_dfu_control_idle(void)"),
+            (boot, "static void bootloader_dfu_leave(void)"),
             (boot, "void bootloader_dfu_exit_if_idle(void)"),
             (boot, "static void bootloader_dfu_reset_if_quiet(void)"),
             (boot, "static void wait_for_events(void)"),

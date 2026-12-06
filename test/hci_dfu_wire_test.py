@@ -63,13 +63,15 @@ class HciDfuWireTests(unittest.TestCase):
             for header in ("app_uart.h", "nrf_error.h", "app_timer.h", "app_error.h", "tusb.h"):
                 (d / header).write_text('#include "sdk_common.h"\n')
             (d / "dfu_types.h").write_text("#define DATA_PACKET 4\n")
-            for receive_only, uart_pacing in ((False, False), (True, False), (False, True)):
+            for receive_only, uart_pacing, slots in ((False, False, False), (True, False, True), (False, True, False)):
                 with self.subTest(receive_only=receive_only, uart_pacing=uart_pacing):
                     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
                              "-I", str(d), "-I", str(ROOT / "src"),
                              "-I", str(LIB / "hci"), "-I", str(LIB / "crc16")]
                     if receive_only:
                         flags += ["-DHCI_DFU_RECEIVE_ONLY=1"]
+                    if slots:
+                        flags += ["-DMOTA_TRACKER_SLOT=0x55"]
                     if uart_pacing:
                         flags += ["-DNRF52832_XXAA"]
                     out = d / ("wire.exe" if os.name == "nt" else "wire")

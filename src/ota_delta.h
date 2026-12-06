@@ -35,6 +35,14 @@ bool ota_delta_check_and_apply(void);
 #endif
 #if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_TRACKER_SLOT)
 #define MOTA_HAS_RESTORE_RECORD 1
+#if !defined(SIGNED_FW) && !(defined(RECOVERY_ALLOW_ALL_BOARDS) && RECOVERY_ALLOW_ALL_BOARDS)
+#define MOTA_DUAL_BOOT_ENABLED 1
+// 0 = A, 1 = B. Availability is read-only. Select after a hardware reset,
+// with USB and the SoftDevice off, before running the verified copy.
+bool ota_slot_available(uint8_t slot);
+enum { OTA_SLOT_REJECTED, OTA_SLOT_ARMED, OTA_SLOT_CURRENT };
+uint8_t ota_slot_select(uint8_t slot, bool valid_app);
+#endif
 bool ota_rollback_pending(void);
 void ota_rollback_cancel(void);
 #endif

@@ -53,18 +53,21 @@ static uint32_t uint32_decode(uint8_t const *p) {
   return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 static unsigned m_update_status, exits, app_checks, consumed, mutations, scheduled_count;
-static uint32_t m_last_dfu_activity_ms;
 static bool bank_idle, msc_busy, secure_session, valid_app, foreground;
 static uint8_t packets[24][64];
 static bool owned[24];
 static unsigned extracted, allocated, schedule_error;
 static void (*scheduled[24])(void *, uint16_t);
-static uint32_t board_millis(void) { return 321; }
+static bool flash_pending, slot_available;
+static unsigned slot_checked;
+bool ota_slot_available(uint8_t slot) { assert(foreground); slot_checked=slot+1u; return slot_available; }
+static bool pstorage_write_pending(void) { return flash_pending; }
 static bool dfu_bank_is_idle(void) { return bank_idle; }
 static bool uf2_write_session_busy(void) { return msc_busy; }
 static bool secure_dfu_ble_has_session(void) { return secure_session; }
 static bool bootloader_app_is_valid(void) { assert(foreground); ++app_checks; return valid_app; }
-void bootloader_dfu_exit_if_idle(void);
+void bootloader_dfu_request_current(void);
+bool bootloader_dfu_request_slot(uint8_t slot);
 uint32_t dfu_transport_serial_close(void);
 static void bootloader_dfu_update_process(dfu_update_status_t const *status) {
   assert(foreground && status->status_code == DFU_TIMEOUT);
@@ -101,7 +104,11 @@ static uint32_t hci_transport_evt_handler_reg(void (*callback)(hci_transport_evt
 }
 '''
         harness += serial
-        harness += function(boot, "void bootloader_dfu_exit_if_idle(void)")
+        harness += function(boot, "static bool bootloader_dfu_control_idle(void)")
+        harness += function(boot, "static void bootloader_dfu_leave(void)")
+        harness += function(boot, "void bootloader_dfu_request_current(void)")
+        harness += "\nstatic uint8_t m_requested_slot;\n"
+        harness += function(boot, "bool bootloader_dfu_request_slot(uint8_t slot)")
         harness += r'''
 static void reset(void) {
   assert(!foreground);
@@ -109,7 +116,8 @@ static void reset(void) {
   allocated = scheduled_count = consumed = mutations = exits = app_checks = schedule_error = 0;
   bank_idle = valid_app = true; msc_busy = secure_session = false;
   m_update_status = BOOTLOADER_UPDATING;
-  data_queue_init();
+  data_queue_init(); m_serial_started = false; flash_pending = false;
+  slot_available = true; slot_checked = m_requested_slot = 0;
 }
 static void receive(uint8_t const *payload, unsigned length) {
   assert(!foreground && allocated < 24 && length <= sizeof(packets[0]));
@@ -144,12 +152,13 @@ int main(void) {
   run();
   assert(exits == 1 && app_checks == 1 && consumed == 1 && !mutations);
   assert(m_update_status == BOOTLOADER_TIMEOUT);
-  for (unsigned busy = 0; busy < 5; ++busy) {
+  for (unsigned busy = 0; busy < 6; ++busy) {
     reset();
     if (busy == 0) bank_idle = false;
     if (busy == 1) msc_busy = true;
     if (busy == 2) secure_session = true;
     if (busy == 3) valid_app = false;
+    if (busy == 5) flash_pending = true;
     if (busy == 4) m_update_status = BOOTLOADER_SETTINGS_SAVING;
     receive(command, sizeof(command) - 1); run();
     assert(!exits && !mutations && consumed == 1);
@@ -160,17 +169,34 @@ int main(void) {
   uint8_t start[4 + sizeof(dfu_start_packet_t)] = {START_PACKET};
   receive(start, sizeof(start)); receive(command, sizeof(command) - 1); run();
   assert(mutations == 1 && !exits && consumed == 2 && !bank_idle);
-  // Exit closes the transport and discards a later queued START without writes.
+  // An already queued write also wins when the control arrived first.
   reset();
   receive(command, sizeof(command) - 1); receive(start, sizeof(start)); run();
-  assert(!mutations && exits == 1 && consumed == 2);
+  assert(mutations == 1 && !exits && consumed == 2);
+  uint8_t slot_command[] = SERIAL_DFU_SLOT_PREFIX "A";
+  for (unsigned which = 0; which < 2; ++which) {
+    slot_command[15] = 'A' + which;
+    for (unsigned state = 0; state < 8; ++state) {
+      reset(); slot_available = state != 1; bank_idle = state != 2;
+      secure_session = state == 3; msc_busy = state == 4; flash_pending = state == 5;
+      m_serial_started = state == 6; valid_app = false;
+      if (state == 7) m_update_status = BOOTLOADER_SETTINGS_SAVING;
+      receive(slot_command,16); assert(scheduled_count == 1 && !slot_checked);
+      run();
+      assert(slot_checked == (state < 2 ? which+1 : 0));
+      assert(m_requested_slot == (state == 0 ? which+1 : 0));
+      assert(exits == (state == 0) && consumed == 1 && !app_checks && !mutations);
+    }
+  }
+  reset();slot_command[15]='C'; receive(slot_command,16); receive(slot_command,1);
+  assert(!scheduled_count && consumed==2 && !slot_checked);
   return 0;
 }
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-serial-exit-") as directory:
             binary = Path(directory) / ("exit.exe" if os.name == "nt" else "exit")
             subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                            "-Werror", "-Wno-unused-parameter", "-I", str(ROOT / "src"),
+                            "-Werror", "-Wno-unused-parameter", "-DMOTA_TRACKER_SLOT=0x55", "-I", str(ROOT / "src"),
                             "-x", "c", "-", "-o", str(binary)],
                            input=harness, text=True, check=True)
             subprocess.run([str(binary)], check=True, timeout=5)

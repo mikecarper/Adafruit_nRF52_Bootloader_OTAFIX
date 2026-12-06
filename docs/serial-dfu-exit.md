@@ -33,12 +33,12 @@ started. Wait for its application port, read its role and public identity, and
 match any identity previously established for the intended radio before taking
 a backup.
 
-The serial handler only queues the validated request. The scheduler calls the
-same `bootloader_dfu_exit_if_idle()` gate used by an idle disk eject. That gate
+The serial handler queues the validated request. The scheduler checks the
+same transport ownership conditions as an idle disk eject. The current-app request
 requires the update lifecycle to be idle, no serial/BLE bank transfer, no
 unfinished or active UF2 session, no Secure DFU session, and a valid existing
-application. A refused request leaves DFU available. A permitted request closes
-the serial transport and discards later queued packets before leaving DFU;
+application. A refused request leaves DFU available. A queued firmware write takes precedence, including one received after the request.
+A permitted request closes the serial transport before leaving DFU;
 it does not invoke DFU transfer validation/activation or a settings write.
 
 Send it only on an explicitly selected idle bootloader connection, once per
@@ -50,3 +50,32 @@ Host regressions cover the real HCI/SLIP path, CRC and exact payload checks,
 sequence preservation, scheduler-only execution, rejected busy/invalid states,
 and queued START versus exit ordering. T096 and T114 test-version builds are
 also required; physical serial-exit qualification remains a separate step.
+
+## Start a saved slot
+
+With a slot-capable standard bootloader, an explicitly selected idle USB DFU
+port also accepts `OTAFIX-SLOTA` or `OTAFIX-SLOTB` in place of the twelve
+ASCII bytes `OTAFIX-EXIT1`. The type, sequence, length, checksum, CRC and SLIP
+framing are identical. Signed-only, recovery-bridge and storage-less builds
+only implement the existing application request.
+
+The bootloader checks whether the selected slot is published and leaves an
+unavailable selection in DFU. An eligible choice triggers a fresh reset before
+opening storage or changing internal flash. The bootloader checks the slot
+contents and installed application before replacement and verifies the
+installed result. Keep the radio powered while it restores a different build.
+
+In the meshfirmware flasher, select the DFU port and open **Advanced options &
+troubleshooting → Start firmware from USB DFU**. To use the meshfirmware
+Python helper instead, supply the selected port and the radio's USB serial:
+
+```sh
+python tools/otafix_boot_app.py --port COM8 --expected-serial YOUR_USB_SERIAL --slot B
+```
+
+The slot argument accepts `current`, `A` or `B` and defaults to `current`.
+On boards with a configured user button, press and release it four times within
+two seconds while DFU is idle to request slot B. Three taps still reboot normally.
+An HCI ACK only confirms receipt. USB reappearance confirms application mode.
+Reconnect and read `ota slots` on the radio to verify which saved firmware is
+running.

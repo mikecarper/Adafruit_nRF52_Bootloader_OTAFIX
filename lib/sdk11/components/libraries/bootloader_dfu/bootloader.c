@@ -37,7 +37,9 @@
 
 #include "boards.h"
 #include "dfu_timeout.h"
+#include "usb/dfu_write_owner.h"
 #include "dfu_entry.h"
+#include "ota_delta.h"
 
 #ifdef NRF_USBD
 #include "usb_wait.h"
@@ -120,21 +122,44 @@ void bootloader_mark_usb_mounted(void)
     m_last_dfu_activity_ms = board_millis();
 }
 
-void bootloader_dfu_exit_if_idle(void)
-{
-  if (m_update_status != BOOTLOADER_UPDATING || !dfu_bank_is_idle() || pstorage_write_pending()) return;
+static bool bootloader_dfu_control_idle(void) {
+  if (m_update_status != BOOTLOADER_UPDATING || dfu_serial_write_active() ||
+      !dfu_bank_is_idle() || pstorage_write_pending()) return false;
 #if defined(CFG_TUD_MSC) && CFG_TUD_MSC
-  if (uf2_write_session_busy()) return;
+  if (uf2_write_session_busy()) return false;
 #endif
 #ifdef DUAL_BLE_DFU
-  if (secure_dfu_ble_has_session()) return;
+  if (secure_dfu_ble_has_session()) return false;
 #endif
+  return true;
+}
+
+static void bootloader_dfu_leave(void) {
+  dfu_update_status_t const exit_status = {.status_code = DFU_TIMEOUT};
+  bootloader_dfu_update_process(&exit_status);
+}
+
+void bootloader_dfu_request_current(void) {
+  if (bootloader_dfu_control_idle() && bootloader_app_is_valid()) bootloader_dfu_leave();
+}
+
+#ifdef MOTA_DUAL_BOOT_ENABLED
+static uint8_t m_requested_slot;
+uint8_t bootloader_dfu_requested_slot(void) { return m_requested_slot; }
+bool bootloader_dfu_request_slot(uint8_t slot) {
+  if (slot > 1 || !bootloader_dfu_control_idle() || !ota_slot_available(slot)) return false;
+  m_requested_slot = slot + 1u;
+  bootloader_dfu_leave();
+  return true;
+}
+#endif
+
+void bootloader_dfu_exit_if_idle(void) {
+  if (!bootloader_dfu_control_idle()) return;
   if (bootloader_app_is_valid()) {
-    dfu_update_status_t const exit_status = {.status_code = DFU_TIMEOUT};
-    bootloader_dfu_update_process(&exit_status);
+    bootloader_dfu_leave();
   } else {
-    // The host has acknowledged eject and the USB flash bank is idle. Use
-    // a clean reset to start Bluetooth even if the charging cable stays in.
+    // Eject of an idle disk without an app hands recovery back to Bluetooth.
     NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
     m_update_status = BOOTLOADER_RESET_TO_SELF;
   }
@@ -257,10 +282,25 @@ static void wait_for_events(void)
     uint32_t const now     = board_millis();
     uint32_t const elapsed = now - m_last_dfu_activity_ms;
     bool reset = elapsed >= DFU_IDLE_TIMEOUT_MS;
-#ifdef BUTTON_DFU_OTA
-    reset |= dfu_reset_button_poll(&button, now, button_pressed(BUTTON_DFU_OTA)) && elapsed >= DFU_RESET_QUIET_MS;
-#elif defined(BUTTON_DFU)
-    reset |= dfu_reset_button_poll(&button, now, button_pressed(BUTTON_DFU)) && elapsed >= DFU_RESET_QUIET_MS;
+#if defined(BUTTON_DFU_OTA) || defined(BUTTON_DFU)
+  #ifdef BUTTON_DFU_OTA
+    bool const pressed = button_pressed(BUTTON_DFU_OTA);
+  #else
+    bool const pressed = button_pressed(BUTTON_DFU);
+  #endif
+  #if defined(MOTA_DUAL_BOOT_ENABLED) && !defined(DFU_BUTTON_UNCONNECTED)
+    if (bootloader_dfu_control_idle()) {
+      dfu_button_action_t action = dfu_button_poll(&button, now, pressed, true);
+      if (action == DFU_BUTTON_BOOT_B) bootloader_dfu_request_slot(1);
+      reset |= action == DFU_BUTTON_REBOOT;
+    } else {
+      // Require a fresh release after a transfer, even if the button was
+      // already down when it ended. A paused transfer keeps owning its bank.
+      button = (dfu_reset_button_t){.sample = true, .pressed = true};
+    }
+  #else
+    reset |= dfu_button_poll(&button, now, pressed, false) == DFU_BUTTON_REBOOT && elapsed >= DFU_RESET_QUIET_MS;
+  #endif
 #endif
     if (reset) {
       bootloader_dfu_reset_if_quiet();

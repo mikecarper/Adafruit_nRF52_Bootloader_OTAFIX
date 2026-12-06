@@ -9,7 +9,7 @@
 
 static uint8_t flash[1024 * 1024], nor[8 * 1024 * 1024], image[18013];
 static uint32_t gpreg, diagnostics, capacity, bank, erased;
-static unsigned probes, closes;
+static unsigned probes, closes, journal_erases;
 static uint32_t interrupt_at;
 static const unsigned page = MOTA_ROLLBACK_LEGACY_PAGE;
 
@@ -25,6 +25,7 @@ const uint8_t *otah_flash_pointer(uint32_t address, uint32_t n) {
 }
 void otah_read(uint32_t a, void *out, uint32_t n) { memcpy(out, otah_flash_pointer(a, n), n); }
 void otah_erase(uint32_t a) {
+  if (a == page) { ++journal_erases; memset(flash + a, 0xff, 4096); return; }
   assert(a >= MOTA_NRF52_APP_BASE && a < page && !((a - MOTA_NRF52_APP_BASE) % 4096));
   assert(bank == 0xff);
   memset(flash + a, 0xff, 4096);
@@ -78,7 +79,7 @@ static unsigned write_file(const uint8_t *data, unsigned n) {
 #endif
 
 static unsigned prepare(void) {
-  gpreg = diagnostics = erased = probes = closes = interrupt_at = 0;
+  gpreg = diagnostics = erased = probes = closes = interrupt_at = journal_erases = 0;
   bank = 1;
   capacity = sizeof(nor);
   memset(flash, 0xff, sizeof(flash));
@@ -146,7 +147,74 @@ static unsigned prepare_compressed(void) {
 }
 #endif
 
+static void put_crc(void *p, unsigned n) {
+  uint32_t sum = ~otafix_crc32_update(0, p, n);
+  memcpy((uint8_t *)p + n, &sum, 4);
+}
+
+// A minimal real-format InternalFS volume with an atomically published MBS1
+// catalog. The two snapshot descriptors bind different live/source hashes.
+static ota_slot_catalog_t *setup_named_slots(void) {
+  prepare();
+  const uint32_t sb[] = {1, 52, UINT32_MAX, UINT32_MAX, 0x0800142e, 2, 3, 128, 224, 0x10001};
+  uint8_t *disk = flash + 0xed000;
+  memcpy(disk, sb, sizeof(sb));
+  memcpy(disk + sizeof(sb), "littlefs", 8);
+  put_crc(disk, 48);
+  const uint32_t dir[] = {1, 42, UINT32_MAX, UINT32_MAX, 0x0a000811, 6, 104};
+  memcpy(disk + 256, dir, sizeof(dir));
+  memcpy(disk + 256 + sizeof(dir), "boot_slots", 10);
+  put_crc(disk + 256, 38);
+  ota_slot_catalog_t c = { .magic = 0x3153424d, .base = APP_BASE, .ceiling = page + PAGE };
+  for (unsigned i = 0; i < 2; ++i) {
+    c.slots[i].media = MOTA_TRACKER_SLOT;
+    c.slots[i].offset = record()->offset + (i ? 0 : 1);
+    c.slots[i].size = sizeof(image);
+    memcpy(c.slots[i].sha256, i ? record()->previous_hash : record()->next_hash, 32);
+  }
+  put_crc(&c, sizeof(c) - 4);
+  memcpy(disk + 6*128, &c, sizeof(c));
+  memset(flash + page, 0xff, PAGE);
+  return (ota_slot_catalog_t *)(disk + 6*128);
+}
+
+static void check_named_slots(void) {
+  ota_slot_catalog_t *catalog = setup_named_slots();
+  assert(ota_slot_available(0) && ota_slot_available(1) && !ota_slot_available(2));
+  assert(ota_slot_select(0, true) == OTA_SLOT_CURRENT && !erased);
+  assert(ota_slot_select(1, true) == OTA_SLOT_ARMED && !erased && record()->phase == MOTA_SLOT_ARMED);
+  assert(ota_slot_select(0, true) == OTA_SLOT_REJECTED);
+  assert(ota_delta_check_and_apply() && !memcmp(flash + APP_BASE, image, sizeof(image)));
+  assert(ota_slot_select(1, true) == OTA_SLOT_CURRENT);
+  setup_named_slots();
+  interrupt_at = page; // Power cut before the final magic word.
+  assert(ota_slot_select(1, true) == OTA_SLOT_REJECTED && !ota_rollback_pending());
+  interrupt_at = 0;
+  memset(flash + page + 24, 0xff, sizeof(*record()) - 24); // Also lose the tail of the body.
+  assert(ota_slot_select(1, true) == OTA_SLOT_ARMED && !journal_erases && !erased);
+  setup_named_slots();
+  flash[page+10] = 0xfe; // Foreign data in an otherwise empty page.
+  assert(ota_slot_select(1, true) == OTA_SLOT_REJECTED && flash[page+10] == 0xfe && !journal_erases);
+  catalog = setup_named_slots();
+  catalog->slots[1].size = 0;
+  put_crc(catalog, sizeof(*catalog)-4);
+  assert(!ota_slot_available(1) && ota_slot_select(1, true) == OTA_SLOT_REJECTED && !erased);
+  setup_named_slots();
+  flash[APP_BASE+32] ^= 1;
+  assert(ota_slot_select(1, true) == OTA_SLOT_REJECTED && !erased);
+  flash[page+1024] = 0;
+  assert(ota_slot_select(1, false) == OTA_SLOT_REJECTED && !erased);
+  flash[page+1024] = 0xff;
+  assert(ota_slot_select(1, false) == OTA_SLOT_ARMED && record()->phase == MOTA_SLOT_RECOVER_ARMED);
+  assert(ota_delta_check_and_apply() && !memcmp(flash + APP_BASE, image, sizeof(image)));
+  setup_named_slots();
+  assert(ota_slot_select(1, false) == OTA_SLOT_ARMED);
+  capacity = 0;
+  assert(!ota_delta_check_and_apply() && !erased && record()->phase == MOTA_ROLLBACK_FAILED);
+}
+
 int main(void) {
+  check_named_slots();
   prepare();
   assert(ota_rollback_pending() && ota_delta_check_and_apply());
   assert(record()->phase == MOTA_ROLLBACK_DONE && bank == 1 && erased == 5);

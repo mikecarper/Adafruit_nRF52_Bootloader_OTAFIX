@@ -119,6 +119,8 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 #define DFU_MAGIC_SKIP                  0x6d
 // Internal one-shot handoff from an idle DFU reboot.
 #define DFU_MAGIC_IDLE_APP              0x6e
+#define DFU_MAGIC_SLOT_A                0x70u
+#define DFU_MAGIC_SLOT_B                0x71u
 
 #define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
 #define DFU_DBL_RESET_APP               0x4ee5677e
@@ -238,6 +240,24 @@ int main(void) {
     copy_needs_recovery = true;
   }
 
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  if (requested_entry == DFU_MAGIC_SLOT_A || requested_entry == DFU_MAGIC_SLOT_B) {
+    // Consume before accessing media. A reset cannot replay a stale request.
+    NRF_POWER->GPREGRET = 0;
+    *dbl_reset_mem = 0;
+    uint8_t selection = copy_needs_recovery ? OTA_SLOT_REJECTED :
+        ota_slot_select(requested_entry - DFU_MAGIC_SLOT_A, bootloader_app_is_valid());
+    if (selection == OTA_SLOT_CURRENT || (selection == OTA_SLOT_ARMED &&
+        ota_delta_check_and_apply() && NRF_POWER->GPREGRET2 == 0xACu)) {
+      NRF_POWER->GPREGRET = DFU_MAGIC_IDLE_APP;
+    } else {
+      NRF_POWER->GPREGRET = (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk)
+          ? DFU_MAGIC_UF2_RESET : DFU_MAGIC_OTA_RESET;
+    }
+    otafix_system_reset();
+  }
+#endif
+
   // Check all inputs and enter DFU if needed
   // Return when DFU process is complete (or not entered at all)
   check_dfu_mode();
@@ -256,6 +276,20 @@ int main(void) {
   // Reset peripherals
   board_teardown();
 
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  uint8_t selected_slot = bootloader_dfu_requested_slot();
+  if (selected_slot) {
+    // Start from reset so neither USB, flash interrupts nor the SoftDevice
+    // still owns a peripheral during slot preparation and installation.
+    uint32_t entry = DFU_MAGIC_SLOT_A + selected_slot - 1u;
+    *dbl_reset_mem = 0;
+#if defined(MOTA_RAK_SD_STORE)
+    ble_watchdog_release(entry);
+#endif
+    NRF_POWER->GPREGRET = entry;
+    otafix_system_reset();
+  }
+#endif
   if (bootloader_dfu_idle_reset_requested()) {
     (*dbl_reset_mem) = 0;
     if (bootloader_app_is_valid()) {

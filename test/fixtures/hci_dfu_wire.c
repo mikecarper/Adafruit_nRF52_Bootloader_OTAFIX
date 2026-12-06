@@ -114,12 +114,24 @@ int main(void) {
   vendor_payload(0, false, exit_payload, sizeof(exit_payload) - 1);
   expect_ack(1);
   assert(controls == 1 && delivered == 0);
+  uint8_t slot[] = "\x06\0\0\0" "OTAFIX-SLOTA";
+  for (unsigned i = 0; i < 2; ++i) {
+    slot[15] = 'A' + i;
+    vendor_payload(0, true, slot, sizeof(slot) - 1); assert(output_size == 0);
+    vendor_payload(0, false, slot, sizeof(slot) - 1); expect_ack(1);
+#ifdef MOTA_DUAL_BOOT_ENABLED
+    assert(controls == 2 + i);
+#else
+    assert(controls == 1);
+#endif
+  }
   vendor(1, true);
   assert(output_size == 0 && delivered == 0);
   uf2_active = true;
   vendor(1, false);
   assert(delivered == 0 && output_size == 0);
   uf2_active = false;
+  const unsigned initial_controls = controls;
   for (unsigned i = 1; i <= 10; ++i) {
     unsigned seq = i & 7u, next = (seq + 1u) & 7u;
 #ifdef NRF52832_XXAA
@@ -138,7 +150,7 @@ int main(void) {
     assert(delivered == i);
     vendor_payload(0, false, exit_payload, sizeof(exit_payload) - 1);
     expect_ack(next);
-    assert(controls == i + 1);
+    assert(controls == i + initial_controls);
     // A host that lost that ACK repeats its packet. Re-ACK without redelivery.
     vendor(seq, false);
     expect_ack(next);

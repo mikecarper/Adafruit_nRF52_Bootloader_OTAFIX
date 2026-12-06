@@ -560,6 +560,7 @@ tracker_t1000_slot_test tracker_x1_slot_test: tracker_slot_test.c $(SRC)/ota_del
 
 .PHONY: check-tracker-slots
 check-tracker-slots: tracker_t1000_slot_test tracker_x1_slot_test
+	python3 -B slot_catalog_test.py
 	./tracker_t1000_slot_test
 	./tracker_x1_slot_test
 check: check-tracker-slots

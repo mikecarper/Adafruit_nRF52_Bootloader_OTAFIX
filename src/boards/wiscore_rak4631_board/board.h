@@ -43,6 +43,7 @@
  *------------------------------------------------------------------*/
 #define BUTTON_DFU            _PINNUM(0, 8) // Not connected on RAK4631
 #define BUTTON_DFU_OTA        _PINNUM(0, 8) // Not connected on RAK4631
+#define DFU_BUTTON_UNCONNECTED 1
 #define BUTTON_PULL           NRF_GPIO_PIN_PULLUP
 
 //--------------------------------------------------------------------+

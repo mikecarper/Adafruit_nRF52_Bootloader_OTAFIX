@@ -19,36 +19,45 @@ typedef struct {
   bool     armed;
 } dfu_reset_button_t;
 
-static inline bool dfu_reset_button_poll(dfu_reset_button_t *state, uint32_t now, bool pressed) {
+typedef enum { DFU_BUTTON_NONE, DFU_BUTTON_REBOOT, DFU_BUTTON_BOOT_B } dfu_button_action_t;
+
+static inline dfu_button_action_t dfu_button_poll(dfu_reset_button_t *state, uint32_t now,
+                                                  bool pressed, bool offer_slot) {
+  if (offer_slot && state->count == 3 && now - state->start_ms >= DFU_RESET_WINDOW_MS) {
+    state->count = 0;
+    // Exactly three releases request a reboot. A fourth press still held at
+    // expiry cancels the gesture, including the pending three-tap reboot.
+    if (!state->pressed && !pressed) return DFU_BUTTON_REBOOT;
+  }
   if (pressed != state->sample) {
     state->sample  = pressed;
     state->edge_ms = now;
   }
   if (pressed == state->pressed || now - state->edge_ms < DFU_RESET_DEBOUNCE_MS) {
-    return false;
+    return DFU_BUTTON_NONE;
   }
   state->pressed = pressed;
   if (pressed) {
     state->press_ms = now;
-    return false;
+    return DFU_BUTTON_NONE;
   }
   if (!state->armed) {
     state->armed = true; // The held DFU entry button never counts as a tap.
-    return false;
+    return DFU_BUTTON_NONE;
   }
   if (now - state->press_ms > DFU_RESET_PRESS_MS) {
     state->count = 0;
-    return false;
+    return DFU_BUTTON_NONE;
   }
   if (state->count == 0 || now - state->start_ms >= DFU_RESET_WINDOW_MS) {
     state->start_ms = state->press_ms;
     state->count    = 0;
   }
-  if (++state->count < 3) {
-    return false;
+  if (++state->count < (offer_slot ? 4 : 3)) {
+    return DFU_BUTTON_NONE;
   }
   state->count = 0;
-  return true;
+  return offer_slot ? DFU_BUTTON_BOOT_B : DFU_BUTTON_REBOOT;
 }
 
 // APP_TIMER_CLOCK_FREQ is 32768 Hz with this project's fixed RTC prescaler 0.

@@ -19,6 +19,9 @@
 // User-selected firmware uses the same sealed source descriptor. These phases
 // are distinct from trial rollback and only clear bits at each transition.
 #define MOTA_SLOT_ARMED              0xFFFFFFFDu
+// Explicitly selected from DFU with an invalid application bank. The source
+// still has to pass the full image and vector checks before copying starts.
+#define MOTA_SLOT_RECOVER_ARMED      0xFFFFFFFBu
 #define MOTA_SLOT_COPYING            0xFFFFFFF9u
 #define MOTA_DUAL_BOOT_CAPABILITY    "MC2SLOT1"
 #define MOTA_ROLLBACK_CAPABILITY     "MOTARBK1"

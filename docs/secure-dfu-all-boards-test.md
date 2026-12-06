@@ -114,7 +114,15 @@ starts Bluetooth recovery. Reconnect USB to switch back while Bluetooth is idle.
 
 Press the DFU or user button three times in two seconds to reboot sooner
 while DFU is idle. Release the button used to enter DFU before tapping.
-On a board with only a dedicated Reset button, use Reset.
+On dual-slot boards with a user button, four short presses in the same
+two-second window select saved firmware B. Release the button after each
+press. The bootloader debounces each press and release for 30 ms and accepts
+presses up to half a second. With three taps it waits for the window to end,
+then reboots normally. If B is missing, four taps leave the radio in DFU.
+After finishing or canceling a transfer, release the button and start a new
+sequence. Presses during a transfer are ignored.
+Use the page-turn button on ThinkNode M1, or the D1 button on an attached XIAO
+expansion board. A dedicated hardware Reset button cannot select B.
 
 ## Signed BLE trial
 
