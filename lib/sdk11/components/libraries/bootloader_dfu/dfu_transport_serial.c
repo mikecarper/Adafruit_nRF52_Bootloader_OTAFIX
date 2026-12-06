@@ -22,6 +22,7 @@
 #include "app_timer.h"
 #include "app_scheduler.h"
 #include "boards.h"
+#include "serial_dfu_control.h"
 
 #define MAX_BUFFERS          4u                                                      /**< Maximum number of buffers that can be received queued without being consumed. */
 
@@ -242,6 +243,13 @@ static void process_dfu_packet(void * p_event_data, uint16_t event_size)
                         // cannot remain at the queue head and block later data.
                         break;
 
+                    case SERIAL_DFU_EXIT_PACKET:
+                        // Foreground only: the common exit gate refuses an
+                        // active transfer or invalid application without
+                        // transfer activation, flash writes or settings changes.
+                        bootloader_dfu_exit_if_idle();
+                        break;
+
                     default:
                         // No implementation needed.
                         break;
@@ -268,7 +276,7 @@ void rpc_transport_event_handler(hci_transport_evt_t event)
     {
         const uint32_t packet_type = uint32_decode(p_rpc_cmd_buffer);
 
-        if ((packet_type < INIT_PACKET) || (packet_type > STOP_DATA_PACKET) ||
+        if ((packet_type < INIT_PACKET) || (packet_type > SERIAL_DFU_EXIT_PACKET) ||
             (packet_type == STOP_INIT_PACKET))
         {
             retval = NRF_ERROR_INVALID_PARAM;
@@ -278,7 +286,9 @@ void rpc_transport_event_handler(hci_transport_evt_t event)
                  ((packet_type == STOP_DATA_PACKET) &&
                   (rpc_cmd_length_read != sizeof(uint32_t))) ||
                  ((packet_type == DATA_PACKET) &&
-                  ((rpc_cmd_length_read % sizeof(uint32_t)) != 0)))
+                  ((rpc_cmd_length_read % sizeof(uint32_t)) != 0)) ||
+                 ((packet_type == SERIAL_DFU_EXIT_PACKET) &&
+                  !serial_dfu_exit_packet(p_rpc_cmd_buffer, rpc_cmd_length_read)))
         {
             retval = NRF_ERROR_INVALID_LENGTH;
         }

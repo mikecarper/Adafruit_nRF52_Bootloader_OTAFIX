@@ -63,7 +63,8 @@ class HciDfuWireTests(unittest.TestCase):
             for receive_only in (False, True):
                 with self.subTest(receive_only=receive_only):
                     flags = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
-                             "-I", str(d), "-I", str(LIB / "hci"), "-I", str(LIB / "crc16")]
+                             "-I", str(d), "-I", str(ROOT / "src"),
+                             "-I", str(LIB / "hci"), "-I", str(LIB / "crc16")]
                     if receive_only:
                         flags += ["-DHCI_DFU_RECEIVE_ONLY=1"]
                     out = d / ("wire.exe" if os.name == "nt" else "wire")

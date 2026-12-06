@@ -95,6 +95,13 @@ application. Standard builds populate `INFO_UF2.TXT` and `INDEX.HTM`.
 Compact builds leave INFO empty and omit INDEX. See the
 [USB recovery qualification](docs/secure-dfu-all-boards-test.md#usb-recovery).
 
+An idle serial DFU session can return to its existing, verified application
+without installing firmware. Updaters can send the
+[restart-only serial control](docs/serial-dfu-exit.md), then reconnect and read
+the application's identity before taking a fresh settings backup. The request
+stays in DFU when an update is active or the application is invalid. Older
+bootloaders ignore it and still need a normal reset or disk eject.
+
 ## Development build qualification
 
 Development pushes on `feature/ota-delta-apply`, as well as `master`, pull
