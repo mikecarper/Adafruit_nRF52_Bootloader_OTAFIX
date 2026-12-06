@@ -18,7 +18,7 @@ endif ()
 set(MOTA_ARM_GCC_MINIMUM "14.2")
 set(MOTA_RAK_SD_SIZE_OPTIONS)
 set(MOTA_MANUAL_DFU_SIZE_OPTIONS)
-if (BOARD STREQUAL "heltec_t096" OR BOARD STREQUAL "heltec_t114" OR
+if (BOARD STREQUAL "heltec_t096" OR BOARD STREQUAL "heltec_t114" OR BOARD STREQUAL "meshtracker_x1" OR
     BOARD STREQUAL "heltec_mesh_tower_v2_sdcard" OR BOARD STREQUAL "wiscore_rak3401_auto")
   # Qualified with Arm GNU 15.3: keep manual-update compatibility checks and
   # every transport/display path within the unchanged executable envelope.

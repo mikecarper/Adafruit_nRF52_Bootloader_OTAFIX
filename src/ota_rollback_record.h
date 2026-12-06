@@ -8,6 +8,9 @@
 // Application and OTAFIX share this flash record. Only the phase word changes
 // after publication, by clearing bits so the bootloader need not erase the page.
 #define MOTA_ROLLBACK_MAGIC          0x3152424Du
+#define MOTA_SLOT_TRIAL_MAGIC        0x3252424Du
+#define MOTA_SLOT_TRIAL_CAPABILITY   "MC2TRBL1"
+#define MOTA_SLOT_PROMOTED           0xFFFFFFD0u
 #define MOTA_ROLLBACK_LEGACY_PAGE    0x000D3000u
 #define MOTA_ROLLBACK_EXPANDED_PAGE  0x000EC000u
 #define MOTA_ROLLBACK_READY          UINT32_MAX
@@ -52,7 +55,11 @@ static inline int mota_rollback_valid(const mota_rollback_record_t* record,
   if ((page != MOTA_ROLLBACK_LEGACY_PAGE && page != MOTA_ROLLBACK_EXPANDED_PAGE) ||
       base > page - 56u) return 0;
   const uint32_t span = page - base - 56u;
-  return record->magic == MOTA_ROLLBACK_MAGIC &&
+  return (record->magic == MOTA_ROLLBACK_MAGIC
+#ifdef MOTA_DUAL_BOOT_ENABLED
+          || record->magic == MOTA_SLOT_TRIAL_MAGIC
+#endif
+         ) &&
          record->previous_size - 56u <= span && record->next_size - 56u <= span &&
          record->offset != 0u && record->crc32 == mota_rollback_crc(record);
 }

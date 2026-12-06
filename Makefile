@@ -703,7 +703,7 @@ CFLAGS += -DDFU_APP_DATA_RESERVED=$(DFU_APP_DATA_RESERVED)
 
 # Exact all-in-one RAK4631 pass choices must also reach the LTO link via CFLAGS.
 # Other boards use the normal size options with their qualified compiler.
-ifneq ($(filter $(BOARD),heltec_t096 heltec_t114 heltec_mesh_tower_v2_sdcard wiscore_rak3401_auto),)
+ifneq ($(filter $(BOARD),heltec_t096 heltec_t114 heltec_mesh_tower_v2_sdcard wiscore_rak3401_auto meshtracker_x1),)
 CFLAGS += -fno-schedule-insns2 -fno-optimize-sibling-calls -fno-tree-loop-im -fno-tree-ter
 endif
 ifneq ($(filter $(BOARD),heltec_mesh_tower_v2_sdcard wiscore_rak3401_auto),)

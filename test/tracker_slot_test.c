@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "ota_layout.h"
+#include "ota_delta.h"
 #include "ota_rollback_record.h"
 #include "sha256.h"
 
@@ -13,6 +14,8 @@ static unsigned probes, closes, journal_erases;
 static uint32_t interrupt_at;
 static const unsigned page = MOTA_ROLLBACK_LEGACY_PAGE;
 
+static bool watchdog_ok = true;
+bool otah_start_trial_watchdog(void) { return watchdog_ok; }
 uint32_t otah_gpregret_get(void) { return gpreg; }
 void otah_gpregret_set(uint32_t v) { gpreg = v; }
 uint32_t otah_gpregret2_get(void) { return diagnostics; }
@@ -213,7 +216,77 @@ static void check_named_slots(void) {
   assert(!ota_delta_check_and_apply() && !erased && record()->phase == MOTA_ROLLBACK_FAILED);
 }
 
+static void prepare_trial(void) {
+  ota_slot_catalog_t *catalog = setup_named_slots();
+  // A fits in one block and has real Cortex-M vectors. B is the multi-page
+  // image in the discontiguous fixture or the T1000's separate NOR extent.
+  ota_catalog_slot_t *a = &catalog->slots[0], *b = &catalog->slots[1];
+  a->size = 512;
+  memcpy(flash + APP_BASE, image, a->size);
+  flash[APP_BASE + 256] ^= 1;
+  digest(flash + APP_BASE, a->size, a->sha256);
+#if MOTA_TRACKER_SLOT == 0x55
+  a->offset = 0x500000;
+  memcpy(nor + a->offset, flash + APP_BASE, a->size);
+#else
+  a->offset = 500;
+  memcpy(nor + a->offset * 4096, flash + APP_BASE, a->size);
+#endif
+  put_crc(catalog, sizeof(*catalog)-4);
+  mota_rollback_record_t r = {.magic = MOTA_SLOT_TRIAL_MAGIC, .media = a->media, .offset = a->offset,
+    .previous_size = a->size, .next_size = b->size, .phase = MOTA_ROLLBACK_READY};
+  memcpy(r.previous_hash, a->sha256, 32);
+  memcpy(r.next_hash, b->sha256, 32);
+  memcpy(record(), &r, sizeof(r));
+  seal();
+}
+
+static void check_automatic_trial(void) {
+  prepare_trial();
+  assert(ota_rollback_pending() && ota_delta_check_and_apply() && bank == 1);
+  assert(record()->phase == MOTA_ROLLBACK_TRIAL && !memcmp(flash + APP_BASE, image, sizeof(image)));
+  assert(!ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_RUNNING);
+  assert(rollback_phase(page, MOTA_ROLLBACK_DONE));  // Candidate passed startup.
+  assert(!ota_rollback_pending() && !ota_delta_check_and_apply());
+  assert(ota_slot_select(0, true) == OTA_SLOT_REJECTED);  // Preserve unpromoted DONE across a reset.
+  assert(rollback_phase(page, MOTA_SLOT_PROMOTED));  // Catalog was promoted by the app.
+  assert(ota_slot_select(0, true) == OTA_SLOT_ARMED);
+  prepare_trial();
+  assert(ota_delta_check_and_apply() && !ota_delta_check_and_apply());
+  assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
+  assert(region_hash_valid(APP_BASE, record()->previous_size, record()->previous_hash, false, UINT32_MAX));
+  prepare_trial();
+  interrupt_at = APP_BASE + PAGE;
+  assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_INSTALLING && bank == 0xff);
+  interrupt_at = 0;
+  assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
+  prepare_trial();
+  flash[APP_BASE + 256] ^= 1;
+  assert(!ota_delta_check_and_apply() && !erased && record()->phase == MOTA_ROLLBACK_FAILED);
+  prepare_trial();
+  ota_slot_catalog_t *catalog = (ota_slot_catalog_t *)(flash + 0xed000 + 6*128);
+  catalog->slots[0].offset++;
+  put_crc(catalog, sizeof(*catalog)-4);
+  assert(!ota_delta_check_and_apply() && !erased && record()->phase == MOTA_ROLLBACK_FAILED);
+  prepare_trial();
+  assert(ota_delta_check_and_apply() && !ota_delta_check_and_apply());
+  capacity = 0;  // Restore medium disappeared after B started.
+  assert(!ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_RUNNING && bank == 0xff);
+  capacity = sizeof(nor);
+  gpreg = 0;
+  assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
+  prepare_trial();
+  record()->next_hash[0] ^= 1;
+  seal();
+  assert(!ota_delta_check_and_apply() && !erased && record()->phase == MOTA_ROLLBACK_FAILED);
+  prepare_trial();
+  assert(ota_delta_check_and_apply());
+  watchdog_ok = false;
+  assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
+  watchdog_ok = true;
+}
 int main(void) {
+  check_automatic_trial();
   check_named_slots();
   prepare();
   assert(ota_rollback_pending() && ota_delta_check_and_apply());
