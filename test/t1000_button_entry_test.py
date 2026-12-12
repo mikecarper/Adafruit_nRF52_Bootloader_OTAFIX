@@ -2,6 +2,7 @@
 """Run the real T1000 button reader and DFU decision with bounded host mocks."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -39,6 +40,9 @@ static uint8_t superblocks[256];
 #define NRF_GPIO_PIN_PULLUP 3
 #define NRF_GPIO_PIN_PULLDOWN 1
 #include BOARD_HEADER
+#include "dfu_status.h"
+static bool bootloader_dfu_app_update_complete(void) { return false; }
+void board_dfu_status(dfu_ui_state_t state) { (void)state; }
 #include "dfu_entry.h"
 #include "ota_delta.h"
 #include "usb/usb_wait.h"
@@ -50,7 +54,8 @@ static uint8_t superblocks[256];
 #endif
 #define POWER_RESETREAS_RESETPIN_Msk 1u
 #define APP_ASKS_FOR_SINGLE_TAP_RESET() (single_tap)
-static struct { uint32_t GPREGRET, RESETREAS; } power;
+#define POWER_USBREGSTATUS_VBUSDETECT_Msk 1u
+static struct { uint32_t GPREGRET, RESETREAS, USBREGSTATUS; } power;
 #define NRF_POWER (&power)
 static uint32_t dbl_reset_word;
 static uint32_t *dbl_reset_mem = &dbl_reset_word;
@@ -64,12 +69,12 @@ void usb_wait_watch_insert(bool after_probe, bool valid_app, bool reconnecting) 
 #if defined(MOTA_ROLLBACK_ENABLED)
 bool ota_rollback_pending(void) { return rollback_pending && power.GPREGRET == 0; }
 #endif
-#if defined(MOTA_RAK_SD_STORE)
 static struct { uint32_t RUNSTATUS, CONFIG, CRV, RREN, TASKS_START; } watchdog;
 #define NRF_WDT (&watchdog)
 #define WDT_CONFIG_SLEEP_Msk 1u
 #define WDT_RREN_RR0_Msk 1u
-#endif
+#define __WFE() abort()
+static void otafix_watchdog_feed(void) { abort(); }
 static uint32_t now_ms, held_until, gpio_reads, usb_calls, ble_calls, dfu_calls;
 static uint32_t primary_reads, secondary_reads;
 static uint32_t last_timeout;
@@ -97,8 +102,18 @@ static uint32_t nrf_gpio_pin_read(uint32_t pin) {
 static void delay_ms(uint32_t milliseconds) { now_ms += milliseconds; }
 #define NRFX_DELAY_MS(x) delay_ms(x)
 static bool bootloader_app_is_valid(void) { return application_valid; }
+static unsigned fail_start;
+static bool is_sd_existed(void) { return fail_start != 1; }
+static void otafix_system_reset(void) {
+  printf("{\"reset_magic\":%u,\"usb_calls\":%u}\n", power.GPREGRET, usb_calls);
+  exit(0);
+}
+#define NRF_SUCCESS 0u
 static void disable_softdevice(void) { _sd_inited = false; }
-static void mbr_init_sd(void) {}
+static void mbr_init_sd(void) {
+  if (watchdog.TASKS_START != 1 || watchdog.CRV != 15u * 32768u ||
+      !dfu_ble_start_interrupted(power.GPREGRET)) abort();
+}
 static void led_state(int state) { (void)state; }
 static void usb_init(bool cdc_only) { (void)cdc_only; usb_calls++; }
 static void usb_teardown(void) {}
@@ -106,20 +121,32 @@ bool usb_wait_for_mount(uint32_t timeout_ms) {
   if (timeout_ms != DFU_USB_ENUMERATION_TIMEOUT_MS) abort();
   return host_mounts;
 }
-static void ble_stack_init(void) { ble_calls++; }
-static void bootloader_dfu_start(bool ota, uint32_t timeout, bool cancel) {
+static void ble_stack_init(void) {
+  ble_calls++;
+  if (fail_start == 2) otafix_system_reset();
+}
+static uint32_t bootloader_dfu_start(bool ota, uint32_t timeout, bool cancel) {
   dfu_calls++; last_ota = ota; last_timeout = timeout; last_cancel = cancel;
+  if (ota && fail_start == 3) return 17;
+  if (ota && dfu_ble_start_interrupted(power.GPREGRET)) {
+    power.GPREGRET = power.GPREGRET == DFU_MAGIC_OTA_START_APP ? 0 :
+                     power.GPREGRET & ~DFU_MAGIC_OTA_START_BIT;
+  }
+  return NRF_SUCCESS;
 }
 '''
         harness += constants + "\n"
-        harness += "#if defined(MOTA_RAK_SD_STORE)\n"
         harness += function(watchdog, "void otafix_watchdog_start(uint32_t ticks)") + "\n"
-        harness += "#endif\n"
+        harness += function(main, "static void ble_watchdog_arm(") + "\n"
+        harness += function(main, "static void ble_watchdog_release(") + "\n"
         harness += function(boards, "bool button_pressed(uint32_t pin)") + "\n"
+        harness += function(main, "static void serial_dfu_retry(") + "\n"
         harness += function(main, "static void check_dfu_mode(void) {") + "\n"
         harness += r'''
 int main(int argc, char **argv) {
-  if (argc != 14) return 2;
+  if (argc != 17) return 2;
+  fail_start = atoi(argv[16]);
+  if (atoi(argv[15])) power.USBREGSTATUS = POWER_USBREGSTATUS_VBUSDETECT_Msk;
   copy_needs_recovery = atoi(argv[13]);
   if (atoi(argv[12])) memcpy(superblocks + 180, "MCULOCK1", 8);
   held_until = strtoul(argv[1], NULL, 0);
@@ -136,7 +163,9 @@ int main(int argc, char **argv) {
     dbl_reset_word = DFU_DBL_RESET_MAGIC;
     power.RESETREAS = POWER_RESETREAS_RESETPIN_Msk;
   }
+  uint8_t const requested_entry = (uint8_t)power.GPREGRET;
   check_dfu_mode();
+  if (atoi(argv[14])) serial_dfu_retry(requested_entry);
   printf("{\"elapsed_ms\":%u,\"usb_calls\":%u,\"ble_calls\":%u,"
          "\"dfu_calls\":%u,\"ota\":%u,\"timeout_ms\":%u,\"cancel\":%u,"
          "\"gpio_reads\":%u,\"pull\":%u,\"button\":%u,"
@@ -156,8 +185,8 @@ int main(int argc, char **argv) {
             "rak_recovery": ("pca10056", ["-DMOTA_RAK_SD_STORE=1", "-DMOTA_ROLLBACK_ENABLED=1"]),
         }
         for name, (board, flags) in profiles.items():
-            binary = Path(cls.temp.name) / name
-            subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+            binary = Path(cls.temp.name) / (f"{name}.exe" if os.name == "nt" else name)
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                             "-DNRF_USBD", *flags, f'-DBOARD_HEADER="boards/{board}/board.h"',
                             "-x", "c", "-", "-I", str(ROOT / "src"),
                             "-o", str(binary)], input=harness, text=True,
@@ -171,13 +200,15 @@ int main(int argc, char **argv) {
     def run_entry(self, held_ms=0, magic=0, host=True, release=False,
                   single_tap=False, double_reset=False, second_held=False,
                   board="t1000_e", repress=False, valid_app=True, rollback=False,
-                  pin_reset=False, locked=False, failed_copy=False):
+                  pin_reset=False, locked=False, failed_copy=False, restart=False, vbus=True,
+                  fail_start=0):
         output = subprocess.check_output([str(self.binaries[board]), str(held_ms), str(magic),
                                           str(int(host)), str(int(release)),
                                           str(int(single_tap)), str(int(double_reset)),
                                           str(int(second_held)), str(int(repress)),
                                           str(int(valid_app)), str(int(rollback)),
-                                          str(int(pin_reset)), str(int(locked)), str(int(failed_copy))])
+                                          str(int(pin_reset)), str(int(locked)), str(int(failed_copy)),
+                                          str(int(restart)), str(int(vbus)), str(fail_start)])
         return json.loads(output)
 
     def test_failed_copy_enters_recovery_even_with_valid_old_vectors_or_skip_hint(self):
@@ -255,6 +286,19 @@ int main(int argc, char **argv) {
                 state = self.run_entry(double_reset=True, magic=magic, host=False)
                 self.assertEqual((state["usb_calls"], state["ble_calls"], state["ota"], state["timeout_ms"]),
                                  (1, 0, 0, 30000))
+
+    def test_stalled_serial_returns_to_the_same_usb_mode_if_still_connected(self):
+        for magic in (0x4e, 0x57):
+            with self.subTest(magic=magic):
+                retry = self.run_entry(magic=magic, restart=True)
+                self.assertEqual(retry["recovery_magic"], magic)
+                unplugged = self.run_entry(magic=magic, restart=True, vbus=False)
+                self.assertEqual(unplugged["recovery_magic"], 0)
+                locked = self.run_entry(magic=magic, restart=True, locked=True)
+                self.assertTrue(locked["ota"])
+                self.assertEqual(locked["recovery_magic"], 0xac)
+        automatic = self.run_entry(double_reset=True, restart=True)
+        self.assertEqual(automatic["recovery_magic"], 0x57)
 
     def test_system_off_skip_allows_qualified_wake_hold(self):
         for host in (True, False):
@@ -345,6 +389,48 @@ int main(int argc, char **argv) {
             self.assertEqual(self.run_entry(board=board, locked=True)["dfu_calls"], 0)
         retry = self.run_entry(board="rak_recovery", valid_app=False, magic=0xaa, locked=True)
         self.assertEqual((retry["usb_calls"], retry["ota"]), (0, 1))
+
+    def test_missing_stack_reset_and_transport_error_all_preserve_the_fallback_hint(self):
+        for board in ("t1000_e", "rak_recovery"):
+            for failure in (1, 2, 3):
+                for valid in (True, False):
+                    with self.subTest(board=board, failure=failure, valid=valid):
+                        options = dict(board=board, valid_app=valid, locked=True, held_ms=10000)
+                        failed = self.run_entry(magic=0xa8, fail_start=failure, **options)
+                        self.assertEqual(failed["usb_calls"], 0)
+                        reboot = self.run_entry(magic=failed["reset_magic"], **options)
+                        self.assertEqual((reboot["usb_calls"], reboot["ble_calls"]), (0, int(not valid)))
+                        if not valid:
+                            self.assertGreaterEqual(reboot["elapsed_ms"], 1000)
+
+    def test_interrupted_ble_start_prefers_app_or_pending_restore_and_respects_lock(self):
+        for board, magic in (("t1000_e", 0xba), ("pca10056", 0xb8), ("rak_recovery", 0xbd)):
+            with self.subTest(board=board):
+                entry = dict(board=board, magic=magic)
+                app = self.run_entry(held_ms=10000, single_tap=True, locked=True, **entry)
+                self.assertEqual((app["dfu_calls"], app["recovery_magic"]), (0, 0))
+                retry = self.run_entry(valid_app=False, locked=True, **entry)
+                self.assertEqual((retry["usb_calls"], retry["insert_watch"], retry["ble_calls"]), (0, 0, 1))
+                self.assertGreaterEqual(retry["elapsed_ms"], 1000)
+                wired = self.run_entry(valid_app=False, **entry)
+                self.assertEqual((wired["usb_calls"], wired["ota"]), (1, 0))
+                if board != "t1000_e":
+                    restore = self.run_entry(valid_app=False, held_ms=10000, rollback=True, locked=True, **entry)
+                    self.assertEqual((restore["dfu_calls"], restore["recovery_magic"]), (0, 0))
+                failed = self.run_entry(failed_copy=True, rollback=True, locked=True, **entry)
+                self.assertEqual((failed["usb_calls"], failed["ble_calls"]), (0, 1))
+
+    def test_watchdog_handoffs_preserve_transport_and_lock(self):
+        for board in ("t1000_e", "meshtracker_x1", "pca10056", "rak_recovery"):
+            with self.subTest(board=board):
+                reconnect = self.run_entry(board=board, magic=0xaf, valid_app=False)
+                self.assertEqual((reconnect["ble_calls"], reconnect["insert_watch"]), (1, 3))
+                probe = self.run_entry(board=board, magic=0xae, valid_app=False)
+                self.assertEqual((probe["usb_calls"], probe["ble_calls"]), (1, 0))
+                locked = self.run_entry(board=board, magic=0xae, valid_app=False, locked=True)
+                self.assertEqual((locked["usb_calls"], locked["ble_calls"]), (0, 1))
+                idle = self.run_entry(board=board, magic=0xac)
+                self.assertEqual(idle["dfu_calls"], int(board == "rak_recovery"))
 
     def test_rak_failed_ble_recovery_still_reaches_headless_radios(self):
         options = dict(board="rak_recovery", valid_app=False, magic=0xaa)

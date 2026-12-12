@@ -92,7 +92,9 @@ void SysTick_Handler(void) {
 #ifdef EXTERNAL_WATCHDOG_DONE_PIN
   external_watchdog_tick();
 #endif
+#if LEDS_NUMBER > 0
   led_tick();
+#endif
 }
 
 #if defined(BUTTON_DFU) || defined(BUTTON_DFU_OTA)
@@ -110,11 +112,31 @@ bool button_pressed(uint32_t pin) {
 }
 #endif
 
+// A tagged hint survives just the recovery reset. The linker places it after
+// the BLE peer record, outside both the application handoff and the DFU stack.
+static volatile uint32_t retry_hint __attribute__((section(".noinit")));
+static volatile dfu_ui_state_t ui_state;
+#define DFU_RETRY_TAG 0xd7f05200u
+
+void board_dfu_retry(dfu_ui_state_t reason) {
+  // A validation failure can be followed by a disconnect from the sender.
+  retry_hint = DFU_RETRY_TAG + (ui_state == DFU_UI_FAILED ? DFU_UI_FAILED : reason);
+}
+
+static void consume_retry_hint(void) {
+  uint32_t reason = retry_hint - DFU_RETRY_TAG;
+  retry_hint = 0;
+  if (reason >= DFU_UI_TIMEOUT && reason <= DFU_UI_BLE_ERROR) {
+    ui_state = (dfu_ui_state_t)reason;
+  }
+}
+
 // This is declared so that a board specific init can be called from here.
 void __attribute__((weak)) board_init2(void) {}
 
 // Keep GPIO startup setup out of main's DFU decision frame under LTO.
 __attribute__((noinline)) void board_init(void) {
+  consume_retry_hint();
   // stop LF clock just in case we jump from application without reset
   NRF_CLOCK->TASKS_LFCLKSTOP = 1UL;
 
@@ -244,14 +266,111 @@ void board_teardown(void) {
 //--------------------------------------------------------------------+
 // Display
 //--------------------------------------------------------------------+
+#if LEDS_NUMBER > 0
+static volatile uint8_t write_pulse_ticks;
+#endif
+#ifdef DFU_HAS_DISPLAY
+static unsigned write_percent;
+#ifndef DFU_EPD_COMPACT
+static uint32_t write_started, write_bytes, write_total;
+#endif
+#endif
+
+void board_dfu_status(dfu_ui_state_t state) {
+  ui_state = state;
+#if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)
+  if (state == DFU_UI_ERASE) {
+    write_percent = 0;
+    write_total = 0;
+  }
+  // The foreground DFU handlers can spend the whole erase or validation
+  // inside one scheduler pass. Show these transitions before blocking.
+  if (state == DFU_UI_ERASE || state == DFU_UI_VERIFY) {
+    board_display_poll();
+  }
+#endif
+}
+
+void board_dfu_progress(uint32_t written, uint32_t total) {
+  // Consecutive writes share a visible pulse. Never delay flash or radio work.
+#if LEDS_NUMBER > 0
+  if (!write_pulse_ticks) {
+    write_pulse_ticks = 120;
+  }
+#endif
+#ifdef DFU_HAS_DISPLAY
+  if (total && written <= total) {
+    write_percent = written * 100u / total;
+#ifndef DFU_EPD_COMPACT
+    if (!write_total || written <= write_bytes || total != write_total) {
+      write_started = board_millis();
+    }
+    write_bytes = written;
+    write_total = total;
+#endif
+  }
+#endif
+  ui_state = DFU_UI_WRITE;
+}
+
+#if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)
+// The total transfer is bounded by the 1 MiB device. Use decimal kB/s,
+// elapsed time since the first store and a rounded-up estimate in seconds.
+static void put_number(char *end, unsigned value) {
+  do {
+    *--end = '0' + value % 10;
+    value /= 10;
+  } while (value);
+}
+
+static void status_columns(uint8_t *columns, dfu_ui_state_t state, uint32_t now) {
+  static const char *const dfu_status_labels[] = {
+    "BLE READY", "BLE CONNECTED", "TIMED OUT", "UPDATE FAILED", "LINK LOST",
+    "BLE START FAILED", "ERASING", "WRITING", "VERIFYING", "RESTARTING", "VERIFIED - REBOOTING",
+  };
+  char metrics[] = "WRITE    kB/s ~    s";
+  _Static_assert((sizeof(metrics) - 1) * 6 == DFU_STATUS_COLUMNS, "metrics must fit the status row");
+  const char *text = dfu_status_labels[state];
+  const uint32_t elapsed = now - write_started;
+  if (state == DFU_UI_WRITE && elapsed >= 1000 && write_bytes < write_total) {
+    const unsigned rate = write_bytes * 1000u / elapsed;
+    if (rate) {
+      const unsigned seconds = (write_total - write_bytes + rate - 1) / rate;
+      if (seconds <= 9999 && rate < 1000000) {
+        if (rate < 1000) {
+          metrics[7] = '<';
+          metrics[8] = '1';
+        } else {
+          put_number(metrics + 9, rate / 1000);
+        }
+        put_number(metrics + 19, seconds);
+        text = metrics;
+      }
+    }
+  }
+
+  extern const uint8_t font8[];
+  memset(columns, 0, DFU_STATUS_COLUMNS);
+  const size_t width = strlen(text) * 6;
+  if (width > DFU_STATUS_COLUMNS) {
+    return;
+  }
+  columns += (DFU_STATUS_COLUMNS - width) / 2;
+  while (*text) {
+    memcpy(columns, font8 + (*text++ - ' ') * 6, 6);
+    columns += 6;
+  }
+}
+#endif
+
 #ifdef DISPLAY_PIN_SCK
 #include "nrf_spim.h"
 
 #ifdef DISPLAY_AUTO_DETECT
 #include "display_probe.h"
 static bool display_probed;
-static bool display_present;
 #endif
+static bool display_present;
 
 #define TFT_MADCTL_MY  0x80  ///< Page addr order: Bottom to top
 #define TFT_MADCTL_MX  0x40  ///< Column addr order: Right to left
@@ -264,7 +383,9 @@ static bool display_present;
 // Note don't use SPIM3 since it has lots of errata
 NRF_SPIM_Type* _spim = NRF_SPIM0;
 
-static void spi_write(NRF_SPIM_Type *p_spim, uint8_t const *tx_buf, size_t tx_len) {
+static bool display_failed;
+
+static bool spi_write(NRF_SPIM_Type *p_spim, const uint8_t *tx_buf, size_t tx_len) {
   nrf_spim_tx_buffer_set(p_spim, tx_buf, tx_len);
   nrf_spim_rx_buffer_set(p_spim, NULL, 0);
 
@@ -272,8 +393,29 @@ static void spi_write(NRF_SPIM_Type *p_spim, uint8_t const *tx_buf, size_t tx_le
   nrf_spim_event_clear(p_spim, NRF_SPIM_EVENT_END);
   nrf_spim_task_trigger(p_spim, NRF_SPIM_TASK_START);
 
-  // blocking wait until xfer complete
-  while (!nrf_spim_event_check(p_spim, NRF_SPIM_EVENT_END)){}
+  // At 4 MHz a 480-byte line takes under 1 ms. Bound both waits even
+  // during teardown, when SysTick has already stopped.
+  for (unsigned us = 0; us < 10000; ++us) {
+    if (nrf_spim_event_check(p_spim, NRF_SPIM_EVENT_END)) {
+      return true;
+    }
+    NRFX_DELAY_US(1);
+  }
+
+  // Stop EasyDMA before releasing the caller's stack buffer. Skip the
+  // display for the rest of this boot, including a USB-to-BLE fallback.
+  display_failed = true;
+  nrf_spim_event_clear(p_spim, NRF_SPIM_EVENT_STOPPED);
+  nrf_spim_task_trigger(p_spim, NRF_SPIM_TASK_STOP);
+  for (unsigned us = 0; us < 100 && !nrf_spim_event_check(p_spim, NRF_SPIM_EVENT_STOPPED); ++us) {
+    NRFX_DELAY_US(1);
+  }
+  nrf_spim_disable(p_spim);
+  nrf_gpio_pin_set(DISPLAY_PIN_CS);
+#ifdef DISPLAY_PIN_BL
+  nrf_gpio_pin_write(DISPLAY_PIN_BL, !DISPLAY_BL_ON);
+#endif
+  return false;
 }
 
 #ifndef DISPLAY_CONTROLLER_SSD1681
@@ -288,12 +430,17 @@ static inline void tft_dc(bool state) {
   nrf_gpio_pin_write(DISPLAY_PIN_DC, state);
 }
 
-static void tft_cmd(uint8_t cmd, uint8_t const* data, size_t narg) {
+static void tft_cmd(uint8_t cmd, const uint8_t *data, size_t narg) {
+  if (display_failed) {
+    return;
+  }
   tft_cs(false);
 
   // send command
   tft_dc(false);
-  spi_write(_spim, &cmd, 1);
+  if (!spi_write(_spim, &cmd, 1)) {
+    return;
+  }
 
   // send data
   if (narg > 0) {
@@ -305,6 +452,9 @@ static void tft_cmd(uint8_t cmd, uint8_t const* data, size_t narg) {
 }
 
 bool board_display_init(void) {
+  if (display_failed) {
+    return false;
+  }
 #ifdef DISPLAY_AUTO_DETECT
   if (display_probed) return display_present;
   display_probed = true;
@@ -354,10 +504,14 @@ bool board_display_init(void) {
 
 #endif
   tft_controller_init();
+  if (display_failed) {
+    return false;
+  }
 #ifdef DISPLAY_AUTO_DETECT
   nrf_gpio_pin_write(DISPLAY_PIN_BL, DISPLAY_BL_ON);
 #endif
 #endif
+  display_present = true;
   return true;
 }
 
@@ -365,7 +519,8 @@ bool board_display_init(void) {
 #include "dfu_wait_labels.h"
 
 enum { EPD_WIDTH = 192, EPD_HEIGHT = 176, EPD_ROW_BYTES = EPD_WIDTH / 8 };
-static uint8_t epd_pending;
+static uint8_t epd_label;
+static unsigned epd_shown;
 static uint32_t epd_refresh_started;
 static bool epd_refreshing;
 
@@ -375,14 +530,27 @@ static bool epd_busy(void) {
          nrf_gpio_pin_read(DISPLAY_PIN_BUSY);
 }
 
-void screen_draw_drag(void) { epd_pending = 1; }
-void screen_draw_ble(void) { epd_pending = 2; }
+void screen_draw_drag(void) { epd_label = 1; }
+void screen_draw_ble(void) { epd_label = 2; }
 
 void board_display_poll(void) {
-  if (!epd_pending || epd_busy()) return;
+  // Full e-paper refreshes are slow. Skip intermediate quarters while busy.
+  const unsigned quarters = write_percent / 25;
+  unsigned frame = epd_label + 2 * quarters;
+#ifndef DFU_EPD_COMPACT
+  const dfu_ui_state_t state = ui_state;
+  frame += 16 * state;
+#endif
+  if (!epd_label || display_failed || frame == epd_shown || epd_busy()) {
+    return;
+  }
 
-  const uint8_t *label = dfu_wait_labels[epd_pending - 1];
-  epd_pending = 0;
+  const uint8_t *label = dfu_wait_labels[epd_label - 1];
+#ifndef DFU_EPD_COMPACT
+  uint8_t columns_text[DFU_STATUS_COLUMNS];
+  status_columns(columns_text, state, board_millis());
+#endif
+  epd_shown = frame;
   // Keep SPIM EasyDMA command data in RAM.
   uint8_t output[] = {0xc7, 0, 0};
   uint8_t columns[] = {0, EPD_ROW_BYTES - 1};
@@ -402,9 +570,14 @@ void board_display_poll(void) {
   for (uint8_t command = 0x24; command <= 0x26; command += 2) {
     tft_cmd(0x4e, origin, 1);
     tft_cmd(0x4f, origin, 2);
+    if (display_failed) {
+      return;
+    }
     tft_cs(false);
     tft_dc(false);
-    spi_write(_spim, &command, 1);
+    if (!spi_write(_spim, &command, 1)) {
+      return;
+    }
     tft_dc(true);
     for (unsigned y = 0; y < EPD_HEIGHT; ++y) {
       uint8_t line[EPD_ROW_BYTES];
@@ -416,7 +589,27 @@ void board_display_poll(void) {
             line[(LEFT + x) / 8] &= ~(0x80u >> ((LEFT + x) % 8));
         }
       }
-      spi_write(_spim, line, sizeof(line));
+#ifndef DFU_EPD_COMPACT
+      if (y - 136 < 8) {
+        for (unsigned x = 0; x < DFU_STATUS_COLUMNS; ++x) {
+          if (columns_text[x] & (1u << (y - 136))) {
+            const unsigned column = x + (EPD_WIDTH - DFU_STATUS_COLUMNS) / 2;
+            line[column / 8] &= ~(0x80u >> (column % 8));
+          }
+        }
+      }
+#endif
+      if (quarters && y >= 116 && y < 124) {
+        // Four 32-pixel sections with a one-pixel outline.
+        memset(line + 4, 0, 16);
+        if (y != 116 && y != 123) {
+          memset(line + 4 + 4 * quarters, 0xff, 16 - 4 * quarters);
+          line[19] &= 0xfe;
+        }
+      }
+      if (!spi_write(_spim, line, sizeof(line))) {
+        return;
+      }
     }
     tft_cs(true);
   }
@@ -434,11 +627,12 @@ void board_display_teardown(void) {
   if (!display_present) return;
 #endif
 #ifdef DISPLAY_CONTROLLER_SSD1681
-  if (!epd_busy()) {
+  if (!display_failed && !epd_busy()) {
     const uint8_t sleep = 1;
     tft_cmd(0x10, &sleep, 1);
   }
 #endif
+  display_present = false;
   nrf_spim_disable(_spim);
 #if defined(DISPLAY_AUTO_DETECT) && !defined(DISPLAY_CONTROLLER_SSD1681)
   display_probe_park();
@@ -447,6 +641,9 @@ void board_display_teardown(void) {
 
 #ifdef DFU_WAIT_SCREEN
 void board_display_backlight(bool on) {
+  if (display_failed) {
+    return;
+  }
 #ifdef DISPLAY_AUTO_DETECT
   if (!display_present) return;
 #endif
@@ -455,29 +652,106 @@ void board_display_backlight(bool on) {
 #endif
 
 #ifndef DISPLAY_CONTROLLER_SSD1681
+static void tft_address(uint8_t command, uint16_t first, uint16_t last) {
+  uint32_t range = __builtin_bswap32(((uint32_t)first << 16) | last);
+  tft_cmd(command, (const uint8_t *)&range, sizeof(range));
+}
+
+static void tft_row(unsigned left, unsigned y, const uint8_t *line, unsigned width) {
+#ifdef DISPLAY_CONTROLLER_NV3001B
+  tft_address(0x2a, left, left + width - 1);
+  tft_address(0x2b, y, y);
+#else
+  tft_address(0x2a, DISPLAY_COL_OFFSET + y, DISPLAY_COL_OFFSET + y);
+  tft_address(0x2b, DISPLAY_ROW_OFFSET + left, DISPLAY_ROW_OFFSET + left + width - 1);
+#endif
+  tft_cmd(0x2c, line, 2 * width);
+}
+
+void board_display_status(const uint8_t *columns) {
+  if (!display_present) {
+    return;
+  }
+  // Replace the bottom instruction row, keeping the model and transport.
+  enum { LEFT = (DISPLAY_WIDTH - DFU_STATUS_COLUMNS) / 2, TOP = DISPLAY_HEIGHT * 4 / 5 - 4 };
+  uint16_t row[DFU_STATUS_COLUMNS];
+  for (unsigned y = 0; y < 8; ++y) {
+    for (unsigned x = 0; x < DFU_STATUS_COLUMNS; ++x) {
+      row[x] = columns[x] & (1u << y) ? 0xffff : 0;
+    }
+    tft_row(LEFT, TOP + y, (const uint8_t *)row, DFU_STATUS_COLUMNS);
+  }
+}
+
+static void board_display_progress(unsigned percent) {
+#ifdef DISPLAY_AUTO_DETECT
+  if (!display_present) {
+    return;
+  }
+#endif
+  if (display_failed) {
+    return;
+  }
+  // Write just four scanlines below the existing instructions. The ST panels
+  // use portrait controller coordinates for a landscape display.
+  enum { LEFT = 10, WIDTH = DISPLAY_WIDTH - 2 * LEFT, TOP = DISPLAY_HEIGHT - 8 };
+  uint8_t line[2 * WIDTH];
+  memset(line, 0x18, sizeof(line));
+  memset(line, 0xff, 2 * (WIDTH * percent / 100));
+  for (unsigned y = TOP; y < TOP + 4; ++y) {
+    tft_row(LEFT, y, line, WIDTH);
+  }
+#ifdef DFU_WAIT_SCREEN
+  board_display_backlight(true);
+#endif
+}
+
 void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes) {
 #ifdef DISPLAY_CONTROLLER_NV3001B
   // The renderer emits one vertical line at a time, in landscape coordinates.
-  uint32_t xa32 = __builtin_bswap32(((uint32_t)y << 16) | y);
-  uint32_t ya32 = __builtin_bswap32(DISPLAY_HEIGHT - 1);
+  tft_address(0x2a, y, y);
+  tft_address(0x2b, 0, DISPLAY_HEIGHT - 1);
 #else
-  // column and row address set
-  uint32_t xa32 = DISPLAY_COL_OFFSET << 16 | DISPLAY_WIDTH;
-  xa32 = __builtin_bswap32(xa32);
-
+  tft_address(0x2a, DISPLAY_COL_OFFSET, DISPLAY_WIDTH);
   y += DISPLAY_ROW_OFFSET;
-  uint32_t ya32 = (y << 16) | (y + 1);
-  ya32 = __builtin_bswap32(ya32);
+  tft_address(0x2b, y, y + 1);
 #endif
-
-  tft_cmd(0x2A, (uint8_t*) &xa32, 4);
-  tft_cmd(0x2B, (uint8_t*) &ya32, 4);
 
   // command: memory write
   tft_cmd(0x2C, buf, nbytes);
 }
 #endif
 
+#endif
+
+#if defined(DFU_HAS_DISPLAY) && !defined(DISPLAY_CONTROLLER_SSD1681)
+void board_display_poll(void) {
+  static dfu_ui_state_t shown_state;
+  static unsigned shown;
+  static uint32_t updated;
+  const dfu_ui_state_t state = ui_state;
+  const uint32_t now = board_millis();
+  const bool changed = state != shown_state;
+  if (!changed && (state != DFU_UI_WRITE || write_percent == shown ||
+                   (write_percent != 100 && now - updated < 100))) {
+    return;
+  }
+
+  // Update the text at most once a second during a stream of writes.
+  static uint32_t text_updated;
+  if (changed || now - text_updated >= 1000) {
+    uint8_t columns[DFU_STATUS_COLUMNS];
+    status_columns(columns, state, now);
+    board_display_status(columns);
+    text_updated = now;
+    shown_state = state;
+  }
+  if (write_percent != shown || state == DFU_UI_ERASE) {
+    board_display_progress(write_percent);
+    shown = write_percent;
+  }
+  updated = now;
+}
 #endif
 
 //--------------------------------------------------------------------+
@@ -544,7 +818,7 @@ void led_pwm_duty_cycle(uint32_t led_index, uint16_t duty_cycle) {
   nrf_pwm_task_trigger(NRF_PWM0, NRF_PWM_TASK_SEQSTART0);
 }
 
-static uint32_t primary_cycle_length;
+static uint32_t primary_cycle_length = 300;
 #ifdef LED_SECONDARY_PIN
 static uint32_t secondary_cycle_length;
 #endif
@@ -558,12 +832,30 @@ void led_tick(void) {
     cycle = primary_cycle_length - cycle;
   }
   uint16_t duty_cycle = 0x4f * cycle / half_cycle;
+#if LEDS_NUMBER > 0
+  const dfu_ui_state_t state = ui_state;
+  if (state == DFU_UI_RESTART || state == DFU_UI_SAVED) {
+    duty_cycle = 0xff;
+  } else if (state >= DFU_UI_TIMEOUT && state <= DFU_UI_BLE_ERROR) {
+    // Groups of two flashes for timeouts, three for failed/interrupted updates.
+    const unsigned phase = (millis / 128) % 16;
+    const unsigned pulses = state == DFU_UI_TIMEOUT ? 2 : 3;
+    duty_cycle = phase < pulses * 2 && phase % 2 == 0 ? 0xff : 0;
+  } else if (write_pulse_ticks) {
+    // Full brightness for 60 ms, then a dark gap even on continuous writes.
+    duty_cycle = write_pulse_ticks > 60 ? 0xff : 0;
+    --write_pulse_ticks;
+  }
+#endif
   #if LED_STATE_ON == 1
   duty_cycle = 0xff - duty_cycle;
   #endif
   led_pwm_duty_cycle(LED_PRIMARY, duty_cycle);
 
   #ifdef LED_SECONDARY_PIN
+  if (!secondary_cycle_length) {
+    return;
+  }
   cycle = millis % secondary_cycle_length;
   half_cycle = secondary_cycle_length / 2;
   if (cycle > half_cycle) {
@@ -596,8 +888,8 @@ void led_state(uint32_t state) {
       break;
 
     case STATE_WRITING_STARTED:
+      // Keep the transport's idle rhythm between real write pulses.
       temp_color = 0xff0000;
-      primary_cycle_length = 100;
       break;
 
     case STATE_WRITING_FINISHED:
@@ -606,6 +898,7 @@ void led_state(uint32_t state) {
       break;
 
     case STATE_BLE_CONNECTED:
+      board_dfu_status(DFU_UI_CONNECTED);
       new_rgb_color = 0x0000ff;
       #ifdef LED_SECONDARY_PIN
       secondary_cycle_length = 3000;
@@ -615,6 +908,9 @@ void led_state(uint32_t state) {
       break;
 
     case STATE_BLE_DISCONNECTED:
+      if (ui_state == DFU_UI_CONNECTED || ui_state == DFU_UI_WRITE) {
+        board_dfu_status(ui_state == DFU_UI_WRITE ? DFU_UI_LINK_LOST : DFU_UI_IDLE);
+      }
       new_rgb_color = 0xff00ff;
       #ifdef LED_SECONDARY_PIN
       secondary_cycle_length = 300;
@@ -909,6 +1205,9 @@ static void tft_controller_init(void) {
     uint8_t args[2]; // SPIM EasyDMA reads command arguments from RAM.
     memcpy(args, init + i, count);
     tft_cmd(command, args, count);
+    if (display_failed) {
+      return;
+    }
     i += count;
   }
   tft_cmd(0x11, NULL, 0); // Sleep out
@@ -1030,6 +1329,9 @@ static void tft_controller_init(void) {
     uint8_t const narg = cmd_arg & ~ST_CMD_DELAY;
 
     tft_cmd(cmd, cmdinit_st7735 + count, narg);
+    if (display_failed) {
+      return;
+    }
     count += narg;
 
     if (has_delay) {
@@ -1077,6 +1379,9 @@ static void tft_controller_init(void) {
     uint8_t const narg = cmd_arg & ~ST_CMD_DELAY;
 
     tft_cmd(cmd, cmdinit_st7789 + count, narg);
+    if (display_failed) {
+      return;
+    }
     count += narg;
 
     if (has_delay) {

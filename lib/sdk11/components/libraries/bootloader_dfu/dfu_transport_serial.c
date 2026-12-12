@@ -195,9 +195,13 @@ static void data_queue_flush(void)
  * @param[in]   result  Operation result code. NRF_SUCCESS when a queued operation was successful.
  * @param[in]   p_data  Pointer to the data to which the operation is related.
  */
-static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t * p_data)
-{
-    APP_ERROR_CHECK(result);
+static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t *p_data) {
+  (void)packet;
+  (void)p_data;
+  APP_ERROR_CHECK(result);
+  // Readiness can follow a synchronous bank erase. Give the host a full
+  // packet deadline after that erase completes.
+  bootloader_dfu_activity_mark();
 }
 
 

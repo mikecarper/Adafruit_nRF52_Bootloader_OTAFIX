@@ -49,6 +49,8 @@ typedef enum
 
 /**@cond NO_DOXYGEN */
 static uint32_t                     m_data_received;                                /**< Amount of received data. */
+// Count completed stores separately from queued packets and the buffered first page.
+static uint32_t m_data_written;
 /**@endcond */
 
 /**@brief     Type definition of function used for preparing of the bank before receiving of a

@@ -154,13 +154,15 @@ main: b .
                 self.assertEqual(writes, [(0x4000051C, 4, 0xA8), (0xE000ED0C, 4, 0x05FA0004)])
                 self.assertEqual(struct.unpack("<I", machine.mem_read(0x4000051C, 4))[0], 0xA8)
 
-    def test_other_faults_halt_without_touching_retained_state_or_requesting_reset(self):
+    def test_other_faults_reset_without_touching_retained_state(self):
         for variant in self.images:
-            markers = (0, 0x57, 0x6A, 0x6B, 0xFF) if variant == "rak4631" else (0, 0xA8, 0x57, 0x6A, 0x6B, 0xFF)
+            markers = (0, 0x57, 0x6A, 0x6B, 0xB8, 0xBA, 0xBC, 0xBD, 0xFF)
+            if variant != "rak4631":
+                markers += (0xA8,)
             for magic in markers:
                 with self.subTest(variant=variant, magic=magic):
                     machine, writes = self.emulate(variant, magic)
-                    self.assertEqual(writes, [])
+                    self.assertEqual(writes, [(0xE000ED0C, 4, 0x05FA0004)])
                     self.assertEqual(struct.unpack("<I", machine.mem_read(0x4000051C, 4))[0], magic)
 
     def test_rak4631_fault_uses_one_ble_retry_then_usb_recovery(self):
@@ -176,7 +178,7 @@ main: b .
         for magic in (0, 0xAA, 0xAE, 0x57, 0x6A, 0x6B):
             with self.subTest(magic=magic):
                 machine, writes = self.emulate("rak4631", magic)
-                self.assertEqual(writes, [])
+                self.assertEqual(writes, [(0xE000ED0C, 4, 0x05FA0004)])
                 self.assertEqual(struct.unpack("<I", machine.mem_read(0x4000051C, 4))[0], magic)
 
     def test_shared_normal_reset_preserves_priority_group(self):

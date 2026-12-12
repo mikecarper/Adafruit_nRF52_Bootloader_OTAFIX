@@ -733,13 +733,17 @@ MOTA_COMPACT_SIZE_OPTIONS := -fno-schedule-insns -fno-schedule-insns2 -fno-code-
 ifneq ($(call mota_feature_flag,MOTA_RAK_SD_STORE),)
 CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS)
 endif
-ifeq ($(BOARD):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1:1:1)
+ifeq ($(filter lilygo_techo_lite muzi_base,$(BOARD)):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),$(BOARD):1:1)
 ifneq ($(SIGNED_FW),1)
 CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap -fno-caller-saves \
+  -fno-reorder-blocks -fno-if-conversion2 -flto-partition=1to1 \
   -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
+ifeq ($(BOARD):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1)
+CFLAGS += -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen
 endif
 endif
-ifeq ($(BOARD):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),heltec_t096:1:1:1)
+endif
+ifeq ($(filter heltec_t096 heltec_t114,$(BOARD)):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),$(BOARD):1:1:1)
 ifneq ($(SIGNED_FW),1)
 CFLAGS += -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
 endif
@@ -750,9 +754,8 @@ ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
 endif
 endif
-PACKED_IRQ_BOARDS = wiscore_rak4631_auto wiscore_rak4631_w25q16 wiscore_rak4631_board_rak15001_slot_c \
-  xiao_nrf52840_ble xiao_nrf52840_ble_sense lilygo_t_impulse_plus
-ifneq ($(filter $(BOARD),$(PACKED_IRQ_BOARDS)),)
+# Pack runtime interrupts with the USB and storage services they call.
+ifneq ($(call mota_feature_flag,MOTA_QSPI_FLASH)$(filter meshtracker_x1,$(BOARD)),)
 ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -includesrc/packed_runtime_irqs.h

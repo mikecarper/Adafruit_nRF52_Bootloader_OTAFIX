@@ -25,6 +25,17 @@ static unsigned erases, programs, invalidations, bootloader_writes, bootloader_v
 static bool live_app_fits = true;
 static bool app_valid = true;
 static bool serial_active, fault_on_program;
+static unsigned progress_calls, progress_written, progress_total;
+
+#include "dfu_status.h"
+static dfu_ui_state_t phase;
+void board_dfu_status(dfu_ui_state_t state) { phase = state; }
+void board_dfu_progress(uint32_t written, uint32_t total) {
+  assert(written && written <= total);
+  ++progress_calls;
+  progress_written = written;
+  progress_total = total;
+}
 
 static const void *flash_pointer(const void *ptr, size_t len) {
   uintptr_t address = (uintptr_t)ptr;
@@ -206,6 +217,7 @@ static void test_volume(void) {
     memcpy(&backup[i], sector, sizeof(backup[i]));
   }
   assert(state.numWritten == 0 && state.numBlocks == 0 && !state.aborted);
+  assert(progress_calls == 0);
   assert(erases == 0 && programs == 0 && invalidations == 0);
 
   // Prefill each free sector to catch short initializations.
@@ -227,11 +239,13 @@ static void test_volume(void) {
       assert(++retries <= 2);
     }
     assert(result == 512 && !state.aborted);
+    assert(progress_calls == i + 1 && progress_written == (i + 1) * 256 && progress_total == backup_blocks * 256);
     assert(memcmp(flash_image + backup[i].targetAddr, backup[i].data, 256) == 0);
   }
   assert(state.appValidated && state.numWritten == backup_blocks);
   assert(erases == 2 && programs == CODE_PAGE_SIZE / 256u + 1u && invalidations == 1);
   erases = programs = invalidations = 0;
+  progress_calls = 0;
   state = (WriteState){0};
 
   // A new application must still flash, including right after a cached echo.
@@ -264,6 +278,8 @@ static void test_volume(void) {
   assert(write_block(free_lba, (uint8_t *)&app, &state) == 0);
   assert(write_block(free_lba, (uint8_t *)&app, &state) == 512);
   assert(state.appValidated && !state.aborted && state.numWritten == 1);
+  assert(progress_calls == 1 && progress_written == 256 && progress_total == 256);
+  assert(phase == DFU_UI_VERIFY);
   assert(erases == 1 && programs == 1 && invalidations == 1);
   assert(memcmp(flash_image + app.targetAddr, app.data, 256) == 0);
   // Reads still return zero after a write. Matching retransmission is
@@ -282,6 +298,7 @@ static void test_volume(void) {
   assert(write_block(free_lba, (uint8_t*)&app, &state) == 0);
   assert(write_block(free_lba, (uint8_t*)&app, &state) == -1);
   assert(state.aborted && !state.appValidated && state.numWritten == 0);
+  assert(progress_calls == 1);
   fault_on_program = false;
 
   // Older, erased or unreasonable settings have a bounded full-region export.
@@ -328,12 +345,17 @@ static void test_bootloader_writes(void) {
   app_settings.bank_0_size = CODE_PAGE_SIZE;
   _Static_assert(BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52_EXTRAFS_START,
                  "UF2 bootloader writes must preserve the entire Companion ExtraFS");
+  progress_calls = 0;
   send_bootloader_block(&first, &state);
   assert(bootloader_writes == 1 && state.numWritten == 1);
   send_bootloader_block(&first, &state);
+  assert(progress_calls == 1 && progress_written == 256 && progress_total == 512);
+  assert(phase == DFU_UI_ERASE);
   assert(bootloader_writes == 1 && state.numWritten == 1);
   send_bootloader_block(&last, &state);
   assert(bootloader_validations == 1 && state.numWritten == 2 && !state.has_uicr);
+  assert(progress_calls == 2 && progress_written == 512 && progress_total == 512);
+  assert(phase == DFU_UI_VERIFY);
 
   // A different payload cannot reuse a block number, even without a BLMF CRC.
   state = (WriteState){0};

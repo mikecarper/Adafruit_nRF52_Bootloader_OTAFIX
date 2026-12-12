@@ -1,5 +1,36 @@
 # Adafruit nRF52 Bootloader Changelog
 
+## Unreleased
+
+- Show BLE connection, erase, write and verification stages on supported
+  displays. During longer writes, show average kB/s and estimated seconds
+  remaining. On T-Echo Lite, only the optional build with a trusted public
+  key and unsigned updates enabled limits e-paper to the transport label
+  and progress bar. It reports errors and restarts through the LED.
+- Keep the primary LED solid and show "VERIFIED - REBOOTING" during the
+  watchdog wait after saving an application. Other handoffs show "RESTARTING".
+- Report a timeout with two LED flashes per group and a failed or interrupted
+  transfer with three. Show the reason on the next recovery screen after a
+  software retry. A one-use RAM hint carries this across reset.
+- Pulse the primary status LED on firmware writes and show a progress bar
+  during UF2, serial and BLE updates on supported displays. TFT and OLED
+  screens update up to ten times per second, plus the final write. E-paper
+  updates at quarter marks when ready. The bar tracks transfer progress.
+- Continue USB and Bluetooth recovery without a display if an SPI transfer
+  times out. The next boot tries the display again.
+- Extend the 15-second BLE startup watchdog to all boards. Preserve any
+  application watchdog already running. A bootloader-started watchdog can
+  add up to 15 seconds before the application starts.
+- Resume SoftDevice updates from the saved staging address after a power
+  loss or a change in application base. Check the complete package before
+  installing the matching bootloader, including overlapping S140 upgrades.
+- Reset on bootloader HardFaults. If BLE startup fails before advertising,
+  try a valid application or its pending restore. With neither available,
+  probe for a USB host when permitted or retry BLE when USB is locked.
+- Restart stalled Legacy serial DFU transfers after 15 seconds without progress.
+  With USB still connected, the bootloader reopens the same USB mode for a fresh
+  upload. The deadline starts again after flash preparation finishes.
+
 ## OTAFIX 2.4.14
 
 See the [release notes](docs/release-2.4.14.md).

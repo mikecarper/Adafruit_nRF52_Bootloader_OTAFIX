@@ -69,6 +69,11 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
     switch (op_code)
     {
         case PSTORAGE_STORE_OP_CODE:
+            if (result == NRF_SUCCESS && data_len)
+            {
+                m_data_written += data_len;
+                board_dfu_progress(m_data_written, m_image_size);
+            }
             if ((m_dfu_state == DFU_STATE_RX_DATA_PKT) && (m_data_pkt_cb != NULL) &&
                 p_data != m_first_page)
             {
@@ -85,6 +90,7 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
                     dfu_page_erased[0] = 1;
                 }
 
+                m_data_written = 0;
                 m_functions.cleared();
                 m_dfu_state = DFU_STATE_RX_DATA_PKT;
                 // Secure DFU awaits its bank-open callback. Legacy already
@@ -120,6 +126,7 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
 {
     mp_storage_handle_active = &m_storage_handle_app;
 
+    board_dfu_status(DFU_UI_ERASE);
     m_dfu_state = DFU_STATE_PREPARING;
     dfu_base_address = m_storage_handle_app.block_id;
 
@@ -389,6 +396,7 @@ static uint32_t store_data(uint8_t *data, uint32_t length, uint32_t offset)
     }
 
     serial_dfu_write(DFU_BANK_0_REGION_START, offset, data, length);
+    pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, data, length);
     return NRF_SUCCESS;
 }
 
@@ -472,8 +480,6 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             // pstorage finishes. Legacy BLE identifies the last packet by pointer.
             err_code = store_data((uint8_t *)p_data, data_length, m_data_received);
             VERIFY_SUCCESS(err_code);
-            if (!is_ota() && m_data_pkt_cb != NULL)
-                m_data_pkt_cb(DATA_PACKET, NRF_SUCCESS, (uint8_t *)p_data);
 
             m_data_received += data_length;
 
@@ -579,6 +585,7 @@ uint32_t dfu_image_validate()
             }
             else
             {
+                board_dfu_status(DFU_UI_VERIFY);
                 m_dfu_state = DFU_STATE_VALIDATE;
 
                 bootloader_dfu_activity_mark();
@@ -598,15 +605,21 @@ uint32_t dfu_image_validate()
                 err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,
                                                  m_image_size,
                                                  &m_image_crc);
-                VERIFY_SUCCESS(err_code);
-
-                err_code = dfu_image_policy_validate(
-                    (uint8_t *)mp_storage_handle_active->block_id,
-                    m_image_size,
-                    &m_start_packet);
-                VERIFY_SUCCESS(err_code);
-
-                m_dfu_state = DFU_STATE_WAIT_4_ACTIVATE;
+                if (err_code == NRF_SUCCESS)
+                {
+                    err_code = dfu_image_policy_validate(
+                        (uint8_t *)mp_storage_handle_active->block_id,
+                        m_image_size,
+                        &m_start_packet);
+                }
+                if (err_code == NRF_SUCCESS)
+                {
+                    m_dfu_state = DFU_STATE_WAIT_4_ACTIVATE;
+                }
+                else
+                {
+                    board_dfu_status(DFU_UI_FAILED);
+                }
             }
             break;
 
@@ -655,240 +668,4 @@ void dfu_reset(void)
     update_status.restart_into_bootloader = (m_dfu_state == DFU_STATE_RX_DATA_PKT && m_data_received != m_image_size);
 
     bootloader_dfu_update_process(&update_status);
-}
-
-
-static uint32_t dfu_compare_block(uint32_t * ptr1, uint32_t * ptr2, uint32_t len)
-{
-    sd_mbr_command_t sd_mbr_cmd;
-
-    sd_mbr_cmd.command             = SD_MBR_COMMAND_COMPARE;
-    sd_mbr_cmd.params.compare.ptr1 = ptr1;
-    sd_mbr_cmd.params.compare.ptr2 = ptr2;
-    sd_mbr_cmd.params.compare.len  = len / sizeof(uint32_t);
-
-    return sd_mbr_command(&sd_mbr_cmd);
-}
-
-
-static uint32_t dfu_copy_sd(uint32_t * src, uint32_t * dst, uint32_t len)
-{
-    sd_mbr_command_t sd_mbr_cmd;
-
-    sd_mbr_cmd.command            = SD_MBR_COMMAND_COPY_SD;
-    sd_mbr_cmd.params.copy_sd.src = src;
-    sd_mbr_cmd.params.copy_sd.dst = dst;
-    sd_mbr_cmd.params.copy_sd.len = len / sizeof(uint32_t);
-
-    return sd_mbr_command(&sd_mbr_cmd);
-}
-
-
-static uint32_t dfu_sd_img_block_swap(uint32_t * src,
-                                      uint32_t * dst,
-                                      uint32_t len,
-                                      uint32_t block_size)
-{
-    // It is neccesarry to swap the new SoftDevice in 3 rounds to ensure correct copy of data
-    // and verification of data in case power reset occurs during write to flash.
-    // To ensure the robustness of swapping the images are compared backwards till start of
-    // image swap. If the back is identical everything is swapped.
-    uint32_t err_code = dfu_compare_block(src, dst, len);
-    if (err_code == NRF_SUCCESS)
-    {
-        return err_code;
-    }
-
-    if ((uint32_t)dst > SOFTDEVICE_REGION_START)
-    {
-        err_code = dfu_sd_img_block_swap((uint32_t *)((uint32_t)src - block_size),
-                                         (uint32_t *)((uint32_t)dst - block_size),
-                                         block_size,
-                                         block_size);
-        VERIFY_SUCCESS(err_code);
-    }
-
-    err_code = dfu_copy_sd(src, dst, len);
-    VERIFY_SUCCESS(err_code);
-
-    return dfu_compare_block(src, dst, len);
-}
-
-
-uint32_t dfu_sd_image_swap(void)
-{
-    bootloader_settings_t boot_settings;
-
-    bootloader_settings_get(&boot_settings);
-
-    if (boot_settings.sd_image_size == 0)
-    {
-        return NRF_SUCCESS;
-    }
-
-    if ((SOFTDEVICE_REGION_START + boot_settings.sd_image_size) > boot_settings.sd_image_start)
-    {
-        uint32_t err_code;
-        uint32_t sd_start        = SOFTDEVICE_REGION_START;
-        uint32_t block_size      = (boot_settings.sd_image_start - sd_start) / 2;
-
-        /* ##### FIX START ##### */
-        block_size &= ~(uint32_t)(CODE_PAGE_SIZE - 1);
-        /* ##### FIX END ##### */
-
-        uint32_t image_end       = boot_settings.sd_image_start + boot_settings.sd_image_size;
-
-        uint32_t img_block_start = boot_settings.sd_image_start + 2 * block_size;
-        uint32_t sd_block_start  = sd_start + 2 * block_size;
-
-        if (SD_SIZE_GET(MBR_SIZE) < boot_settings.sd_image_size)
-        {
-            // This will clear a page thus ensuring the old image is invalidated before swapping.
-            err_code = dfu_copy_sd((uint32_t *)(sd_start + block_size),
-                                   (uint32_t *)(sd_start + block_size),
-                                   sizeof(uint32_t));
-            VERIFY_SUCCESS(err_code);
-
-            err_code = dfu_copy_sd((uint32_t *)sd_start, (uint32_t *)sd_start, sizeof(uint32_t));
-            VERIFY_SUCCESS(err_code);
-        }
-
-        return dfu_sd_img_block_swap((uint32_t *)img_block_start,
-                                     (uint32_t *)sd_block_start,
-                                     image_end - img_block_start,
-                                     block_size);
-    }
-    else
-    {
-        if (boot_settings.sd_image_size != 0)
-        {
-            return dfu_copy_sd((uint32_t *)boot_settings.sd_image_start,
-                               (uint32_t *)SOFTDEVICE_REGION_START,
-                               boot_settings.sd_image_size);
-        }
-    }
-
-    return NRF_SUCCESS;
-}
-
-
-uint32_t dfu_bl_image_swap(void)
-{
-    bootloader_settings_t bootloader_settings;
-    sd_mbr_command_t      sd_mbr_cmd;
-
-    bootloader_settings_get(&bootloader_settings);
-
-    if (bootloader_settings.bl_image_size != 0)
-    {
-        uint32_t bl_image_start = (bootloader_settings.sd_image_size == 0) ?
-                                  DFU_BANK_0_REGION_START :
-                                  bootloader_settings.sd_image_start +
-                                  bootloader_settings.sd_image_size;
-
-        sd_mbr_cmd.command               = SD_MBR_COMMAND_COPY_BL;
-        sd_mbr_cmd.params.copy_bl.bl_src = (uint32_t *)(bl_image_start);
-        sd_mbr_cmd.params.copy_bl.bl_len = bootloader_settings.bl_image_size / sizeof(uint32_t);
-
-        return sd_mbr_command(&sd_mbr_cmd);
-    }
-    return NRF_SUCCESS;
-}
-
-uint32_t dfu_bl_image_validate(void)
-{
-    bootloader_settings_t bootloader_settings;
-
-    sd_mbr_command_t      sd_mbr_cmd_1;
-    sd_mbr_command_t      sd_mbr_cmd_2;
-
-    bootloader_settings_get(&bootloader_settings);
-
-    if (bootloader_settings.bl_image_size != 0)
-    {
-		/*
-		 * The problem with updating the bootloader from a dual to single bank bootloader is that the new
-		 * bootloader expects the firmware image to be at the start of BANK 0, while it's actually loaded
-		 * to BANK1 by the old bootloader. After the update the new single bank bootloader verifies that
-		 * the image was correctly written to flash by comparing itself with the firmware image that it
-		 * expects to be located in BANK0. Since the actual firmware image is in BANK 1 this check will
-		 * fail and the new bootloader updates itself with whatever data located in BANK0 using the MBR.
-
-		 * The fix is to modify the dfu_bl_image_validate() function in dfu_single_bank.c run verification
-		 * on both addresses (BANK0 and BANK1)
-		*/
-        uint32_t bl_image_start_1 = (bootloader_settings.sd_image_size == 0) ?
-                                  DFU_BANK_0_REGION_START :
-                                  bootloader_settings.sd_image_start +
-                                  bootloader_settings.sd_image_size;
-
-        sd_mbr_cmd_1.command             = SD_MBR_COMMAND_COMPARE;
-        sd_mbr_cmd_1.params.compare.ptr1 = (uint32_t *)BOOTLOADER_REGION_START;
-        sd_mbr_cmd_1.params.compare.ptr2 = (uint32_t *)(bl_image_start_1);
-        sd_mbr_cmd_1.params.compare.len  = bootloader_settings.bl_image_size / sizeof(uint32_t);
-
-        uint32_t err_code = sd_mbr_command(&sd_mbr_cmd_1);
-        if (err_code == NRF_SUCCESS) {
-          return NRF_SUCCESS;
-        }
-
-        uint32_t bl_image_start_2 = (bootloader_settings.sd_image_size == 0) ?
-                                  DFU_BANK_1_REGION_START :
-                                  bootloader_settings.sd_image_start +
-                                  bootloader_settings.sd_image_size;
-
-        sd_mbr_cmd_2.command             = SD_MBR_COMMAND_COMPARE;
-        sd_mbr_cmd_2.params.compare.ptr1 = (uint32_t *)BOOTLOADER_REGION_START;
-        sd_mbr_cmd_2.params.compare.ptr2 = (uint32_t *)(bl_image_start_2);
-        sd_mbr_cmd_2.params.compare.len  = bootloader_settings.bl_image_size / sizeof(uint32_t);
-
-        return sd_mbr_command(&sd_mbr_cmd_2);
-    }
-    return NRF_SUCCESS;
-}
-
-
-uint32_t dfu_sd_image_validate(void)
-{
-    bootloader_settings_t bootloader_settings;
-    sd_mbr_command_t      sd_mbr_cmd;
-
-    bootloader_settings_get(&bootloader_settings);
-
-    if (bootloader_settings.sd_image_size == 0)
-    {
-        return NRF_SUCCESS;
-    }
-
-    if ((SOFTDEVICE_REGION_START + bootloader_settings.sd_image_size) > bootloader_settings.sd_image_start)
-    {
-        uint32_t sd_start        = SOFTDEVICE_REGION_START;
-        uint32_t block_size      = (bootloader_settings.sd_image_start - sd_start) / 2;
-        uint32_t image_end       = bootloader_settings.sd_image_start +
-                                   bootloader_settings.sd_image_size;
-
-        /* ##### FIX START ##### */
-        block_size &= ~(uint32_t)(CODE_PAGE_SIZE - 1);
-        /* ##### FIX END ##### */
-
-        uint32_t img_block_start = bootloader_settings.sd_image_start + 2 * block_size;
-        uint32_t sd_block_start  = sd_start + 2 * block_size;
-
-        if (SD_SIZE_GET(MBR_SIZE) < bootloader_settings.sd_image_size)
-        {
-            return NRF_ERROR_NULL;
-        }
-
-        return dfu_sd_img_block_swap((uint32_t *)img_block_start,
-                                     (uint32_t *)sd_block_start,
-                                     image_end - img_block_start,
-                                     block_size);
-    }
-
-    sd_mbr_cmd.command             = SD_MBR_COMMAND_COMPARE;
-    sd_mbr_cmd.params.compare.ptr1 = (uint32_t *)SOFTDEVICE_REGION_START;
-    sd_mbr_cmd.params.compare.ptr2 = (uint32_t *)bootloader_settings.sd_image_start;
-    sd_mbr_cmd.params.compare.len  = bootloader_settings.sd_image_size / sizeof(uint32_t);
-
-    return sd_mbr_command(&sd_mbr_cmd);
 }

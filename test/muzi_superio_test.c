@@ -48,6 +48,16 @@ static bool oled_twim_transfer(uint8_t *data, unsigned len, bool read) {
   return true;
 }
 
+static bool oled_status(unsigned row, const uint8_t *columns) {
+  assert(enabled && row == 9 && columns[0] == 0x81);
+  return !fail_data;
+}
+
+static bool oled_progress(unsigned row, unsigned percent) {
+  assert(enabled && row == 10 && percent == 50);
+  return !fail_data;
+}
+
 #include "boards/muzi_base/superio_oled.c"
 
 int main(void) {
@@ -82,6 +92,9 @@ int main(void) {
         assert(pixels[y][x] == (label ? dfu_wait_labels[1][x - 43] : 0));
       }
     }
+    board_display_status((const uint8_t[]){0x81});
+    board_display_progress(50);
+    assert(enabled && present);
     if (active) {
       fail_data = true;
       screen_draw_drag();

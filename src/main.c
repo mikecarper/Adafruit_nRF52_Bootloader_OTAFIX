@@ -157,21 +157,67 @@ bool is_ota(void) {
 static bool copy_needs_recovery;
 static void __attribute__((noinline)) check_dfu_mode(void);
 
+static void ble_watchdog_arm(bool valid_app) {
+  const uint32_t magic = NRF_POWER->GPREGRET;
+  if (magic != 0 && !dfu_ble_recovery_magic(magic)) {
+    // A pending mOTA handoff owns the retained register.
+    return;
+  }
+
+  const bool start = !NRF_WDT->RUNSTATUS;
+  uint32_t session = dfu_ble_recovery_reset_magic(magic);
 #if defined(MOTA_RAK_SD_STORE)
+  (void)valid_app;
+  const uint32_t phase = magic & ~DFU_MAGIC_OTA_WDT;
+  if (phase == DFU_MAGIC_OTA_USB || phase == DFU_MAGIC_OTA_RETRY) {
+    session = DFU_MAGIC_OTA_RETRY | (magic & DFU_MAGIC_OTA_WDT);
+  }
+#else
+  if (valid_app && !start && !(session & DFU_MAGIC_OTA_WDT)) {
+    session = 0;
+  }
+#endif
+  if (start) {
+    session |= DFU_MAGIC_OTA_WDT;
+  }
+  // Record the fallback before the first operation that can stall. Keep
+  // feeding an inherited watchdog on its original channels and deadline.
+  NRF_POWER->GPREGRET = dfu_ble_start_marker(session);
+  if (start) {
+    otafix_watchdog_start(15u * 32768u);
+  } else {
+    otafix_watchdog_feed();
+  }
+}
+
 static void ble_watchdog_release(uint32_t next_entry) {
-  uint32_t const magic = NRF_POWER->GPREGRET;
-  if (dfu_ble_recovery_magic(magic)) {
+  const uint32_t magic = NRF_POWER->GPREGRET;
+  if (dfu_ble_recovery_magic(magic) || dfu_ble_start_interrupted(magic)) {
     NRF_POWER->GPREGRET = next_entry;
     if ((magic & DFU_MAGIC_OTA_WDT) && NRF_WDT->RUNSTATUS) {
       // A software reset would pass our watchdog into older applications.
-      // Let the watchdog reset clear it before handing off.
+      // Let the watchdog reset clear it before handing off. SysTick can
+      // keep the indicator visible, but nothing here feeds the watchdog.
+      board_dfu_status(bootloader_dfu_app_update_complete() ? DFU_UI_SAVED : DFU_UI_RESTART);
       for (;;) {
+#ifdef DFU_HAS_DISPLAY
+        board_display_poll();
+#endif
         __WFE();
       }
     }
   }
 }
-#endif
+
+// Only a bootloader-owned watchdog needs the live display during handoff.
+// All software resets still release peripherals before restarting.
+static void reboot_after_dfu(uint32_t entry) {
+  ble_watchdog_release(entry);
+  board_teardown();
+  NRF_POWER->GPREGRET = entry;
+  otafix_system_reset();
+}
+
 static uint32_t __attribute__((noinline)) ble_stack_init(void);
 
 // The SoftDevice must only be initialized if a chip reset has occurred.
@@ -179,17 +225,31 @@ static uint32_t __attribute__((noinline)) ble_stack_init(void);
 static void mbr_init_sd(void) {
   PRINTF("SD_MBR_COMMAND_INIT_SD\r\n");
   sd_mbr_command_t com = {.command = SD_MBR_COMMAND_INIT_SD};
-  sd_mbr_command(&com);
+  APP_ERROR_CHECK(sd_mbr_command(&com));
 }
 
 // Disable the SoftDevice if it is enabled.
 static void disable_softdevice(void) {
+  if (!is_sd_existed()) {
+    return;
+  }
   uint8_t sd_enabled = 0;
   sd_softdevice_is_enabled(&sd_enabled);
   if (sd_enabled == 1) {
     sd_softdevice_disable();
   }
 }
+
+#ifdef NRF_USBD
+static void serial_dfu_retry(uint8_t requested_entry) {
+  if (!_ota_dfu && NRF_POWER->GPREGRET == 0 &&
+      (NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk)) {
+    // Keep the same CDC identity so the host can find the port again.
+    NRF_POWER->GPREGRET =
+      requested_entry == DFU_MAGIC_SERIAL_ONLY_RESET ? DFU_MAGIC_SERIAL_ONLY_RESET : DFU_MAGIC_UF2_RESET;
+  }
+}
+#endif
 
 //--------------------------------------------------------------------+
 //
@@ -223,9 +283,7 @@ int main(void) {
 
   // When updating SoftDevice, bootloader will reset before swapping SD
   if (bootloader_dfu_sd_in_progress()) {
-#if defined(MOTA_RAK_SD_STORE)
     ble_watchdog_release(0);
-#endif
     led_state(STATE_WRITING_STARTED);
 
     if (bootloader_dfu_sd_update_continue() == NRF_SUCCESS &&
@@ -265,6 +323,11 @@ int main(void) {
   // Check if we must reenter the bootloader after reset, instead of
   // launching the user application
   bool bootloader_must_be_reentered = bootloader_must_reset_to_self();
+#ifdef NRF_USBD
+  if (bootloader_must_be_reentered) {
+    serial_dfu_retry(requested_entry);
+  }
+#endif
 
   // Every completed application update must reboot through reset so the app
   // starts with clean USB, SoftDevice, radio, and peripheral state. This is
@@ -273,9 +336,6 @@ int main(void) {
   // recovery path below.
   bool const reset_after_app_update = bootloader_dfu_app_update_complete();
 
-  // Reset peripherals
-  board_teardown();
-
 #ifdef MOTA_DUAL_BOOT_ENABLED
   uint8_t selected_slot = bootloader_dfu_requested_slot();
   if (selected_slot) {
@@ -283,23 +343,16 @@ int main(void) {
     // still owns a peripheral during slot preparation and installation.
     uint32_t entry = DFU_MAGIC_SLOT_A + selected_slot - 1u;
     *dbl_reset_mem = 0;
-#if defined(MOTA_RAK_SD_STORE)
-    ble_watchdog_release(entry);
-#endif
-    NRF_POWER->GPREGRET = entry;
-    otafix_system_reset();
+    reboot_after_dfu(entry);
   }
 #endif
   if (bootloader_dfu_idle_reset_requested()) {
-    (*dbl_reset_mem) = 0;
+    *dbl_reset_mem = 0;
     if (bootloader_app_is_valid()) {
-#if defined(MOTA_RAK_SD_STORE)
-      ble_watchdog_release(DFU_MAGIC_IDLE_APP);
-#endif
-      NRF_POWER->GPREGRET = DFU_MAGIC_IDLE_APP;
-    } else {
-      NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
+      reboot_after_dfu(DFU_MAGIC_IDLE_APP);
     }
+    board_teardown();
+    NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
     otafix_system_reset();
   }
 
@@ -308,12 +361,10 @@ int main(void) {
 #if defined(MOTA_HAS_RESTORE_RECORD)
     if (!ota_rollback_cancel()) entry = DFU_MAGIC_OTA_RESET;
 #endif
-#if defined(MOTA_RAK_SD_STORE)
-    ble_watchdog_release(entry);
-#endif
-    NRF_POWER->GPREGRET = entry;
-    otafix_system_reset();
+    reboot_after_dfu(entry);
   }
+
+  board_teardown();
 
   // MeshCore OTA: if a verified+approved .mota was staged for this firmware, apply it in place now
   // (SoftDevice is off here; safe to rewrite the single app slot). On success, reset to boot the new
@@ -345,14 +396,7 @@ int main(void) {
     // clear in case we kept DFU_DBL_RESET_APP there
     (*dbl_reset_mem) = 0;
 
-#if defined(MOTA_RAK_SD_STORE)
     ble_watchdog_release(0);
-#else
-    // A finished recovery must not request DFU again after the app starts.
-    if (NRF_POWER->GPREGRET == DFU_MAGIC_OTA_RESET) {
-      NRF_POWER->GPREGRET = 0;
-    }
-#endif
 
     // start application
     PRINTF("Starting app...\r\n");
@@ -365,15 +409,11 @@ int main(void) {
   // to allow completion of FLASHING, otherwise, default to normal reset
 #if defined(NRF_USBD)
   if (bootloader_must_be_reentered && _ota_was_connected) {
-    uint32_t entry = DFU_MAGIC_OTA_RESUME;
-#if defined(MOTA_RAK_SD_STORE)
-    entry |= NRF_POWER->GPREGRET & DFU_MAGIC_OTA_WDT;
-#endif
-    NRF_POWER->GPREGRET = entry;
+    NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESUME | dfu_ble_watchdog_bit(NRF_POWER->GPREGRET);
   }
-#elif !defined(MOTA_RAK_SD_STORE)
+#else
   if (_ota_was_connected) {
-    NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
+    NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
   }
 #endif
 
@@ -383,29 +423,48 @@ int main(void) {
 static void check_dfu_mode(void) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
   bool const valid_app = !copy_needs_recovery && bootloader_app_is_valid();
+  if (dfu_ble_start_interrupted(gpregret)) {
+    // A stack fault, startup error or watchdog reset occurred before advertising.
+    // Consume the hint before looking for an already approved app restore.
+    NRF_POWER->GPREGRET = 0;
+    bool fallback       = valid_app;
+#if defined(MOTA_HAS_RESTORE_RECORD)
+    fallback |= !copy_needs_recovery && ota_rollback_pending();
+#endif
+    if (fallback) {
+      *dbl_reset_mem = 0;
+      NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET | (gpregret & DFU_MAGIC_OTA_WDT);
+      ble_watchdog_release(valid_app ? DFU_MAGIC_IDLE_APP : 0);
+      NRF_POWER->GPREGRET = 0;
+      return;
+    }
+    board_dfu_status(DFU_UI_BLE_ERROR);
+    // Route through the normal lock check. An unlocked device can probe
+    // for a host. Locked devices retry BLE without enabling USB.
+    NRFX_DELAY_MS(1000);
+    gpregret = DFU_MAGIC_OTA_USB | (gpregret & DFU_MAGIC_OTA_WDT);
+    NRF_POWER->GPREGRET = gpregret;
+  }
   if (gpregret == DFU_MAGIC_IDLE_APP) {
     NRF_POWER->GPREGRET = gpregret = 0;
     if (valid_app) return;
   }
 
-  // Start Bootloader in BLE OTA mode
-#if defined(MOTA_RAK_SD_STORE)
-  // main() has already converted any legacy direct jump to a hardware reset.
-  uint32_t const ble_mode = gpregret & ~DFU_MAGIC_OTA_WDT;
-  bool const ble_usb = ble_mode == DFU_MAGIC_OTA_USB;
-  bool const ble_reconnecting = ble_mode == DFU_MAGIC_OTA_RESUME;
-  _ota_dfu = (ble_mode & ~1u) == DFU_MAGIC_OTA_RESET || ble_reconnecting;
-#else
-#ifdef NRF_USBD
-  bool const ble_usb = gpregret == DFU_MAGIC_OTA_USB;
-  bool const ble_reconnecting = gpregret == DFU_MAGIC_OTA_RESUME;
-#else
-  bool const ble_usb = false;
-  bool const ble_reconnecting = false;
+#if !defined(MOTA_RAK_SD_STORE)
+  // A reset during idle advertising should still return to a valid app.
+  // Explicit reconnect and USB handoff requests take precedence.
+  if (valid_app && gpregret == (DFU_MAGIC_OTA_RESET | DFU_MAGIC_OTA_WDT)) {
+    ble_watchdog_release(0);
+    gpregret = 0;
+  }
 #endif
-  _sd_inited = gpregret == DFU_MAGIC_OTA_APPJUM;
-  _ota_dfu = (gpregret == DFU_MAGIC_OTA_APPJUM) || (gpregret == DFU_MAGIC_OTA_RESET) || ble_reconnecting;
-#endif
+
+  // main() has already converted direct application jumps into a reset.
+  const uint32_t ble_mode         = gpregret & ~DFU_MAGIC_OTA_WDT;
+  const bool     ble_usb          = ble_mode == DFU_MAGIC_OTA_USB;
+  const bool     ble_reconnecting = ble_mode == DFU_MAGIC_OTA_RESUME;
+  const bool     explicit_ble     = (ble_mode & ~1u) == DFU_MAGIC_OTA_RESET || ble_reconnecting;
+  _ota_dfu = explicit_ble;
 
   // Serial only mode
   bool const serial_only_dfu = (gpregret == DFU_MAGIC_SERIAL_ONLY_RESET);
@@ -420,11 +479,7 @@ static void check_dfu_mode(void) {
                    (((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin);
 
   // Clear GPREGRET if it is our values
-  if ((dfu_start || gpregret == DFU_MAGIC_SKIP)
-#if defined(MOTA_RAK_SD_STORE)
-      && !dfu_ble_recovery_magic(gpregret)
-#endif
-  ) {
+  if ((dfu_start || gpregret == DFU_MAGIC_SKIP) && !dfu_ble_recovery_magic(gpregret)) {
     NRF_POWER->GPREGRET = 0;
   }
 
@@ -528,7 +583,12 @@ static void check_dfu_mode(void) {
     /* Even DFU is not active, we still force an 1000 ms dfu serial mode when startup
      * to support auto programming from Arduino IDE
      * Note: Double Reset WONT work with nrf52832 since all its SRAM got cleared with GPIO reset. */
-    if (!wired_locked) bootloader_dfu_start(false, DFU_SERIAL_STARTUP_INTERVAL, false);
+    if (!wired_locked) {
+      bootloader_dfu_start(false, DFU_SERIAL_STARTUP_INTERVAL, false);
+      if (bootloader_must_reset_to_self()) {
+        return;
+      }
+    }
 #else
     // Note: RESETREAS is not clear by bootloader, it should be cleared by application upon init()
     if (reason_reset_pin) {
@@ -566,8 +626,7 @@ static void check_dfu_mode(void) {
   // serviced USB probe rather than a one-shot cold VBUS sample, then fall back
   // to BLE when no host arrives. Explicit application transport requests win.
   dfu_single_button_route_t const button_route = dfu_entry_single_button_route(
-    gpregret == DFU_MAGIC_OTA_APPJUM || gpregret == DFU_MAGIC_OTA_RESET || ble_reconnecting,
-    serial_only_dfu || uf2_dfu, double_reset, dfu_button_pressed);
+    explicit_ble, serial_only_dfu || uf2_dfu, double_reset, dfu_button_pressed);
   bool const single_button_probe = button_route == DFU_SINGLE_BUTTON_USB_PROBE;
   if (button_route == DFU_SINGLE_BUTTON_USB_PROBE) {
     _ota_dfu = false;
@@ -612,32 +671,19 @@ static void check_dfu_mode(void) {
     }
 
     if (_ota_dfu) {
-      #ifdef DFU_HAS_DISPLAY
-        if (board_display_init()) screen_draw_ble();
-      #endif
-      led_state(STATE_BLE_DISCONNECTED);
-#if defined(MOTA_RAK_SD_STORE)
-      // Keep the retry state and watchdog ownership across software resets.
-      if (ble_usb) {
-        NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RETRY | (gpregret & DFU_MAGIC_OTA_WDT);
-      } else if (ble_reconnecting) {
-        NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET | (gpregret & DFU_MAGIC_OTA_WDT);
-      } else if (!dfu_ble_recovery_magic(gpregret)) {
-        NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
-      }
-      if (!NRF_WDT->RUNSTATUS) {
-        NRF_POWER->GPREGRET |= DFU_MAGIC_OTA_WDT;
-        otafix_watchdog_start(15u * 32768u);
-      }
-#else
-      // Preserve BLE recovery through pin/watchdog resets while no app exists.
-      if (!valid_app && NRF_POWER->GPREGRET == 0) {
-        NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
+      ble_watchdog_arm(valid_app);
+#ifdef DFU_HAS_DISPLAY
+      if (board_display_init()) {
+        screen_draw_ble();
       }
 #endif
+      led_state(STATE_BLE_DISCONNECTED);
 #ifdef NRF_USBD
       if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app, ble_reconnecting);
 #endif
+      if (!is_sd_existed()) {
+        otafix_system_reset();
+      }
       if (!_sd_inited) mbr_init_sd();
       _sd_inited = true;
       ble_stack_init();
@@ -647,23 +693,25 @@ static void check_dfu_mode(void) {
     }
 
     // Initiate an update of the firmware.
+    uint32_t result;
     if (!wired_locked && (app_single_tap || uf2_dfu || serial_only_dfu) && !single_button_probe && !ble_usb) {
       // Explicit 0x4E/0x57 entry gets the complete host-enumeration window;
       // MakeCode-style single-tap entry intentionally remains brief.
       uint32_t const timeout_ms = dfu_buttonless_timeout_ms(serial_only_dfu, uf2_dfu);
-      bootloader_dfu_start(_ota_dfu, timeout_ms, true);
+      result = bootloader_dfu_start(_ota_dfu, timeout_ms, true);
     } else {
       // USB probes already waited for a host. If VBUS is then removed, an idle
       // session can exit so the next boot can offer Bluetooth recovery.
-      bootloader_dfu_start(_ota_dfu, 0, probe_usb);
+      result = bootloader_dfu_start(_ota_dfu, 0, probe_usb);
     }
 
     if (_ota_dfu) {
+      if (result != NRF_SUCCESS) {
+        otafix_system_reset();
+      }
       disable_softdevice();
-      usb_teardown(); // allow booting to app after ota even if usb is connected
-    } else {
-      usb_teardown();
     }
+    usb_teardown(); // allow booting to app after OTA even if USB is connected
   }
 }
 
@@ -679,11 +727,7 @@ void dfu_poll_usb_hotplug(void) {
   // Start the normal bounded USB probe from a clean reset. Only a configured
   // host keeps USB recovery active. Power alone falls back to BLE.
   disable_softdevice();
-#if defined(MOTA_RAK_SD_STORE)
-  NRF_POWER->GPREGRET = DFU_MAGIC_OTA_USB | (NRF_POWER->GPREGRET & DFU_MAGIC_OTA_WDT);
-#else
-  NRF_POWER->GPREGRET = DFU_MAGIC_OTA_USB;
-#endif
+  NRF_POWER->GPREGRET = DFU_MAGIC_OTA_USB | dfu_ble_watchdog_bit(NRF_POWER->GPREGRET);
   otafix_system_reset();
 }
 #endif
@@ -692,7 +736,7 @@ void dfu_poll_usb_hotplug(void) {
 // "Master Boot Record and SoftDevice initializaton procedure"
 static uint32_t ble_stack_init(void) {
   // Forward vector table to bootloader address so that we can handle BLE events
-  sd_softdevice_vector_table_base_set(BOOTLOADER_REGION_START);
+  APP_ERROR_CHECK(sd_softdevice_vector_table_base_set(BOOTLOADER_REGION_START));
 
   // Enable Softdevice, Use Internal OSC to compatible with all boards
   nrf_clock_lf_cfg_t clock_cfg = {
@@ -702,11 +746,11 @@ static uint32_t ble_stack_init(void) {
       .accuracy     = NRF_CLOCK_LF_ACCURACY_250_PPM
   };
   #ifdef ANT_LICENSE_KEY
-    sd_softdevice_enable(&clock_cfg, app_error_fault_handler, ANT_LICENSE_KEY);
+    APP_ERROR_CHECK(sd_softdevice_enable(&clock_cfg, app_error_fault_handler, ANT_LICENSE_KEY));
   #else
-    sd_softdevice_enable(&clock_cfg, app_error_fault_handler);
+    APP_ERROR_CHECK(sd_softdevice_enable(&clock_cfg, app_error_fault_handler));
   #endif
-  sd_nvic_EnableIRQ(SD_EVT_IRQn);
+  APP_ERROR_CHECK(sd_nvic_EnableIRQ(SD_EVT_IRQn));
 
   /*------------- Configure BLE params  -------------*/
   extern uint32_t __data_start__[]; // defined in linker
@@ -729,45 +773,41 @@ static uint32_t ble_stack_init(void) {
   blecfg.gap_cfg.role_count_cfg.periph_role_count = 1;
   blecfg.gap_cfg.role_count_cfg.central_role_count = 0;
   blecfg.gap_cfg.role_count_cfg.central_sec_count = 0;
-  sd_ble_cfg_set(BLE_GAP_CFG_ROLE_COUNT, &blecfg, ram_start);
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_GAP_CFG_ROLE_COUNT, &blecfg, ram_start));
 
   // NRF_DFU_BLE_REQUIRES_BONDS
   varclr(&blecfg);
   blecfg.gatts_cfg.service_changed.service_changed = 1;
-  sd_ble_cfg_set(BLE_GATTS_CFG_SERVICE_CHANGED, &blecfg, ram_start);
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_GATTS_CFG_SERVICE_CHANGED, &blecfg, ram_start));
 
   // ATT MTU
   varclr(&blecfg);
   blecfg.conn_cfg.conn_cfg_tag = BLE_CONN_CFG_HIGH_BANDWIDTH;
   blecfg.conn_cfg.params.gatt_conn_cfg.att_mtu = BLEGATT_ATT_MTU_MAX;
-  sd_ble_cfg_set(BLE_CONN_CFG_GATT, &blecfg, ram_start);
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_CONN_CFG_GATT, &blecfg, ram_start));
 
   // Event Length + HVN queue + WRITE CMD queue setting affecting bandwidth
   varclr(&blecfg);
   blecfg.conn_cfg.conn_cfg_tag = BLE_CONN_CFG_HIGH_BANDWIDTH;
   blecfg.conn_cfg.params.gap_conn_cfg.conn_count = 1;
   blecfg.conn_cfg.params.gap_conn_cfg.event_length = BLEGAP_EVENT_LENGTH;
-  sd_ble_cfg_set(BLE_CONN_CFG_GAP, &blecfg, ram_start);
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_CONN_CFG_GAP, &blecfg, ram_start));
 
   // HVN queue size
   varclr(&blecfg);
   blecfg.conn_cfg.conn_cfg_tag = BLE_CONN_CFG_HIGH_BANDWIDTH;
   blecfg.conn_cfg.params.gatts_conn_cfg.hvn_tx_queue_size = BLEGATTS_HVN_QSIZE;
-  sd_ble_cfg_set(BLE_CONN_CFG_GATTS, &blecfg, ram_start);
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_CONN_CFG_GATTS, &blecfg, ram_start));
 
   // WRITE COMMAND queue size
   varclr(&blecfg);
   blecfg.conn_cfg.conn_cfg_tag = BLE_CONN_CFG_HIGH_BANDWIDTH;
   blecfg.conn_cfg.params.gattc_conn_cfg.write_cmd_tx_queue_size = BLEGATTC_WRCMD_QSIZE;
-  sd_ble_cfg_set(BLE_CONN_CFG_GATTC, &blecfg, ram_start);
+  APP_ERROR_CHECK(sd_ble_cfg_set(BLE_CONN_CFG_GATTC, &blecfg, ram_start));
 
   // Enable BLE stack.
   // Note: Interrupt state (enabled, forwarding) is not work properly if not enable ble
-#ifdef DUAL_BLE_DFU
   APP_ERROR_CHECK(sd_ble_enable(&ram_start));
-#else
-  sd_ble_enable(&ram_start);
-#endif
 
 #if BLEGATT_ATT_MTU_MAX > 23 || defined(GPIO_PA_PIN) || defined(GPIO_LNA_PIN)
   ble_opt_t  opt;
@@ -876,9 +916,6 @@ uint32_t proc_ble(void) {
         // Remember someone connected to BLE
         _ota_was_connected = true;
         led_state(STATE_BLE_CONNECTED);
-#ifdef DFU_WAIT_SCREEN
-        board_display_backlight(false);
-#endif
         break;
       }
 
@@ -888,9 +925,6 @@ uint32_t proc_ble(void) {
         usb_wait_ble_disconnected();
 #endif
         led_state(STATE_BLE_DISCONNECTED);
-#ifdef DFU_WAIT_SCREEN
-        board_display_backlight(true);
-#endif
         break;
 
       default:

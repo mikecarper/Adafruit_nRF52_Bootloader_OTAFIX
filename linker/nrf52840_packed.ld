@@ -21,6 +21,11 @@ SECTIONS {
   .ram_code : {
     __ram_code_start = .;
     *(.text.*)
+    /* Display glyphs and status labels are only used after unpacking. */
+    *(.rodata.font8* .rodata.dfu_wait_labels* .rodata.dfu_status_labels*)
+    /* GhostFAT metadata is copied out only after USB initialization. */
+    *(.rodata.BootBlock* .rodata.compactFiles* .rodata.infoUf2File* .rodata.indexFile*)
+    . = ALIGN(4);
     __ram_code_end = .;
   } > RAM_CODE
 }

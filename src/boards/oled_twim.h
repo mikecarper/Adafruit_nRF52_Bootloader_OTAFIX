@@ -46,6 +46,26 @@ static bool oled_twim_transfer(uint8_t *data, unsigned size, bool read) {
   return false;
 }
 
+static bool oled_status(unsigned page, const uint8_t *columns) {
+  uint8_t position[] = {0, 0xb0 + page, 4, 0x10, 0xaf};
+  uint8_t pixels[1 + DFU_STATUS_COLUMNS];
+  pixels[0] = 0x40;
+  memcpy(pixels + 1, columns, DFU_STATUS_COLUMNS);
+  return oled_twim_transfer(position, sizeof(position), false) &&
+         oled_twim_transfer(pixels, sizeof(pixels), false);
+}
+
+// Update one page below the label and wake a panel blanked on connection.
+static bool oled_progress(unsigned page, unsigned percent) {
+  uint8_t position[] = {0, 0xb0 + page, 14, 0x10, 0xaf};
+  uint8_t pixels[101];
+  pixels[0] = 0x40;
+  memset(pixels + 1, 0xff, percent);
+  memset(pixels + 1 + percent, 0x81, 100 - percent);
+  return oled_twim_transfer(position, sizeof(position), false) &&
+         oled_twim_transfer(pixels, sizeof(pixels), false);
+}
+
 static void oled_twim_release(void) {
   // TWIM0 shares registers with the application's SPIM0/TWIS0 drivers.
   nrf_twim_disable(OLED_BUS);

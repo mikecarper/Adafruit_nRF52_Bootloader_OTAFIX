@@ -65,11 +65,6 @@
 #define SD_MAGIC_NUMBER 0x51B1E5DB
 #endif
 
-static inline bool is_sd_existed(void)
-{
-  return *((uint32_t*)(SOFTDEVICE_INFO_STRUCT_ADDRESS+4)) == SD_MAGIC_NUMBER;
-}
-
 #define NRF_UICR_BOOT_START_ADDRESS         (NRF_UICR_BASE + 0x14)      /**< Register where the bootloader start address is stored in the UICR register. */
 #define NRF_UICR_MBR_PARAMS_PAGE_ADDRESS    (NRF_UICR_BASE + 0x18)      /**< Register where the mbr params page is stored in the UICR register. (Only in use in nRF52 MBR).*/
 
@@ -98,6 +93,15 @@ static inline bool is_sd_existed(void)
 #else
   #error No target defined
 #endif
+
+static inline bool is_sd_existed(void) {
+  const uint32_t size = SD_SIZE_GET(MBR_SIZE);
+  // A reset can leave the magic intact but the size word partially erased.
+  return *((uint32_t *)(SOFTDEVICE_INFO_STRUCT_ADDRESS + 4)) == SD_MAGIC_NUMBER &&
+         size > MBR_SIZE + SOFTDEVICE_INFO_STRUCT_OFFSET &&
+         size <= BOOTLOADER_REGION_START - DFU_APP_DATA_RESERVED - CODE_PAGE_SIZE &&
+         (size & (CODE_PAGE_SIZE - 1u)) == 0;
+}
 
 #define DFU_REGION_TOTAL_SIZE           (BOOTLOADER_REGION_START - CODE_REGION_1_START)                 /**< Total size of the region between SD and Bootloader. */
 

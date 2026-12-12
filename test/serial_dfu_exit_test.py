@@ -65,6 +65,7 @@ static bool tud_mounted(void) { return mounted; }
 static void tud_task(void) { ++now; }
 static void tud_cdc_write_flush(void) { assert(accepted_count >= 1); ++flushes; }
 static void hci_slip_process_pending_rx(void) {}
+static void bootloader_dfu_activity_mark(void) {}
 static void bootloader_dfu_restart(void) { ++restart_count; }
 static void (*scheduled[24])(void *, uint16_t);
 static bool flash_pending, slot_available;

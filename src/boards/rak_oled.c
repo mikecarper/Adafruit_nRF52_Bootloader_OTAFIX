@@ -59,6 +59,18 @@ void board_display_backlight(bool on) {
   if (present && !oled_twim_transfer(command, sizeof(command), false)) release_bus();
 }
 
+void board_display_status(const uint8_t *columns) {
+  if (present && !oled_status(4, columns)) {
+    release_bus();
+  }
+}
+
+void board_display_progress(unsigned percent) {
+  if (present && !oled_progress(5, percent)) {
+    release_bus();
+  }
+}
+
 static void draw_wait(bool ble) {
   if (!present) return;
   // Fill all 132 controller columns to clear an SH1106's hidden margins.

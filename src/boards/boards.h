@@ -28,6 +28,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "dfu_status.h"
 #include "nrf.h"
 #include "nrf_gpio.h"
 
@@ -121,12 +122,19 @@ bool is_ota(void);
 //--------------------------------------------------------------------+
 #if defined(DISPLAY_PIN_SCK) || defined(DFU_RAK_OLED) || defined(DFU_MUZI_SH1107)
 #define DFU_HAS_DISPLAY 1
+#if defined(DISPLAY_CONTROLLER_SSD1681) && defined(DUAL_BLE_DFU) && defined(DFU_VERIFY_SIGNATURES) && !defined(SIGNED_FW)
+// The optional mixed-signature e-paper build uses the LED for stage feedback.
+#define DFU_EPD_COMPACT 1
+#endif
 bool board_display_init(void);
 void board_display_teardown(void);
-#if defined(DISPLAY_PIN_SCK) && defined(DISPLAY_CONTROLLER_SSD1681)
-#define DFU_POLL_DISPLAY 1
+#ifndef DISPLAY_CONTROLLER_SSD1681
+void board_display_status(const uint8_t *columns);
+#endif
 void board_display_poll(void);
-#elif defined(DISPLAY_PIN_SCK)
+#if defined(DFU_RAK_OLED) || defined(DFU_MUZI_SH1107)
+void board_display_progress(unsigned percent);
+#elif !defined(DISPLAY_CONTROLLER_SSD1681)
 void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes);
 #endif
 void screen_draw_drag(void);

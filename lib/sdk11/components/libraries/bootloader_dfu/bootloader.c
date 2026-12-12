@@ -27,6 +27,7 @@
 #include "pstorage.h"
 #include "app_scheduler.h"
 #include "bootloader_settings_guard.h"
+#include "flash_nrf5x.h"
 
 #include <stddef.h>
 #include <string.h>
@@ -181,7 +182,7 @@ void bootloader_dfu_exit_if_idle(void) {
   }
 }
 
-static void bootloader_dfu_reset_if_quiet(void) {
+static void bootloader_dfu_reset_if_quiet(bootloader_status_t reason) {
   if (m_update_status != BOOTLOADER_UPDATING || pstorage_write_pending()) {
     return;
   }
@@ -192,7 +193,7 @@ static void bootloader_dfu_reset_if_quiet(void) {
 #endif
   // The protocol can retain a partially received object even when no flash
   // operation is active. An idle reset may discard that resumable state.
-  m_update_status = BOOTLOADER_IDLE_RESET;
+  m_update_status = reason;
 }
 
 /**@brief   Function for handling callbacks from pstorage module.
@@ -291,7 +292,7 @@ static void wait_for_events(void)
     // Exit startup DFU once USB was actually unplugged (VBUS gone), not on a
     // host-side re-enumeration or temporary unmount.
     if (m_usb_was_mounted && !(NRF_POWER->USBREGSTATUS & POWER_USBREGSTATUS_VBUSDETECT_Msk)) {
-      bootloader_dfu_reset_if_quiet();
+      bootloader_dfu_reset_if_quiet(BOOTLOADER_IDLE_RESET);
     }
 #endif
 
@@ -318,10 +319,21 @@ static void wait_for_events(void)
     reset |= dfu_button_poll(&button, now, pressed, false) == DFU_BUTTON_REBOOT && elapsed >= DFU_RESET_QUIET_MS;
   #endif
 #endif
-    if (reset) {
-      bootloader_dfu_reset_if_quiet();
+    // Only an accepted serial transfer gets the short retry deadline.
+    // Keep the normal idle and button behavior for all other sessions.
+    bool const serial_stalled = elapsed >= DFU_SERIAL_STALL_TIMEOUT_MS && !is_ota() && !dfu_bank_is_idle();
+    if (reset || serial_stalled) {
+      bootloader_dfu_reset_if_quiet(serial_stalled ? BOOTLOADER_RESET_TO_SELF : BOOTLOADER_IDLE_RESET);
+      if ((serial_stalled && m_update_status == BOOTLOADER_RESET_TO_SELF) ||
+          (elapsed >= DFU_IDLE_TIMEOUT_MS && m_update_status == BOOTLOADER_IDLE_RESET)) {
+        board_dfu_retry(DFU_UI_TIMEOUT);
+      }
     }
 
+#ifdef DFU_HAS_DISPLAY
+    // Coalesce writes in the foreground, including the last one before exit.
+    board_display_poll();
+#endif
     if ((m_update_status == BOOTLOADER_COMPLETE) ||
         (m_update_status == BOOTLOADER_TIMEOUT) ||
         (m_update_status == BOOTLOADER_SYS_RESET) ||
@@ -339,9 +351,6 @@ static void wait_for_events(void)
     // Retry from foreground only; the RTC timer must never invoke flash or
     // owner callbacks from interrupt context.
     pstorage_process();
-#ifdef DFU_POLL_DISPLAY
-    board_display_poll();
-#endif
 #ifdef NRF_USBD
     if (m_update_status == BOOTLOADER_UPDATING) dfu_poll_usb_hotplug();
 #endif
@@ -631,6 +640,7 @@ void bootloader_dfu_update_process(dfu_update_status_t const* update_status)
 void bootloader_dfu_restart(void) {
   if (m_update_status == BOOTLOADER_UPDATING) {
     bootloader_ble_recovery_hint(true);
+    board_dfu_retry(is_ota() ? DFU_UI_LINK_LOST : DFU_UI_FAILED);
     m_update_status = BOOTLOADER_RESET_TO_SELF;
   }
 }
@@ -688,6 +698,19 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
   if ( ota )
   {
     err_code = dfu_transport_ble_update_start();
+    VERIFY_SUCCESS(err_code);
+
+    // Advertising is live. Restore the session hint through the enabled
+    // SoftDevice so later disconnects follow normal BLE recovery.
+    uint32_t magic;
+    err_code = sd_power_gpregret_get(0, &magic);
+    VERIFY_SUCCESS(err_code);
+    if (dfu_ble_start_interrupted(magic))
+    {
+      uint32_t const bits = magic == DFU_MAGIC_OTA_START_APP ? magic : DFU_MAGIC_OTA_START_BIT;
+      err_code = sd_power_gpregret_clr(0, bits);
+      VERIFY_SUCCESS(err_code);
+    }
   }else
   {
     // DFU mode with timeout can be
@@ -755,40 +778,41 @@ void bootloader_app_start(void)
 }
 
 
-static bool bootloader_update_settings_valid(bootloader_settings_t const* settings)
-{
-  if (!bootloader_settings_integrity_valid(settings))
-  {
+static bool bootloader_update_settings_valid(const bootloader_settings_t *settings) {
+  if (!bootloader_settings_integrity_valid(settings)) {
     return false;
   }
 
-  if (settings->bank_0 == BANK_VALID_SD)
-  {
-    if (settings->sd_image_size == 0 || settings->app_image_size != 0 ||
-        settings->bl_image_size > DFU_BL_IMAGE_MAX_SIZE ||
-        settings->bank_1 != BANK_INVALID_APP ||
-        settings->sd_image_start != DFU_BANK_0_REGION_START ||
-        settings->sd_image_size > UINT32_MAX - settings->bl_image_size)
-    {
+  if (settings->bank_0 == BANK_VALID_SD) {
+    // The live SD header can be erased or describe the replacement already.
+    // Only the saved staging address survives both phases of a migration.
+    const uint32_t src   = settings->sd_image_start;
+    const uint32_t size  = settings->sd_image_size;
+    const uint32_t total = settings->bank_0_size;
+    if (src < SOFTDEVICE_REGION_START || src >= BOOTLOADER_REGION_START || (src & (CODE_PAGE_SIZE - 1u)) != 0 ||
+        size == 0 || ((size | total) & 3u) || total > BOOTLOADER_REGION_START - src || size > total ||
+        total - size != settings->bl_image_size || settings->bl_image_size > DFU_BL_IMAGE_MAX_SIZE ||
+        settings->app_image_size != 0 || settings->bank_1 != BANK_INVALID_APP) {
       return false;
     }
-    uint32_t const total = settings->sd_image_size + settings->bl_image_size;
-    return settings->bank_0_size == total &&
-           total <= BOOTLOADER_REGION_START - settings->sd_image_start;
+    // Legacy records lack a checksum over the staging coordinates.
+    if (bootloader_settings_is_legacy(settings) && src != MOTA_APP_BASE && src != DFU_BANK_0_REGION_START) {
+      return false;
+    }
+    const uint32_t gap = src - SOFTDEVICE_REGION_START;
+    return gap == 0 || size <= 2u * gap;
   }
 
 #ifdef DUALBANK_FW
   if (settings->bank_1 == BANK_VALID_APP) {
-    return app_copy_pending(settings) && settings->bank_0 == BANK_VALID_APP &&
-           settings->bank_0_size >= 8 && settings->bank_0_size <= DFU_IMAGE_MAX_SIZE_BANKED &&
-           (settings->bank_0_size & 3u) == 0;
+    return app_copy_pending(settings) && settings->bank_0 == BANK_VALID_APP && settings->bank_0_size >= 8 &&
+           settings->bank_0_size <= DFU_IMAGE_MAX_SIZE_BANKED && (settings->bank_0_size & 3u) == 0;
   }
 #endif
-  return settings->bank_1 == BANK_VALID_BOOT && settings->sd_image_size == 0 &&
-         settings->app_image_size == 0 && settings->bl_image_size != 0 &&
+  return settings->bank_1 == BANK_VALID_BOOT && settings->sd_image_size == 0 && settings->app_image_size == 0 &&
+         settings->bl_image_size != 0 && (settings->bl_image_size & 3u) == 0 &&
          settings->bl_image_size <= DFU_BL_IMAGE_MAX_SIZE;
 }
-
 
 bool bootloader_dfu_sd_in_progress(void)
 {
@@ -799,6 +823,118 @@ bool bootloader_dfu_sd_in_progress(void)
   return bootloader_update_settings_valid(p_bootloader_settings);
 }
 
+
+// Runs before enabling the SoftDevice. Use the same page cache as dual-bank
+// activation so partial final pages never include bytes of the following BL.
+static uint32_t sd_image_block(uint32_t dst, const uint8_t *src, uint32_t len, bool copy) {
+  if (copy) {
+    flash_nrf5x_write(dst, src, len, true);
+    flash_nrf5x_flush(true);
+  }
+  return memcmp((const void *)(uintptr_t)dst, src, len) == 0 ? NRF_SUCCESS : NRF_ERROR_INTERNAL;
+}
+
+
+static uint32_t process_softdevice_image(bool copy) {
+  const bootloader_settings_t *settings;
+  bootloader_util_settings_get(&settings);
+  if (!bootloader_update_settings_valid(settings)) {
+    return NRF_ERROR_INVALID_DATA;
+  }
+  const uint32_t size = settings->sd_image_size;
+  if (size == 0) {
+    return NRF_SUCCESS;
+  }
+
+  const uint32_t dst     = SOFTDEVICE_REGION_START;
+  const uint32_t gap     = settings->sd_image_start - dst;
+  const uint8_t *staged  = (const uint8_t *)(uintptr_t)settings->sd_image_start;
+  const uint32_t total   = settings->bank_0_size;
+  const bool     overlap = gap != 0 && size > gap;
+  if (crc16_compute(staged, total, NULL) == settings->bank_0_crc) {
+    if (!overlap) {
+      return sd_image_block(dst, staged, size, copy);
+    }
+    // Verify the entire prefix before the tail can erase its staging pages.
+    const uint32_t result = sd_image_block(dst, staged, gap, copy);
+    if (result != NRF_SUCCESS) {
+      return result;
+    }
+  } else {
+    if (!overlap) {
+      return NRF_ERROR_INVALID_DATA;
+    }
+    // A reset during the tail copy may leave the first source pages torn.
+    // Reconstruct the original SD + BL checksum from the installed prefix
+    // and the still-intact staged tail. Never replay the damaged prefix.
+    uint16_t crc = crc16_compute((const uint8_t *)(uintptr_t)dst, gap, NULL);
+    if (crc16_compute(staged + gap, total - gap, &crc) != settings->bank_0_crc) {
+      return NRF_ERROR_INVALID_DATA;
+    }
+  }
+  return sd_image_block(dst + gap, staged + gap, size - gap, copy);
+}
+
+
+uint32_t dfu_sd_image_swap(void) {
+  return process_softdevice_image(true);
+}
+
+
+uint32_t dfu_sd_image_validate(void) {
+  return process_softdevice_image(false);
+}
+
+
+static uint32_t staged_bootloader_address(const bootloader_settings_t *settings) {
+  if (settings->sd_image_size != 0) {
+    return settings->sd_image_start + settings->sd_image_size;
+  }
+#ifdef DUALBANK_FW
+  return DFU_BANK_1_REGION_START;
+#else
+  return DFU_BANK_0_REGION_START;
+#endif
+}
+
+
+uint32_t dfu_bl_image_swap(void) {
+  const bootloader_settings_t *settings;
+  bootloader_util_settings_get(&settings);
+  if (!bootloader_update_settings_valid(settings)) {
+    return NRF_ERROR_INVALID_DATA;
+  }
+  if (!settings->bl_image_size) {
+    return NRF_SUCCESS;
+  }
+
+  sd_mbr_command_t command      = {.command = SD_MBR_COMMAND_COPY_BL};
+  command.params.copy_bl.bl_src = (uint32_t *)(uintptr_t)staged_bootloader_address(settings);
+  command.params.copy_bl.bl_len = settings->bl_image_size / sizeof(uint32_t);
+  return sd_mbr_command(&command);
+}
+
+
+uint32_t dfu_bl_image_validate(void) {
+  const bootloader_settings_t *settings;
+  bootloader_util_settings_get(&settings);
+  if (!bootloader_update_settings_valid(settings)) {
+    return NRF_ERROR_INVALID_DATA;
+  }
+  const uint32_t size = settings->bl_image_size;
+  if (!size) {
+    return NRF_SUCCESS;
+  }
+
+  const void *installed = (const void *)(uintptr_t)BOOTLOADER_REGION_START;
+  // A BL-only update may switch banking layouts. Check both possible sources
+  // before asking the MBR to copy again. Combined packages have one source.
+  if (!settings->sd_image_size && memcmp(installed, (const void *)(uintptr_t)DFU_BANK_0_REGION_START, size) == 0) {
+    return NRF_SUCCESS;
+  }
+  const uint32_t src = settings->sd_image_size ? staged_bootloader_address(settings) : DFU_BANK_1_REGION_START;
+  return memcmp(installed, (const void *)(uintptr_t)src, size) == 0 ? NRF_SUCCESS : NRF_ERROR_INTERNAL;
+}
 
 uint32_t bootloader_dfu_sd_update_continue(void)
 {

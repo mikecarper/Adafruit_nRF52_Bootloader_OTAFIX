@@ -86,7 +86,7 @@ def main():
                           ['-fsanitize=address,undefined', '-fno-pie', '-no-pie'])
             subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-O1', '-g',
                             '-Wall', '-Wextra', '-Werror', *sanitizers,
-                            '-DMOTA_INTERNAL_BOOTLOADER_UPDATE=1',
+                            '-DMOTA_INTERNAL_BOOTLOADER_UPDATE=1', '-DDFU_HAS_DISPLAY=1',
                             '-I', str(work), str(work / 'harness.c'),
                             str(ROOT / 'src/screen.c'), str(ROOT / 'src/images.c'),
                             '-o', str(binary)], check=True)

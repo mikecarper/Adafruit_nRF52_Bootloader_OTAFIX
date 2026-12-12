@@ -293,6 +293,7 @@ int32_t tud_msc_write10_cb (uint8_t lun, uint32_t lba, uint32_t offset, uint8_t*
     }
     if (_wr_state.aborted)
     {
+      board_dfu_status(DFU_UI_FAILED);
       // A malformed or conflicting transfer is terminal until an explicit MSC
       // reset boundary. Stop before another sector in this 4 KiB buffer can
       // erase or program flash, and fail the current WRITE10 command.
@@ -369,6 +370,7 @@ void tud_msc_write10_complete_cb(uint8_t lun)
 
           // COPY_BL starts the new bootloader on success. A return leaves USB available for retry.
           sd_mbr_command(&command);
+          board_dfu_status(DFU_UI_FAILED);
           uf2_write_session_reset();
           led_state(STATE_USB_MOUNTED);
           return;

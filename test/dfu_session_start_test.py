@@ -187,6 +187,7 @@ int main(void) {
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#include "dfu_entry.h"
 #define NRF_SUCCESS 0u
 #define APP_TIMER_MODE_SINGLE_SHOT 0u
 #define VERIFY_SUCCESS(code) do { if ((code) != NRF_SUCCESS) return (code); } while (0)
@@ -218,7 +219,14 @@ static uint32_t dfu_init(void) {
   assert(!m_startup_dfu_has_activity && !bootloader_dfu_app_update_complete());
   return init_error;
 }
-static uint32_t dfu_transport_ble_update_start(void) { ++ble_starts; return NRF_SUCCESS; }
+static uint32_t magic, ble_error;
+static uint32_t dfu_transport_ble_update_start(void) { ++ble_starts; return ble_error; }
+static uint32_t sd_power_gpregret_get(unsigned index, uint32_t *value) {
+  assert(index == 0); *value = magic; return NRF_SUCCESS;
+}
+static uint32_t sd_power_gpregret_clr(unsigned index, uint32_t bits) {
+  assert(index == 0); magic &= ~bits; return NRF_SUCCESS;
+}
 static uint32_t dfu_transport_serial_update_start(void) { ++serial_starts; return NRF_SUCCESS; }
 static void dfu_startup_timer_handler(void *context) { (void)context; }
 static uint32_t app_timer_create(int *timer, unsigned mode, void (*handler)(void *)) {
@@ -259,13 +267,26 @@ int main(void) {
   expected_ota = true;
   assert(bootloader_dfu_start(true, 0, false) == 123);
   assert(waits == 16 && ble_starts == 8 && !bootloader_dfu_app_update_complete());
+  init_error = 0;
+  const uint32_t entries[] = {0, 0xa8, 0xa9, 0xac, 0xad, 0x6a, 0x6b, 0xd1};
+  for (unsigned i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
+    magic = dfu_ble_start_marker(entries[i]);
+    assert(dfu_ble_start_interrupted(magic) == (i < 5));
+    unsigned before = waits;
+    ble_error = 17;
+    assert(bootloader_dfu_start(true, 0, false) == 17);
+    assert(magic == dfu_ble_start_marker(entries[i]) && waits == before);
+    ble_error = 0;
+    assert(bootloader_dfu_start(true, 0, false) == NRF_SUCCESS);
+    assert(magic == entries[i] && waits == before + 1);
+  }
 }
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-dfu-session-") as directory:
             binary = Path(directory) / ("session.exe" if os.name == "nt" else "session")
             for flags in ([], ["-DNRF_USBD"]):
                 subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                                "-Werror", *flags, "-x", "c", "-", "-o", str(binary)],
+                                "-Werror", "-I" + str(ROOT / "src"), *flags, "-x", "c", "-", "-o", str(binary)],
                                input=harness, text=True, check=True)
                 subprocess.run([str(binary)], check=True)
 
@@ -283,19 +304,34 @@ int main(void) {
                         waiting.index("pstorage_process();"))
 
     def test_real_wait_loop_services_active_states_and_exits_terminal_states(self):
-        source = (ROOT / "lib/sdk11/components/libraries/bootloader_dfu/bootloader.c").read_text()
+        dfu = ROOT / "lib/sdk11/components/libraries/bootloader_dfu"
+        source = (dfu / "bootloader.c").read_text()
+        serial = (dfu / "dfu_transport_serial.c").read_text()
         harness = r'''
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#define CFG_TUD_MSC 0
 #include "dfu_timeout.h"
+#include "dfu_status.h"
+static unsigned retry_hints;
+void board_dfu_retry(dfu_ui_state_t reason) {
+  assert(reason == DFU_UI_TIMEOUT);
+  ++retry_hints;
+}
 static uint32_t m_last_dfu_activity_ms;
 #define MOTA_DUAL_BOOT_ENABLED 1
 #define BUTTON_DFU_OTA 6
 static unsigned gesture, ms, requests;
-static uint32_t board_millis(void) { return gesture ? ms : 100; }
+#define APP_ERROR_CHECK(result) assert((result) == 0u)
+enum { START_PACKET, INIT_PACKET };
+static uint32_t now = 100;
+static bool ota, bank_idle = true;
+static int erase_completed = -1;
+static uint32_t board_millis(void) { return gesture ? ms : now; }
+static bool is_ota(void) { return ota; }
+static bool dfu_bank_is_idle(void) { return bank_idle; }
+static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t *p_data);
 static bool button_pressed(unsigned pin) {
   assert(pin == BUTTON_DFU_OTA);
   return gesture && ms >= 200 && (ms < 1000 || (gesture == 4 && ms >= 1200 && ms < 2000)) && ms % 200 < 80;
@@ -331,6 +367,10 @@ static void app_sched_execute(void) {
   }
   ++scheduled;
   assert(scheduled <= 2);
+  if (erase_completed >= 0 && scheduled == 1) {
+    now += DFU_SERIAL_STALL_TIMEOUT_MS + 1u;
+    dfu_cb_handler((unsigned)erase_completed, 0, NULL);
+  }
   /* End after one active iteration, so a wrong classification cannot hang the test. */
   if (scheduled == 2 && !unplug_test) m_update_status = BOOTLOADER_COMPLETE;
 }
@@ -356,12 +396,28 @@ static void dfu_poll_usb_hotplug(void) { assert(m_update_status == BOOTLOADER_UP
 static bool tusb_inited(void) { return true; }
 static void tud_task(void) { ++usb_tasks; }
 static void tud_cdc_write_flush(void) { ++usb_flushes; }
+#if CFG_TUD_MSC
+static bool msc_busy;
+static bool uf2_write_pending(void) { return msc_busy; }
+static void uf2_poll_app_completion(void) {}
+#endif
 #endif
 '''
-        harness += function(source, "static void bootloader_dfu_reset_if_quiet(void)")
+        harness += function(source, "static void bootloader_dfu_reset_if_quiet(")
         harness += function(source, "void bootloader_dfu_activity_mark(void)")
+        harness += function(serial, "static void dfu_cb_handler(")
         harness += function(source, "static void wait_for_events(void)")
         harness += r'''
+static void check_stall(bootloader_status_t status, bool should_restart) {
+  scheduled = storage = polls = reloads = 0;
+  retry_hints = 0;
+  m_update_status = status;
+  wait_for_events();
+  assert(m_update_status == (should_restart ? BOOTLOADER_RESET_TO_SELF : BOOTLOADER_COMPLETE));
+  assert(retry_hints == (unsigned)should_restart);
+  assert(storage == (should_restart ? 0u : 1u));
+}
+
 int main(void) {
   const bootloader_status_t states[] = {BOOTLOADER_UPDATING, BOOTLOADER_SETTINGS_SAVING,
     BOOTLOADER_COMPLETE, BOOTLOADER_TIMEOUT, BOOTLOADER_SYS_RESET, BOOTLOADER_RESET_TO_SELF,
@@ -390,6 +446,42 @@ int main(void) {
 #endif
     }
   }
+  // Elapsed time wraps, and an idle bank or BLE session must not reset.
+  m_last_dfu_activity_ms = UINT32_MAX - 400u;
+  now = m_last_dfu_activity_ms + DFU_SERIAL_STALL_TIMEOUT_MS - 1u;
+  bank_idle = false;
+  check_stall(BOOTLOADER_UPDATING, false);
+  ++now;
+  check_stall(BOOTLOADER_UPDATING, true);
+  check_stall(BOOTLOADER_SETTINGS_SAVING, false);
+  check_stall(BOOTLOADER_APP_SETTINGS_SAVING, false);
+  ota = true;
+  check_stall(BOOTLOADER_UPDATING, false);
+  ota = false;
+  bank_idle = true;
+  check_stall(BOOTLOADER_UPDATING, false);
+  bank_idle = false;
+  flash_pending = true;
+  check_stall(BOOTLOADER_UPDATING, false);
+#if CFG_TUD_MSC
+  // A pending USB storage write defers the serial restart until it finishes.
+  msc_busy = true;
+  check_stall(BOOTLOADER_UPDATING, false);
+  msc_busy = false;
+  check_stall(BOOTLOADER_UPDATING, true);
+#endif
+  // An erase can outlast the deadline during START or INIT, depending on
+  // profile. The real serial readiness callback gives the host a fresh window.
+  for (int packet = START_PACKET; packet <= INIT_PACKET; ++packet) {
+    m_last_dfu_activity_ms = now;
+    erase_completed = packet;
+    check_stall(BOOTLOADER_UPDATING, false);
+    assert(m_startup_dfu_has_activity && m_last_dfu_activity_ms == now);
+  }
+  erase_completed = -1;
+  now += DFU_SERIAL_STALL_TIMEOUT_MS;
+  check_stall(BOOTLOADER_UPDATING, true);
+  bank_idle = true;
 #ifdef NRF_USBD
   // Prior writes cancel the startup timeout. Physical removal must still
   // exit after pending flash drains; losing USB configuration alone must not.
@@ -428,7 +520,9 @@ int main(void) {
                 for usb in (False, True):
                     with self.subTest(secure=secure, usb=usb):
                         binary = Path(directory) / ("wait.exe" if os.name == "nt" else "wait")
-                        flags = (["-DDUAL_BLE_DFU"] if secure else []) + (["-DNRF_USBD"] if usb else [])
+                        flags = ["-DDUAL_BLE_DFU"] if secure else []
+                        if usb:
+                            flags += ["-DNRF_USBD", "-DCFG_TUD_MSC=1"]
                         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
                                         "-Werror", *flags, "-I", str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
                                        input=harness, text=True, check=True)

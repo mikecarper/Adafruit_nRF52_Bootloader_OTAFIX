@@ -13,31 +13,44 @@
 // A Legacy link dropped and needs a clean stack. Let the phone return before USB.
 #define DFU_MAGIC_OTA_RESUME 0xABu
 
-#if defined(MOTA_RAK_SD_STORE)
-// RAK4631 BLE sessions keep their fault phase in GPREGRET across a system reset.
-// Keep the early-handoff marker and LoRa apply markers independent.
+// Set only between entering the stack and starting advertising. Preserve
+// RAK's watchdog and retry bits. A normal app entry has no hint to restore.
+#define DFU_MAGIC_OTA_START_BIT  0x10u
+#define DFU_MAGIC_OTA_START_APP  0xBAu
+#define DFU_MAGIC_OTA_WDT        0x04u
+#define DFU_MAGIC_OTA_PHASE_BITS (DFU_MAGIC_OTA_WDT | 1u)
+
+static inline uint32_t dfu_ble_start_marker(uint32_t magic) {
+  if (magic == 0) {
+    return DFU_MAGIC_OTA_START_APP;
+  }
+  return (magic & ~DFU_MAGIC_OTA_PHASE_BITS) == DFU_MAGIC_OTA_RESET ? magic | DFU_MAGIC_OTA_START_BIT : magic;
+}
+
+static inline bool dfu_ble_start_interrupted(uint32_t magic) {
+  return magic == DFU_MAGIC_OTA_START_APP ||
+         (magic & ~DFU_MAGIC_OTA_PHASE_BITS) == (DFU_MAGIC_OTA_RESET | DFU_MAGIC_OTA_START_BIT);
+}
+
+// Retain the BLE phase and watchdog ownership across software resets.
+// The retry phase is also used by RAK4631 HardFault recovery.
 #define DFU_MAGIC_OTA_RETRY 0xA9u
-#define DFU_MAGIC_OTA_WDT   0x04u
 #define DFU_MAGIC_OTA_MASK  0x07u
 
 static inline bool dfu_ble_recovery_magic(uint32_t magic) {
   return (magic & ~DFU_MAGIC_OTA_MASK) == DFU_MAGIC_OTA_RESET;
 }
-#endif
 
 static inline uint8_t dfu_entry_reset_magic(uint8_t gpregret) {
   return gpregret == DFU_MAGIC_OTA_APPJUM ? DFU_MAGIC_OTA_RESET : gpregret;
 }
 
+static inline uint32_t dfu_ble_watchdog_bit(uint32_t magic) {
+  return dfu_ble_recovery_magic(magic) ? (magic & DFU_MAGIC_OTA_WDT) : 0u;
+}
+
 static inline uint32_t dfu_ble_recovery_reset_magic(uint32_t previous) {
-#if defined(MOTA_RAK_SD_STORE)
-  if (dfu_ble_recovery_magic(previous)) {
-    return DFU_MAGIC_OTA_RESET | (previous & DFU_MAGIC_OTA_WDT);
-  }
-#else
-  (void)previous;
-#endif
-  return DFU_MAGIC_OTA_RESET;
+  return DFU_MAGIC_OTA_RESET | dfu_ble_watchdog_bit(previous);
 }
 
 typedef enum {

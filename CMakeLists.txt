@@ -434,17 +434,22 @@ if (MOTA_MANUAL_DFU_SIZE_OPTIONS)
   target_compile_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
   target_link_options(bootloader PRIVATE ${MOTA_MANUAL_DFU_SIZE_OPTIONS})
 endif ()
-if (BOARD STREQUAL "lilygo_techo_lite" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
-    DFU_VERIFY_SIGNATURES AND NOT SIGNED_FW)
-  # Fit public-key verification alongside UF2 and the e-paper driver.
-  set(mixed_key_size_options ${MOTA_COMPACT_SIZE_OPTIONS}
-    -mslow-flash-data -fno-shrink-wrap -fno-caller-saves)
-  target_compile_options(bootloader PRIVATE ${mixed_key_size_options}
+if (BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
+    NOT SIGNED_FW)
+  # Keep the e-paper and OLED builds within the packed image. Preserving
+  # basic block order and partitioning by source file improves compression.
+  set(display_size_options ${MOTA_COMPACT_SIZE_OPTIONS}
+    -mslow-flash-data -fno-shrink-wrap -fno-caller-saves
+    -fno-reorder-blocks -fno-if-conversion2 -flto-partition=1to1)
+  if (BOARD STREQUAL "lilygo_techo_lite" AND DFU_VERIFY_SIGNATURES)
+    list(APPEND display_size_options -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen)
+  endif ()
+  target_compile_options(bootloader PRIVATE ${display_size_options}
     -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
-  target_link_options(bootloader PRIVATE ${mixed_key_size_options})
+  target_link_options(bootloader PRIVATE ${display_size_options})
 endif ()
-if (BOARD STREQUAL "heltec_t096" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
+if (BOARD MATCHES "^heltec_(t096|t114)$" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
     DFU_VERIFY_SIGNATURES AND NOT SIGNED_FW)
   # These handlers run only after the packed code is restored to RAM.
   target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
@@ -461,7 +466,7 @@ if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW 
   target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
   target_link_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
 endif ()
-if (BOARD MATCHES "^(wiscore_rak4631_(auto|w25q16|board_rak15001_slot_c)|xiao_nrf52840_ble(_sense)?|lilygo_t_impulse_plus)$" AND
+if ((MOTA_QSPI_FLASH OR BOARD STREQUAL "meshtracker_x1") AND
     OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Pack runtime interrupts with the USB and storage services they call.
   target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)

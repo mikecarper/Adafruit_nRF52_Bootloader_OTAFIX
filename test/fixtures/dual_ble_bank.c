@@ -45,6 +45,15 @@ static struct {
     uint32_t length, offset;
 } queued[3];
 static unsigned queued_count;
+static unsigned progress, progress_total;
+#include "dfu_status.h"
+static dfu_ui_state_t phase;
+void board_dfu_status(dfu_ui_state_t state) { phase = state; }
+void board_dfu_progress(uint32_t written, uint32_t total) {
+    assert(written > 0 && written <= total);
+    progress = written;
+    progress_total = total;
+}
 static bool is_ota(void) { return bluetooth; }
 static uint32_t pstorage_register(pstorage_module_param_t *p, pstorage_handle_t *h) {
     (void)h; storage = *p; return NRF_SUCCESS;
@@ -119,6 +128,7 @@ static void check_first_page(bool use_ble, bool invalid_vectors) {
     image[0] = invalid_vectors ? 0 : 0x20004000;
     image[1] = 0x26005;
     bluetooth = use_ble;
+    progress = progress_total = 0;
     erases = stores = callbacks = 0;
     memset(installed, 0x66, sizeof(installed));
     assert(dfu_init() == NRF_SUCCESS);
@@ -141,22 +151,23 @@ static void check_first_page(bool use_ble, bool invalid_vectors) {
         assert(callbacks == previous + 1 && last_data == (uint8_t *)fragment);
         offset += n;
         memset(fragment, 0xa5, sizeof(fragment)); // sender immediately reuses accepted buffers
-        assert(erases == 0 && stores == 0 && installed[0] == 0x66);
+        assert(erases == 0 && stores == 0 && progress == 0 && installed[0] == 0x66);
     }
     memcpy(fragment, bytes + offset, sizeof(image) - offset);
     packet.params.data_packet.packet_length = (sizeof(image) - offset) / 4;
     if (invalid_vectors) {
         assert(dfu_data_pkt_handle(&packet) == NRF_ERROR_INVALID_DATA);
-        assert(!erases && !stores && installed[0] == 0x66);
+        assert(!erases && !stores && !progress && installed[0] == 0x66);
         return;
     }
     unsigned previous = callbacks;
     assert(dfu_data_pkt_handle(&packet) == NRF_SUCCESS);
     if (use_ble) {
-        assert(callbacks == previous && stores == 2);
+        assert(callbacks == previous && stores == 2 && !progress);
         complete_stores();
     }
     assert(callbacks == previous + 1 && last_data == (uint8_t *)fragment);
+    assert(progress == sizeof(image) && progress_total == sizeof(image));
     assert(memcmp(installed, image, sizeof(image)) == 0);
 }
 int main(void) {
@@ -174,7 +185,9 @@ int main(void) {
     assert(dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
     complete_erase();
     assert(callbacks == 1 && dfu_data_pkt_handle(&data) == NRF_SUCCESS && stores == 1);
+    assert(progress == 0);
     complete_stores();
+    assert(progress == sizeof(words) && progress_total == sizeof(words));
     assert(callbacks == 2 && last_packet == DATA_PACKET);
 
     /* In that very same image, Legacy START alone has no authority to erase.

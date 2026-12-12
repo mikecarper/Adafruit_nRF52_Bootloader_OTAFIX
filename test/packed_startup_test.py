@@ -20,6 +20,7 @@ try:
     from unicorn.arm_const import (
         UC_CPU_ARM_CORTEX_M4, UC_ARM_REG_LR, UC_ARM_REG_MSP, UC_ARM_REG_PC,
         UC_ARM_REG_PRIMASK, UC_ARM_REG_PSP, UC_ARM_REG_SP, UC_ARM_REG_XPSR,
+        UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
     )
 except ImportError as error:
     if __name__ == "__main__":
@@ -54,6 +55,10 @@ class PackedStartup(unittest.TestCase):
         with elf_path.open("rb") as stream:
             elf = ELFFile(stream)
             cls.symbols = {s.name: s["st_value"] for s in elf.get_section_by_name(".symtab").iter_symbols()}
+            # GCC adds partition-specific suffixes to file-local symbols.
+            for name, address in list(cls.symbols.items()):
+                if ".lto_priv." in name:
+                    cls.symbols.setdefault(name.split(".lto_priv.")[0], address)
             arena = elf.get_section_by_name(".mota_arena")
             cls.arena_size = arena["sh_size"] if arena else 0
             cls.reserved_ram = [(SRAM, WORK)]
@@ -149,6 +154,128 @@ class PackedStartup(unittest.TestCase):
                 self.assertEqual(self.reset(cpu), ["main"])
                 self.assertEqual(masks, [1])
                 self.assertEqual(cpu.reg_read(UC_ARM_REG_PRIMASK), inherited)
+
+    def call_firmware(self, cpu, name, *args):
+        for register, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), args):
+            cpu.reg_write(register, value)
+        cpu.reg_write(UC_ARM_REG_LR, WORK | 1)
+        cpu.emu_start(self.symbols[name] | 1, WORK, count=3_000_000, timeout=3_000_000)
+        self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), WORK)
+        return cpu.reg_read(UC_ARM_REG_R0)
+
+    def test_write_pulses_leave_a_dark_gap_under_load(self):
+        if not {"board_dfu_progress", "write_pulse_ticks", "led_duty_cycles"} <= self.symbols.keys():
+            self.skipTest("requires a linked write indicator and status LED")
+        cpu = self.machine(self.image)
+        self.assertEqual(self.reset(cpu), ["main"])
+        samples = []
+        for tick in range(121):
+            self.call_firmware(cpu, "board_dfu_progress", tick + 1, 200)
+            self.call_firmware(cpu, "SysTick_Handler")
+            samples.append(int.from_bytes(cpu.mem_read(self.symbols["led_duty_cycles"], 2), "little"))
+        # Active-high and active-low boards have opposite PWM polarity.
+        self.assertIn(samples[0], (0, 255))
+        self.assertEqual(samples, [samples[0]] * 60 + [255 - samples[0]] * 60 + [samples[0]])
+        if "write_percent" in self.symbols:
+            self.assertEqual(cpu.mem_read(self.symbols["write_percent"], 4), word(60))
+
+        if {"ui_state", "_systick_count"} <= self.symbols.keys():
+            # Sample the middle of each 128 ms half-pulse. A stalled transfer
+            # gets two pulses, a failure three, a committed handoff steady on.
+            for state, pattern in ((2, "10100000"), (3, "10101000"), (10, "11111111")):
+                cpu.mem_write(self.symbols["ui_state"], bytes([state]))
+                for step, lit in enumerate(pattern):
+                    cpu.mem_write(self.symbols["_systick_count"], word(64 + 128 * step))
+                    self.call_firmware(cpu, "SysTick_Handler")
+                    duty = int.from_bytes(cpu.mem_read(self.symbols["led_duty_cycles"], 2), "little")
+                    self.assertEqual(duty, samples[0] if lit == "1" else 255 - samples[0])
+
+    def test_display_spi_timeout_leaves_recovery_running(self):
+        if "tft_cmd" not in self.symbols or "board_display_init" not in self.symbols:
+            self.skipTest("requires the SPI display driver")
+        for failed_transfer in (0, 1, 2):
+            with self.subTest(failed_transfer=failed_transfer):
+                self.check_display_transfer(failed_transfer)
+
+    def check_display_transfer(self, failed_transfer):
+        cpu = self.machine(self.image)
+        self.assertEqual(self.reset(cpu), ["main"])
+        cpu.mem_map(0x50000000, 0x2000)  # GPIO ports 0 and 1
+        spim = 0x40003000
+        start, stop, stopped, end, enable = [spim + offset for offset in (0x10, 0x14, 0x104, 0x118, 0x500)]
+        cpu.mem_write(enable, word(7))
+        starts, stops, lines = [], [], []
+
+        def transfer(emu, access, address, size, value, context):
+            if address == start:
+                starts.append(value)
+                pointer, length = struct.unpack("<II", emu.mem_read(spim + 0x544, 8))
+                if length > 4:
+                    lines.append(emu.mem_read(pointer, length))
+                if len(starts) != failed_transfer:
+                    emu.mem_write(end, word(1))
+            elif address == stop:
+                stops.append(value)
+                # Also exercise a peripheral that never acknowledges STOP.
+                if failed_transfer == 2:
+                    emu.mem_write(stopped, word(1))
+
+        cpu.hook_add(UC_HOOK_MEM_WRITE, transfer, begin=start, end=stop)
+
+        for _ in range(2):
+            self.call_firmware(cpu, "tft_cmd", 0x36, SRAM + 4, 1)
+        if failed_transfer:
+            self.assertEqual(stops, [1])
+            self.assertEqual(cpu.mem_read(enable, 4), word(0))
+            self.assertEqual(self.call_firmware(cpu, "board_display_init"), 0)
+            self.assertEqual(len(starts), failed_transfer)
+        else:
+            self.assertEqual(len(starts), 4)
+            self.assertFalse(stops)
+
+        required = {"board_dfu_progress", "board_display_poll", "display_present", "font8", "_systick_count"}
+        if not required <= self.symbols.keys() or "epd_label" in self.symbols:
+            return
+        cpu.mem_write(self.symbols["display_present"], b"\x01")
+
+        def check_text(text):
+            # Decode the actual monochrome glyphs from SPI pixel data.
+            if failed_transfer:
+                self.assertEqual(len(starts), failed_transfer)
+                return
+            self.assertEqual(len(lines), 8)
+            glyphs = b"".join(cpu.mem_read(self.symbols["font8"] + (ord(c) - 32) * 6, 6) for c in text)
+            columns = glyphs.center(120, b"\0")
+            for bit, row in enumerate(lines):
+                expected = b"".join(b"\xff\xff" if c & (1 << bit) else b"\0\0" for c in columns)
+                self.assertEqual(row, expected)
+
+        for elapsed, percent, text in ((0, 10, "WRITING"), (2000, 25, "WRITE  12kB/s ~   6s"), (2200, 100, "")):
+            lines.clear()
+            cpu.mem_write(self.symbols["_systick_count"], word(elapsed))
+            self.call_firmware(cpu, "board_dfu_progress", percent * 1000, 100000)
+            self.call_firmware(cpu, "board_display_poll")
+            if failed_transfer:
+                self.assertEqual(len(starts), failed_transfer)
+                continue
+            bar = lines[-4:]
+            del lines[-4:]
+            self.assertEqual(len(bar), 4)
+            width = len(bar[0]) // 2
+            self.assertIn(width, (140, 200, 220))
+            filled = width * percent // 100
+            expected = b"\xff\xff" * filled + b"\x18\x18" * (width - filled)
+            self.assertEqual(bar, [expected] * 4)
+            if text:
+                check_text(text)
+
+        if "board_dfu_status" in self.symbols:
+            for state, text in ((8, "VERIFYING"), (3, "UPDATE FAILED"), (1, "BLE CONNECTED"),
+                                (2, "TIMED OUT"), (9, "RESTARTING"), (10, "VERIFIED - REBOOTING")):
+                lines.clear()
+                self.call_firmware(cpu, "board_dfu_status", state)
+                self.call_firmware(cpu, "board_display_poll")
+                check_text(text)
 
     def test_inherited_watchdog_serviced_while_unpacking(self):
         # A large final stored block exercises DEFLATE's byte-copy loop. Its

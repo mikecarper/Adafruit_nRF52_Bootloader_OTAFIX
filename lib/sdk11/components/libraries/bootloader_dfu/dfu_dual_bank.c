@@ -28,6 +28,7 @@
 #include "dfu_image_policy.h"
 #include "sdk_common.h"
 #include "legacy_serial_write.h"
+#include "boards.h"
 
 static dfu_state_t                  m_dfu_state;                /**< Current DFU state. */
 static uint32_t                     m_image_size;               /**< Size of the image that will be transmitted. */
@@ -59,6 +60,11 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
     switch (op_code)
     {
         case PSTORAGE_STORE_OP_CODE:
+            if (result == NRF_SUCCESS && data_len)
+            {
+                m_data_written += data_len;
+                board_dfu_progress(m_data_written, m_image_size);
+            }
             if ((m_dfu_state == DFU_STATE_RX_DATA_PKT) && (m_data_pkt_cb != NULL))
             {
                 m_data_pkt_cb(DATA_PACKET, result, p_data);
@@ -68,6 +74,7 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
         case PSTORAGE_CLEAR_OP_CODE:
             if (m_dfu_state == DFU_STATE_PREPARING)
             {
+                m_data_written = 0;
                 m_functions.cleared();
 #ifdef DFU_ACCEPT_SIGNED_FORMAT
                 // With both Legacy formats, flash preparation follows INIT
@@ -108,6 +115,7 @@ bool dfu_bank_is_idle(void)
 // bootloaders are staged in bank 1. Both transports erase the same destination.
 static void prepare_selected_bank(uint32_t image_size)
 {
+    board_dfu_status(DFU_UI_ERASE);
     m_dfu_state = DFU_STATE_PREPARING;
     if ( is_ota() )
     {
@@ -553,21 +561,28 @@ uint32_t dfu_image_validate()
             }
             else
             {
+                board_dfu_status(DFU_UI_VERIFY);
                 m_dfu_state = DFU_STATE_VALIDATE;
 
                 bootloader_dfu_activity_mark();
                 err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,
                                                  m_image_size,
                                                  &m_image_crc);
-                VERIFY_SUCCESS(err_code);
-
-                err_code = dfu_image_policy_validate(
-                    (uint8_t *)mp_storage_handle_active->block_id,
-                    m_image_size,
-                    &m_start_packet);
-                VERIFY_SUCCESS(err_code);
-
-                m_dfu_state = DFU_STATE_WAIT_4_ACTIVATE;
+                if (err_code == NRF_SUCCESS)
+                {
+                    err_code = dfu_image_policy_validate(
+                        (uint8_t *)mp_storage_handle_active->block_id,
+                        m_image_size,
+                        &m_start_packet);
+                }
+                if (err_code == NRF_SUCCESS)
+                {
+                    m_dfu_state = DFU_STATE_WAIT_4_ACTIVATE;
+                }
+                else
+                {
+                    board_dfu_status(DFU_UI_FAILED);
+                }
             }
             break;
 
@@ -616,142 +631,4 @@ void dfu_reset(void)
     update_status.restart_into_bootloader = (m_dfu_state == DFU_STATE_RX_DATA_PKT && m_data_received != m_image_size);
 
     bootloader_dfu_update_process(&update_status);
-}
-
-
-static uint32_t dfu_compare_block(uint32_t * ptr1, uint32_t * ptr2, uint32_t len)
-{
-    sd_mbr_command_t sd_mbr_cmd;
-
-    sd_mbr_cmd.command             = SD_MBR_COMMAND_COMPARE;
-    sd_mbr_cmd.params.compare.ptr1 = ptr1;
-    sd_mbr_cmd.params.compare.ptr2 = ptr2;
-    sd_mbr_cmd.params.compare.len  = len / sizeof(uint32_t);
-
-    return sd_mbr_command(&sd_mbr_cmd);
-}
-
-
-static uint32_t dfu_copy_sd(uint32_t * src, uint32_t * dst, uint32_t len)
-{
-    sd_mbr_command_t sd_mbr_cmd;
-
-    sd_mbr_cmd.command            = SD_MBR_COMMAND_COPY_SD;
-    sd_mbr_cmd.params.copy_sd.src = src;
-    sd_mbr_cmd.params.copy_sd.dst = dst;
-    sd_mbr_cmd.params.copy_sd.len = len / sizeof(uint32_t);
-
-    return sd_mbr_command(&sd_mbr_cmd);
-}
-
-
-static uint32_t dfu_sd_img_block_swap(uint32_t * src,
-                                      uint32_t * dst,
-                                      uint32_t len,
-                                      uint32_t block_size)
-{
-    // It is necessary to swap the new SoftDevice in 3 rounds to ensure correct copy of data
-    // and verification of data in case power reset occurs during write to flash.
-    // To ensure the robustness of swapping the images are compared backwards till start of
-    // image swap. If the back is identical everything is swapped.
-    uint32_t err_code = dfu_compare_block(src, dst, len);
-    if (err_code == NRF_SUCCESS)
-    {
-        return err_code;
-    }
-
-    if ((uint32_t)dst > SOFTDEVICE_REGION_START)
-    {
-        err_code = dfu_sd_img_block_swap((uint32_t *)((uint32_t)src - block_size),
-                                         (uint32_t *)((uint32_t)dst - block_size),
-                                         block_size,
-                                         block_size);
-        VERIFY_SUCCESS(err_code);
-    }
-
-    err_code = dfu_copy_sd(src, dst, len);
-    VERIFY_SUCCESS(err_code);
-
-    return dfu_compare_block(src, dst, len);
-}
-
-
-static uint32_t process_softdevice_image(bool validate)
-{
-    bootloader_settings_t settings;
-    bootloader_settings_get(&settings);
-    uint32_t const size = settings.sd_image_size;
-    uint32_t const src = settings.sd_image_start;
-    uint32_t const dst = SOFTDEVICE_REGION_START;
-    if (size == 0) return NRF_SUCCESS;
-    if (dst + size <= src) {
-        return validate ? dfu_compare_block((uint32_t *)dst, (uint32_t *)src, size)
-                        : dfu_copy_sd((uint32_t *)src, (uint32_t *)dst, size);
-    }
-
-    // The overlapping case uses the same power-loss-resumable block traversal
-    // for both validation and copying.
-    uint32_t const block_size = ((src - dst) / 2) & ~(CODE_PAGE_SIZE - 1u);
-    if (SD_SIZE_GET(MBR_SIZE) < size) {
-        if (validate) return NRF_ERROR_NULL;
-        uint32_t *middle = (uint32_t *)(dst + block_size);
-        uint32_t result = dfu_copy_sd(middle, middle, sizeof(uint32_t));
-        VERIFY_SUCCESS(result);
-        result = dfu_copy_sd((uint32_t *)dst, (uint32_t *)dst, sizeof(uint32_t));
-        VERIFY_SUCCESS(result);
-    }
-    return dfu_sd_img_block_swap((uint32_t *)(src + 2 * block_size),
-                                 (uint32_t *)(dst + 2 * block_size),
-                                 size - 2 * block_size, block_size);
-}
-
-uint32_t dfu_sd_image_swap(void)
-{
-    return process_softdevice_image(false);
-}
-
-uint32_t dfu_sd_image_validate(void)
-{
-    return process_softdevice_image(true);
-}
-
-uint32_t dfu_bl_image_swap(void)
-{
-    bootloader_settings_t bootloader_settings;
-    sd_mbr_command_t      sd_mbr_cmd;
-
-    bootloader_settings_get(&bootloader_settings);
-
-    if (bootloader_settings.bl_image_size != 0)
-    {
-        uint32_t bl_image_start = (bootloader_settings.sd_image_size == 0) ?
-                                  DFU_BANK_1_REGION_START :
-                                  bootloader_settings.sd_image_start +
-                                  bootloader_settings.sd_image_size;
-
-        sd_mbr_cmd.command               = SD_MBR_COMMAND_COPY_BL;
-        sd_mbr_cmd.params.copy_bl.bl_src = (uint32_t *)(bl_image_start);
-        sd_mbr_cmd.params.copy_bl.bl_len = bootloader_settings.bl_image_size / sizeof(uint32_t);
-
-        return sd_mbr_command(&sd_mbr_cmd);
-    }
-    return NRF_SUCCESS;
-}
-
-uint32_t dfu_bl_image_validate(void)
-{
-    bootloader_settings_t settings;
-    bootloader_settings_get(&settings);
-    uint32_t const size = settings.bl_image_size;
-    if (size == 0) return NRF_SUCCESS;
-
-    uint32_t *installed = (uint32_t *)BOOTLOADER_REGION_START;
-    if (settings.sd_image_size != 0) {
-        return dfu_compare_block(installed, (uint32_t *)(settings.sd_image_start + settings.sd_image_size), size);
-    }
-    // The staged image may have been installed by either banking layout.
-    if (dfu_compare_block(installed, (uint32_t *)DFU_BANK_0_REGION_START, size) == NRF_SUCCESS) {
-        return NRF_SUCCESS;
-    }
-    return dfu_compare_block(installed, (uint32_t *)DFU_BANK_1_REGION_START, size);
 }

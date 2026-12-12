@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define DFU_SERIAL_STALL_TIMEOUT_MS 15000u
 #define DFU_IDLE_TIMEOUT_MS    720000u
 #define DFU_RESET_QUIET_MS      1000u
 #define DFU_RESET_DEBOUNCE_MS     30u

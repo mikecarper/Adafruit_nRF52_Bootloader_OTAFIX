@@ -42,11 +42,16 @@ app_update = source.index(
     "bool const reset_after_app_update = bootloader_dfu_app_update_complete();",
     copy_end,
 )
-teardown = source.index("board_teardown();", app_update)
-app_reset = source.index("otafix_system_reset();", teardown)
-delta_apply = source.index("ota_delta_check_and_apply()", app_reset)
-if not (app_update < teardown < app_reset < delta_apply):
-    raise AssertionError("completed application updates must reset after teardown and before app launch")
+reboot = function(source, "static void reboot_after_dfu(")
+completed = function(source, "if (reset_after_app_update)")
+if "reboot_after_dfu(entry);" not in completed or not (
+    reboot.index("ble_watchdog_release(entry);") < reboot.index("board_teardown();")
+    < reboot.index("otafix_system_reset();")
+):
+    raise AssertionError("completed updates keep UI through the watchdog wait and release it before software reset")
+delta_apply = source.index("ota_delta_check_and_apply()", app_update)
+if source.index("if (reset_after_app_update)", app_update) >= delta_apply:
+    raise AssertionError("completed application updates must reset before delta apply")
 if "_ota_dfu && bootloader_dfu_app_update_complete()" in source:
     raise AssertionError("UF2/CDC application completion must not direct-jump out of live USB state")
 
@@ -95,6 +100,7 @@ static struct { uint32_t GPREGRET; } power;
 static bool pending, copy_needs_recovery, already_done;
 static unsigned fail_step, calls, finalizations, resets, led;
 static bool bootloader_dfu_sd_in_progress(void) { return pending; }
+static void ble_watchdog_release(uint32_t entry) { assert(pending && !calls && entry == 0); }
 static void led_state(unsigned state) { led = state; }
 static void otafix_system_reset(void) { ++resets; }
 static unsigned step(unsigned n) {

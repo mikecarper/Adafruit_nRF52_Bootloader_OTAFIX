@@ -4,6 +4,8 @@
 #include "../wiscore_rak4631_board/board.h"
 #include "../wisblock_oled.h"
 
+#define OTAFIX_PACK_THUMB_CALLS 1
+
 // RAK15001 Slot C uses the WisBlock SPI bus. A header-wired W25Q16 uses
 // TX1/RX1/IO1 for its bus; both layouts have distinct handoff markers.
 #define MOTA_RAK_AUTO_STORE 1

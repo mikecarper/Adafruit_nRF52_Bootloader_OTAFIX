@@ -77,11 +77,10 @@ int main(void) {
   inserted = true; stack_connected = false;
   dfu_poll_usb_hotplug();
   assert(resets == 1 && stops == 2 && disables == 1);
-#ifdef MOTA_RAK_SD_STORE
   assert(power.GPREGRET == (DFU_MAGIC_OTA_USB | DFU_MAGIC_OTA_WDT));
-#else
-  assert(power.GPREGRET == DFU_MAGIC_OTA_USB);
-#endif
+  power.GPREGRET = 0xff; // A non-BLE marker with bit 2 set does not own the watchdog.
+  dfu_poll_usb_hotplug();
+  assert(resets == 2 && power.GPREGRET == DFU_MAGIC_OTA_USB);
 }
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-usb-hotplug-") as directory:
@@ -130,135 +129,126 @@ int main(void) {
                            input=harness, text=True, check=True)
             subprocess.run([str(binary)], check=True)
 
-    def test_main_rearms_invalid_ble_entry_and_releases_valid_application(self):
+    def test_ble_watchdog_ownership_and_handoff(self):
         source = (ROOT / "src/main.c").read_text()
-        rearm = "if (!valid_app && NRF_POWER->GPREGRET == 0)"
-        release = "if (NRF_POWER->GPREGRET == DFU_MAGIC_OTA_RESET)"
-        entry_at = source.index(rearm)
-        self.assertLess(entry_at, source.index("ble_stack_init();", entry_at))
-        release_at = source.index(release)
-        self.assertLess(release_at, source.index("bootloader_app_start();"))
+        mode = function(source, "static void check_dfu_mode(void) {")
+        entry = mode.index("ble_watchdog_arm(valid_app);")
+        self.assertLess(entry, mode.index("board_display_init()"))
+        self.assertLess(entry, mode.index("ble_stack_init();"))
+        main = function(source, "int main(void)")
+        handoff = main[main.index("board_watchdog_teardown();"):main.index("bootloader_app_start();")]
+        self.assertIn("ble_watchdog_release(0);", handoff)
+        completed = function(main, "if (reset_after_app_update)")
+        self.assertIn("reboot_after_dfu(entry);", completed)
+        reboot = function(source, "static void reboot_after_dfu(")
+        self.assertLess(reboot.index("ble_watchdog_release(entry);"), reboot.index("board_teardown();"))
         harness = r'''
-#include <assert.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include "dfu_entry.h"
-static struct { uint32_t GPREGRET, GPREGRET2; } power;
-#define NRF_POWER (&power)
-static void enter_ble(bool valid_app) {
-'''
-        harness += function(source, rearm) + "}\nstatic void enter_app(void) {\n"
-        harness += function(source, release) + "}\n"
-        harness += r'''
-int main(void) {
-  const uint32_t magics[] = {0, DFU_MAGIC_OTA_RESET, 0x4E, 0x57, 0x6D, 0xD1, 0xFF};
-#ifdef DUALBANK_FW
-  reset_case(false, 0);
-  bootloader_dfu_update_process(&(dfu_update_status_t){.status_code = DFU_UPDATE_APP_COMPLETE,
-      .app_staged = true, .app_crc = 0x5432, .app_size = 1024});
-  assert(saves == 1 && saved.bank_1 == BANK_VALID_APP && saved.bank_0 == BANK_VALID_APP);
-  assert(saved.bank_0_crc == 0x5432 && saved.bank_0_size == 1024);
-#endif
-  for (unsigned valid = 0; valid != 2; ++valid) {
-    for (unsigned i = 0; i != sizeof(magics) / sizeof(magics[0]); ++i) {
-      power.GPREGRET = magics[i]; power.GPREGRET2 = 0xD5;
-      enter_ble(valid != 0);
-      assert(power.GPREGRET == (!valid && magics[i] == 0 ? DFU_MAGIC_OTA_RESET : magics[i]));
-      assert(power.GPREGRET2 == 0xD5);
-      enter_app();
-      assert(power.GPREGRET == ((!valid && magics[i] == 0) || magics[i] == DFU_MAGIC_OTA_RESET ? 0 : magics[i]));
-      assert(power.GPREGRET2 == 0xD5);
-    }
-  }
-  /* Pin/watchdog re-entry repeatedly consumes and re-arms the same owned hint. */
-  for (unsigned restart = 0; restart != 4; ++restart) {
-    power.GPREGRET = 0;
-    enter_ble(false);
-    assert(dfu_entry_reset_magic(power.GPREGRET) == DFU_MAGIC_OTA_RESET);
-    assert(dfu_entry_single_button_route(true, false, true, false) == DFU_SINGLE_BUTTON_BLE);
-  }
-  return 0;
-}
-'''
-        with tempfile.TemporaryDirectory(prefix="otafix-ble-entry-") as directory:
-            binary = Path(directory) / ("entry.exe" if os.name == "nt" else "entry")
-            subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                            "-Werror", "-I" + str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
-                           input=harness, text=True, check=True)
-            subprocess.run([str(binary)], check=True)
-
-
-    def test_rak_ble_arms_and_releases_only_a_bootloader_owned_watchdog(self):
-        source = (ROOT / "src/main.c").read_text()
-        begin = source.index("      // Keep the retry state and watchdog ownership")
-        entry = source[begin:source.index("#else", begin)]
-        header = r'''
 #include <assert.h>
 #include <setjmp.h>
 #include <stdint.h>
-#define MOTA_RAK_SD_STORE 1
 #include "dfu_entry.h"
+#include "dfu_status.h"
+#define DFU_HAS_DISPLAY 1
+static dfu_ui_state_t shown;
+static bool committed;
+static unsigned frames;
+static bool bootloader_dfu_app_update_complete(void) { return committed; }
+void board_dfu_status(dfu_ui_state_t state) { shown = state; }
+static void board_display_poll(void) { ++frames; }
 #define WDT_CONFIG_SLEEP_Msk 1u
 #define WDT_RREN_RR0_Msk 1u
-static struct { uint32_t GPREGRET; } power;
-static struct { uint32_t RUNSTATUS, CONFIG, CRV, RREN, TASKS_START; } watchdog;
+#define WDT_RR_RR_Reload 0x6e524635u
+static struct { uint32_t GPREGRET, GPREGRET2; } power;
+static struct { uint32_t RUNSTATUS, CONFIG, CRV, RREN, TASKS_START, RR[8]; } watchdog;
 #define NRF_POWER (&power)
 #define NRF_WDT (&watchdog)
 static jmp_buf waiting_for_watchdog;
 #define __WFE() longjmp(waiting_for_watchdog, 1)
 '''
-        release = function(source, "static void ble_watchdog_release(")
-        start = function((ROOT / "src/watchdog.c").read_text(), "void otafix_watchdog_start(")
-        cases = r'''
-int main(void) {
-  power.GPREGRET = 0;
-  enter_ble(power.GPREGRET, false);
-  assert(power.GPREGRET == (DFU_MAGIC_OTA_RESET | DFU_MAGIC_OTA_WDT));
-  assert(watchdog.CONFIG == 1 && watchdog.CRV == 15 * 32768 &&
-         watchdog.RREN == 1 && watchdog.TASKS_START == 1);
-  watchdog.RUNSTATUS = 1;
+        watchdog = (ROOT / "src/watchdog.c").read_text()
+        harness += function(watchdog, "void otafix_watchdog_start(") + "\n"
+        harness += function(watchdog, "void otafix_watchdog_feed(") + "\n"
+        harness += function(source, "static void ble_watchdog_arm(") + "\n"
+        harness += function(source, "static void ble_watchdog_release(") + "\n"
+        harness += r'''
+static void expect_release(uint32_t magic, uint32_t next) {
+  power.GPREGRET = magic;
+  committed = next == 0;
+  frames = 0;
   if (setjmp(waiting_for_watchdog) == 0) {
-    ble_watchdog_release(0);
-    assert(!"a bootloader-owned watchdog must expire before handoff");
+    ble_watchdog_release(next);
+    assert(!"watchdog must expire before app or copy handoff");
   }
-  assert(power.GPREGRET == 0);
-  power.GPREGRET = DFU_MAGIC_OTA_RESET | DFU_MAGIC_OTA_WDT;
-  if (setjmp(waiting_for_watchdog) == 0) {
-    ble_watchdog_release(0x6e);
-    assert(!"an idle reboot must also release the bootloader watchdog");
-  }
-  assert(power.GPREGRET == 0x6e);
+  assert(frames == 1 && shown == (committed ? DFU_UI_SAVED : DFU_UI_RESTART));
+  assert(power.GPREGRET == next);
+}
 
-  power.GPREGRET = DFU_MAGIC_OTA_RETRY;
-  watchdog.CRV = 60 * 32768; watchdog.RREN = 0x40; watchdog.TASKS_START = 0;
-  enter_ble(power.GPREGRET, false);
-  assert(power.GPREGRET == DFU_MAGIC_OTA_RETRY);
-  assert(watchdog.CRV == 60 * 32768 && watchdog.RREN == 0x40 && watchdog.TASKS_START == 0);
+int main(void) {
+  power.GPREGRET2 = 0xd5;
+  const uint32_t entries[] = {0, DFU_MAGIC_OTA_RESET, DFU_MAGIC_OTA_RESUME, DFU_MAGIC_OTA_RESUME | DFU_MAGIC_OTA_WDT};
+  for (unsigned valid = 0; valid < 2; ++valid) {
+    for (unsigned i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
+      watchdog.RUNSTATUS = 0;
+      watchdog.TASKS_START = 0;
+      power.GPREGRET = entries[i];
+      ble_watchdog_arm(valid);
+      assert(power.GPREGRET == 0xbc && dfu_ble_start_interrupted(power.GPREGRET));
+      assert(watchdog.CONFIG == 1 && watchdog.CRV == 15 * 32768 &&
+             watchdog.RREN == 1 && watchdog.TASKS_START == 1);
+      watchdog.RUNSTATUS = 1;
+      expect_release(0xbc, 0);
+      expect_release(0xac, 0x6e);
+      expect_release(0xae, 0x70);
+      expect_release(0xaf, DFU_MAGIC_OTA_RESET);
+    }
+  }
+  // Inherited application watchdogs keep their channels and timeout.
+  watchdog.CRV = 60 * 32768; watchdog.RREN = 0x42; watchdog.TASKS_START = 0;
+  power.GPREGRET = DFU_MAGIC_OTA_RESET;
+  ble_watchdog_arm(false);
+  assert(power.GPREGRET == 0xb8);
+  assert(watchdog.CRV == 60 * 32768 && watchdog.RREN == 0x42 && watchdog.TASKS_START == 0);
+  for (unsigned i = 0; i < 8; ++i) {
+    assert(watchdog.RR[i] == (i == 1 || i == 6 ? 0x6e524635u : 0u));
+  }
   if (setjmp(waiting_for_watchdog) != 0) assert(false);
   ble_watchdog_release(0);
   assert(power.GPREGRET == 0 && watchdog.RUNSTATUS == 1);
-
+  ble_watchdog_arm(true);
+#ifdef MOTA_RAK_SD_STORE
+  assert(power.GPREGRET == 0xb8);
+#else
+  assert(power.GPREGRET == DFU_MAGIC_OTA_START_APP);
+#endif
   power.GPREGRET = DFU_MAGIC_OTA_USB | DFU_MAGIC_OTA_WDT;
-  enter_ble(power.GPREGRET, true);
-  assert(power.GPREGRET == (DFU_MAGIC_OTA_RETRY | DFU_MAGIC_OTA_WDT));
+  ble_watchdog_arm(false);
+#ifdef MOTA_RAK_SD_STORE
+  assert(power.GPREGRET == 0xbd);
+#else
+  assert(power.GPREGRET == 0xbc);
+#endif
+  assert(watchdog.TASKS_START == 0);
   watchdog.RUNSTATUS = 0;
   ble_watchdog_release(0);
   assert(power.GPREGRET == 0);
-  power.GPREGRET = 0x6B; /* Existing mOTA bootloader apply request. */
-  ble_watchdog_release(0);
-  assert(power.GPREGRET == 0x6B);
+
+  const uint32_t other[] = {0x6a, 0x6b, 0x4e, 0x57, 0x6d, 0xd1, 0xff};
+  for (unsigned i = 0; i < sizeof(other) / sizeof(other[0]); ++i) {
+    power.GPREGRET = other[i];
+    ble_watchdog_arm(false);
+    ble_watchdog_release(0);
+    assert(power.GPREGRET == other[i] && !watchdog.TASKS_START);
+  }
+  assert(power.GPREGRET2 == 0xd5);
 }
 '''
-        harness = header + start + release + """
-static void enter_ble(uint32_t gpregret, bool ble_usb) {
-  bool ble_reconnecting = (gpregret & ~DFU_MAGIC_OTA_WDT) == DFU_MAGIC_OTA_RESUME;
-""" + entry + "}\n" + cases
         with tempfile.TemporaryDirectory(prefix="otafix-owned-watchdog-") as directory:
             binary = Path(directory) / ("watchdog.exe" if os.name == "nt" else "watchdog")
-            subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
-                            "-Werror", "-I" + str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
-                           input=harness, text=True, check=True)
-            subprocess.run([str(binary)], check=True)
+            for flags in ([], ["-DMOTA_RAK_SD_STORE"]):
+                subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
+                                "-Werror", *flags, "-I" + str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
+                               input=harness, text=True, check=True)
+                subprocess.run([str(binary)], check=True)
 
     def test_hint_is_owned_by_ble_and_cleared_only_after_settings_commit(self):
         source = (CORE / "bootloader.c").read_text()
@@ -273,6 +263,10 @@ static void enter_ble(uint32_t gpregret, bool ble_usb) {
 #include "bootloader_types.h"
 #include "dfu_entry.h"
 #define NRF_SUCCESS 0u
+#include "dfu_status.h"
+void board_dfu_retry(dfu_ui_state_t reason) {
+  assert(reason == DFU_UI_LINK_LOST || reason == DFU_UI_FAILED);
+}
 #define PSTORAGE_STORE_OP_CODE 1u
 #define PSTORAGE_CLEAR_OP_CODE 2u
 static jmp_buf fatal;
@@ -345,7 +339,7 @@ static void callback(unsigned operation) {
   pstorage_callback_handler(NULL, operation, NRF_SUCCESS, NULL, 0);
 }
 int main(void) {
-  const uint32_t magics[] = {0, DFU_MAGIC_OTA_RESET, 0x4E, 0x57, 0x6D, 0xD1, 0xFF};
+  const uint32_t magics[] = {0, DFU_MAGIC_OTA_RESET, 0xac, 0xad, 0xae, 0xaf, 0x4E, 0x57, 0x6D, 0xD1, 0xFF};
   for (unsigned use_ota = 0; use_ota != 2; ++use_ota) {
     for (unsigned i = 0; i != sizeof(magics) / sizeof(magics[0]); ++i) {
       reset_case(use_ota != 0, magics[i]);

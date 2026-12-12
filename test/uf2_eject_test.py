@@ -27,15 +27,18 @@ class Uf2EjectTests(unittest.TestCase):
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "dfu_status.h"
+void board_dfu_retry(dfu_ui_state_t reason) { assert(reason == DFU_UI_TIMEOUT); }
+void board_dfu_status(dfu_ui_state_t state) { assert(state == DFU_UI_FAILED); }
 #include "dfu_entry.h"
 #include "dfu_timeout.h"
 #include "usb/dfu_write_owner.h"
 #define DUAL_BLE_DFU 1
 #define CFG_TUD_MSC 1
 #define TU_ASSERT(condition, result) do { if (!(condition)) return (result); } while (0)
-enum { BOOTLOADER_UPDATING, BOOTLOADER_COMPLETE, BOOTLOADER_TIMEOUT, BOOTLOADER_SYS_RESET,
+typedef enum { BOOTLOADER_UPDATING, BOOTLOADER_COMPLETE, BOOTLOADER_TIMEOUT, BOOTLOADER_SYS_RESET,
        BOOTLOADER_RESET_TO_SELF, BOOTLOADER_APP_COMPLETE, BOOTLOADER_SETTINGS_SAVING,
-       BOOTLOADER_IDLE_RESET };
+       BOOTLOADER_IDLE_RESET } bootloader_status_t;
 enum { DFU_TIMEOUT = 13 };
 typedef struct { unsigned status_code; } dfu_update_status_t;
 static struct { bool aborted; unsigned updateKind; } _wr_state;
@@ -50,6 +53,7 @@ static uint32_t board_millis(void) { return now; }
 static bool pstorage_write_pending(void) { return flash_pending; }
 bool dfu_serial_write_active(void) { return false; }
 static bool dfu_bank_is_idle(void) { return bank_idle; }
+static bool is_ota(void) { return true; }
 static bool secure_dfu_ble_has_session(void) { return secure_session; }
 static bool bootloader_app_is_valid(void) { ++checks; return valid_app; }
 static void bootloader_dfu_update_process(dfu_update_status_t const *event) {
@@ -81,7 +85,7 @@ static int write_block(uint32_t lba, uint8_t *data, void *state) {
             (boot, "static bool bootloader_dfu_control_idle(void)"),
             (boot, "static void bootloader_dfu_leave(void)"),
             (boot, "void bootloader_dfu_exit_if_idle(void)"),
-            (boot, "static void bootloader_dfu_reset_if_quiet(void)"),
+            (boot, "static void bootloader_dfu_reset_if_quiet("),
             (boot, "static void wait_for_events(void)"),
         ):
             harness += function(source, signature) + "\n"
@@ -188,6 +192,9 @@ typedef struct {
 typedef struct { unsigned numBlocks, numWritten, updateKind; bool aborted; } WriteState;
 static WriteState _wr_state;
 static bool _first_write = true, _app_completion_pending, _app_completion_after_eject;
+enum { DFU_UI_FAILED };
+static unsigned failures;
+static void board_dfu_status(unsigned status) { assert(status == DFU_UI_FAILED); ++failures; }
 static bool accept_copy;
 static jmp_buf mbr_reset;
 static unsigned copies, resets, discards, led;
@@ -215,6 +222,7 @@ int main(void) {
   staged[0] = 1;
   _wr_state = (WriteState){1, 1, UF2_UPDATE_KIND_BOOTLOADER, false};
   tud_msc_write10_complete_cb(0);
+  assert(failures == 1);
   assert(copies == 1 && discards == 1 && resets == 0 && led == STATE_USB_MOUNTED);
   tud_msc_write10_complete_cb(0); // A later metadata write cannot replay the failed image.
   assert(copies == 1);
@@ -302,6 +310,8 @@ int main(void) {
 #include <stdint.h>
 #include <string.h>
 #include BOARD_HEADER
+#include "dfu_status.h"
+void board_dfu_status(dfu_ui_state_t state) { assert(state == DFU_UI_FAILED); }
 #include "usb/uf2/uf2_transfer_state.h"
 typedef struct { uint8_t updateKind; bool aborted, appValidated; unsigned numWritten, numBlocks; } WriteState;
 enum { UF2_UPDATE_KIND_BOOTLOADER = 2, DFU_RESET = 4,

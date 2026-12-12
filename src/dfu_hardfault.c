@@ -53,8 +53,7 @@ __attribute__((naked, noreturn, section(".text.otafix_reset"))) void HardFault_H
 #endif
                  "2: movs r0, #0xA8\n"
                  "3: str r0, [r1]\n"
-                 "b.n otafix_system_reset\n"
-                 "1: b 1b\n"
+                 "1: b.n otafix_system_reset\n"
 #if defined(MOTA_RAK_SD_STORE)
                  :
                  : [wdt] "i"(DFU_MAGIC_OTA_WDT), [ble] "i"(DFU_MAGIC_OTA_RESET)

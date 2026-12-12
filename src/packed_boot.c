@@ -1,5 +1,6 @@
 /* Expand only this bootloader's build-time code image, before entering main.
  * The application and staging media never supply compressed executable code. */
+#define OTAFIX_CRC32_IMPLEMENTATION
 #include "crc32.h"
 #include "watchdog.h"
 #include "tinf.h"

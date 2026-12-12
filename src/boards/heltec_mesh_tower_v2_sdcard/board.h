@@ -3,6 +3,8 @@
 
 #include "../heltec_mesh_tower_v2/board.h"
 
+#define OTAFIX_PACK_THUMB_CALLS 1
+
 // MeshTower V2 onboard microSD socket, Heltec partial reference circuit.
 #define MOTA_SD_CARD     1
 #define MOTA_SD_CS_PIN   _PINNUM(1, 0)

@@ -53,6 +53,18 @@ bool board_display_init(void) {
   return true;
 }
 
+void board_display_status(const uint8_t *columns) {
+  if (present && !oled_status(9, columns)) {
+    board_display_teardown();
+  }
+}
+
+void board_display_progress(unsigned percent) {
+  if (present && !oled_progress(10, percent)) {
+    board_display_teardown();
+  }
+}
+
 static void draw_wait(bool ble) {
   if (!present) return;
   uint8_t pixels[1 + 128] = {0x40};

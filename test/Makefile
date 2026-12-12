@@ -259,7 +259,7 @@ uf2_volume_empty_test: UF2_VOLUME_FLAGS = -DDFU_COMPACT_UI
 uf2_volume_signed_test: UF2_VOLUME_FLAGS = -DSIGNED_FW -DFORCE_UF2 -DDFU_COMPACT_UI
 uf2_volume_signed_cdc_test: UF2_VOLUME_FLAGS = -DSIGNED_FW
 UF2_VOLUME_TESTS = uf2_volume_test uf2_volume_standard_test uf2_volume_empty_test uf2_volume_signed_test uf2_volume_signed_cdc_test
-$(UF2_VOLUME_TESTS): uf2_volume_test.c $(SRC)/usb/tusb_config.h $(SRC)/usb/dfu_write_owner.h $(SRC)/usb/uf2/ghostfat.c $(wildcard uf2_stubs/*.h) \
+$(UF2_VOLUME_TESTS): uf2_volume_test.c $(SRC)/dfu_status.h $(SRC)/usb/tusb_config.h $(SRC)/usb/dfu_write_owner.h $(SRC)/usb/uf2/ghostfat.c $(wildcard uf2_stubs/*.h) \
                  $(wildcard $(SRC)/usb/uf2/*.h)
 	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -DNRF52840_XXAA $(UF2_VOLUME_FLAGS) \
 		-I uf2_stubs -I . -I $(SRC) -I $(SRC)/usb/uf2 uf2_volume_test.c -o $@
@@ -313,7 +313,7 @@ $(DISPLAY_PROBE_TESTS): display_probe_test.c $(SRC)/boards/display_probe.h \
   $(SRC)/boards/heltec_t114/board.h $(SRC)/boards/lilygo_techo_lite/board.h $(SRC)/boards/heltec_rc52/board.h
 	$(CC) $(CFLAGS) $(INC) -I $(SRC)/boards/$(DISPLAY_PROBE_BOARD) -DOTAFIX_PACKED_CODE=1 $< -o $@
 
-rak_oled_test: rak_oled_test.c $(SRC)/boards/rak_oled.c $(SRC)/boards/oled_twim.h \
+rak_oled_test: rak_oled_test.c $(SRC)/dfu_status.h $(SRC)/boards/rak_oled.c $(SRC)/boards/oled_twim.h \
   $(SRC)/boards/wisblock_oled.h $(SRC)/boards/wiscore_rak3401_auto/board.h \
   $(SRC)/boards/wiscore_rak3401/board.h $(SRC)/dfu_wait_labels.h
 	$(CC) $(CFLAGS) $(INC) -I ../lib/nrfx/hal -I $(SRC)/boards/wiscore_rak3401_auto -DOTAFIX_PACKED_CODE=1 $< -o $@
@@ -345,6 +345,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test bootloade
 	python3 cf2_guard_test.py
 	python3 peer_data_linker_test.py
 	python3 bootloader_handoff_test.py
+	python3 softdevice_activation_test.py
 	python3 t1000_button_entry_test.py
 	python3 ble_advertising_test.py
 	python3 ble_dis_layout_test.py

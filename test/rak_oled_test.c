@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "dfu_status.h"
 #include "board.h"
 
 #define BOARDS_H
@@ -23,7 +24,8 @@ static struct {
 #define nrf_twim_frequency_set(...) ((void)0)
 static bool enabled, rail_latch;
 static bool expect_rail_high;
-static unsigned panel_address, pages;
+static unsigned status_rows;
+static unsigned panel_address, pages, bars;
 #define nrf_twim_enable(bus) (enabled = true)
 #define nrf_twim_disable(bus) (enabled = false)
 #define nrf_twim_pins_set(bus, scl, sda) \
@@ -59,6 +61,15 @@ static void rx_reply(uint8_t *buf, unsigned len) {
 static void tx_reply(const uint8_t *buf, unsigned len) {
   if (!len) return;
   if (len == 133 && buf[0] == 0x40) ++pages;
+  if (len == DFU_STATUS_COLUMNS + 1) {
+    assert(buf[0] == 0x40 && buf[1] == 0x83 && buf[DFU_STATUS_COLUMNS] == 0x4f);
+    ++status_rows;
+  }
+  if (len == 101) {
+    assert(buf[0] == 0x40);
+    for (unsigned x = 0; x < 100; ++x) assert(buf[1 + x] == (x < 37 ? 0xff : 0x81));
+    ++bars;
+  }
   reply();
 }
 
@@ -79,7 +90,21 @@ int main(void) {
       assert(board_display_init() == (mode != 0));
       if (mode == 3) panel_address = 0; // Failure during the wait screen
       screen_draw_drag();
-      if (mode == 1 || mode == 2) assert(pages == 8);
+      uint8_t text[DFU_STATUS_COLUMNS] = {0x83};
+      text[DFU_STATUS_COLUMNS - 1] = 0x4f;
+      status_rows = 0;
+      board_display_status(text);
+      assert(status_rows == (unsigned)(mode == 1 || mode == 2));
+      bars = 0;
+      board_display_progress(37);
+      if (mode == 1 || mode == 2) {
+        assert(pages == 8 && bars == 1);
+        panel_address = 0;
+        board_display_progress(80);
+        assert(!present && !enabled);
+      } else {
+        assert(bars == 0);
+      }
       if (mode == 0 || mode == 3) assert(!enabled && !board_display_init());
       board_display_teardown();
       assert(!enabled && gpio.PIN_CNF[2] == config && rail_latch == latch);

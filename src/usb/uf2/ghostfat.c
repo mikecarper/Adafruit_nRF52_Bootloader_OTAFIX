@@ -488,6 +488,9 @@ static bool erase_bootloader_staging(WriteState* state) {
   }
 #endif
 
+  if (!state->bootloaderEraseOffset) {
+    board_dfu_status(DFU_UI_ERASE);
+  }
   uint32_t const page_addr = BOOTLOADER_ADDR_NEW_RECEIVED + state->bootloaderEraseOffset;
   flash_nrf5x_erase(page_addr, CODE_PAGE_SIZE);
   state->bootloaderEraseOffset += CODE_PAGE_SIZE;
@@ -510,6 +513,9 @@ static bool prepare_app_block(UF2_Block const* block, WriteState* state) {
       // Direct app UF2 does not use the legacy page cache. Its previous owner
       // must have released the USB writer before this transfer can start.
       flash_nrf5x_discard();
+      if (!state->numWritten) {
+        board_dfu_status(DFU_UI_ERASE);
+      }
       flash_nrf5x_invalidate_app_settings();
       return false;
     }
@@ -724,6 +730,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
   uf2_transfer_commit(block->blockNo, &state->numWritten, state->writtenMask);
 
   if (state->numWritten >= state->numBlocks) {
+    board_dfu_status(DFU_UI_VERIFY);
     bool const update_bootloader = state->updateKind == UF2_UPDATE_KIND_BOOTLOADER;
 
     if (update_bootloader) {
@@ -769,5 +776,10 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
     }
   }
 
+  // Only new, accepted firmware blocks advance the transfer indicator.
+  if (!state->aborted) {
+    board_dfu_progress(state->numWritten * UF2_FIRMWARE_BYTES_PER_SECTOR,
+                       state->numBlocks * UF2_FIRMWARE_BYTES_PER_SECTOR);
+  }
   return BPB_SECTOR_SIZE;
 }
