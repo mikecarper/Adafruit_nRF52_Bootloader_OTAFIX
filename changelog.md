@@ -1,6 +1,8 @@
 # Adafruit nRF52 Bootloader Changelog
 
-## Unreleased
+## OTAFIX 2.4.15
+
+See the [release notes](docs/release-2.4.15.md).
 
 - Show BLE connection, erase, write and verification stages on supported
   displays. During longer writes, show average kB/s and estimated seconds

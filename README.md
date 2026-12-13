@@ -16,16 +16,17 @@ interrupted. The lock covers wired firmware updates through OTAFIX while the
 policy is present. Bluetooth DFU and physical debug access retain their
 existing authorization requirements.
 
-## OTAFIX 2.4.14
+## OTAFIX 2.4.15
 
-The [2.4.14 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14)
-adds recovery from interrupted USB and Bluetooth application updates. After
-12 minutes of inactivity, a radio with a bootable application restarts it.
-Compatible boards and Companion firmware can also keep a previous application
-in external storage for rollback. See the [release notes](docs/release-2.4.14.md)
-for downloads and the results from physical radios.
+The [2.4.15 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15)
+shows update progress on supported displays and pulses the LED during
+writes. If a Legacy serial transfer stalls for 20 seconds, wait for USB to
+reconnect and restart the transfer. A 15-second watchdog guards Bluetooth
+startup. The bootloader can resume a staged SoftDevice update after a reset.
+See the [release notes](docs/release-2.4.15.md) for downloads and hardware
+test results.
 
-The [signed-only edition](docs/release-2.4.14-signed-only.md) uses an
+The [signed-only edition](docs/release-2.4.15-signed-only.md) uses an
 owner-provisioned key for Nordic DFU.
 
 ## Update capabilities by board
@@ -59,13 +60,13 @@ before using it: first install the bridge matching the **installed bootloader**,
 then the normal bootloader matching the **physical board**. Recovery packages are
 separately labelled and must not be left installed for normal operation.
 
-Use `OTAFIX-2.4.14-R_recovery.zip` from the
-[2.4.14 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14)
+Use `OTAFIX-2.4.15-R_recovery.zip` from the
+[2.4.15 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15)
 for current bridges. It includes the legacy MeshCore Bluetooth DFU reset
 fallback. The [historical 2.4.11 correction](docs/release-2.4.11-recovery-correction.md)
 records its original Nordic nRF Connect and MeshCore Open qualification,
 including unchanged settings and the one-time DFU ZIP bootstrap for older
-applications without `EndF`. The 2.4.14 release retains those protections.
+applications without `EndF`. The 2.4.15 release retains those protections.
 
 ## Updating an application
 
@@ -540,7 +541,7 @@ candidates are not release artifacts.
   optional storage record and the 64 KiB arena. Older applications continue to
   see the standard internal bootloader contract.
 
-  Current 2.4.14 normal releases publish `wiscore_rak3401_auto` and
+  Current 2.4.15 normal releases publish `wiscore_rak3401_auto` and
   `wiscore_rak4631_auto` only. The old `board` and dedicated external profiles
   remain buildable for maintenance. The separate recovery ZIP keeps bridges
   for installed historical identities, including `*_AUTO_DFU`; those older
@@ -792,7 +793,7 @@ make BOARD=heltec_t096 SIGNED_FW=1 \
 The resulting DFU 0.8 ZIP is signed in the standard Nordic Legacy format. The
 private key is used only for package generation and must not be committed.
 
-Use the [OTAFIX 2.4.14 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14)
+Use the [OTAFIX 2.4.15 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15)
 and its exact-board download manifest. Check the required internal, SD, or QSPI
 apply mode before installing.
 
@@ -806,9 +807,9 @@ instructions for signing a custom OTAFIX variant.
 
 ### Historical 2.4.6 field recipe: update a GAT562 bootloader over LoRa
 
-For current bootloader packages, use the 2.4.14 signed bundle and the updater
+For current bootloader packages, use the 2.4.15 signed bundle and the updater
 above. The following archived recipe describes the separate 2.4.6 field kit;
-2.4.14 does not bundle that kit.
+2.4.15 does not bundle that kit.
 
 Download `GAT562-OTAFIX-2.4.6-LoRa-field-kit.zip` and its `.sha256` sidecar from
 the OTAFIX 2.4.6 release. This is a phone-driven update:
@@ -881,7 +882,7 @@ normally takes about 1m45s to 3m10s including verification and reboot. The
 included `README.txt` covers routed links, three-minute safety handoffs,
 pre-deployment provisioning, exact hashes, and recovery.
 
-### Example: ordinary RAK4631 from an older OTAFIX to 2.4.14
+### Example: ordinary RAK4631 from an older OTAFIX to 2.4.15
 
 This example upgrades an ordinary RAK4631 with the `4631_DFU` bootloader
 identity to the normal compatible `wiscore_rak4631_auto` image. That image
@@ -889,7 +890,7 @@ retains the identity and internal bootloader staging contract. It is not for
 a RAK3401, WisMesh Tag, historical `4631_AUTO_DFU`, or dedicated external
 RAK identities; those need the matching migration or recovery procedure.
 All filenames below are on the
-[OTAFIX 2.4.14 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.14).
+[OTAFIX 2.4.15 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15).
 
 **Do not do this while OTAFIX 2.4.3 is installed:** do not drag any application
 `.uf2`, such as a MeshCore application UF2, onto the mounted `RAK4631` drive.
@@ -901,14 +902,14 @@ The available paths have different preservation guarantees:
 
 | Path | Release artifact | Application and node data |
 | --- | --- | --- |
-| Signed LoRa bootloader update | `OTAFIX-2.4.14-bootloader-mota.zip`, containing `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14.mota` | Preserved by design |
-| Dedicated USB bootloader-family UF2 (not an application UF2) | `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_mbr.uf2` | Preserved when the guarded staging check accepts the running application |
-| Serial or BLE Legacy DFU | `wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_s140_6.1.1.zip` | Application must be reinstalled; application-owned data is not guaranteed |
-| SWD sector programming | `wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_s140_6.1.1.hex` | Normally preserved without a chip recover; a recover erases everything |
+| Signed LoRa bootloader update | `OTAFIX-2.4.15-bootloader-mota.zip`, containing `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15.mota` | Preserved by design |
+| Dedicated USB bootloader-family UF2 (not an application UF2) | `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_mbr.uf2` | Preserved when the guarded staging check accepts the running application |
+| Serial or BLE Legacy DFU | `wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_s140_6.1.1.zip` | Application must be reinstalled; application-owned data is not guaranteed |
+| SWD sector programming | `wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_s140_6.1.1.hex` | Normally preserved without a chip recover; a recover erases everything |
 
 Back up the node before using a path that does not guarantee preservation. A
 MeshCore application ZIP only replaces MeshCore and does not upgrade OTAFIX.
-Conversely, `OTAFIX-2.4.14-bootloader-mota.zip` is an archive of signed `.mota`
+Conversely, `OTAFIX-2.4.15-bootloader-mota.zip` is an archive of signed `.mota`
 packages and metadata; it is not a Nordic Legacy DFU ZIP and must not be given
 to a Serial/BLE DFU client.
 
@@ -936,8 +937,8 @@ replace S140 6.1.1, MeshCore, the node identity, settings, messages, or ExtraFS.
    `4631_DFU`, stages it, displays the staged MID and image hash, and asks once
    more before installation.
 6. After the RAK4631 reboots, run the updater again with `--check-only`, or run
-   `get bootloader.ver` in the MeshCore CLI. It should report OTAFIX 2.4.14
-   (`0x02040EFF`).
+   `get bootloader.ver` in the MeshCore CLI. It should report OTAFIX 2.4.15
+   (`0x02040FFF`).
 
 The equivalent manual MeshCore sequence, after a compatible source is serving
 the exact package, is:
@@ -958,11 +959,11 @@ from another board or release.
 Use this for a local USB upgrade when the RAK4631 exposes its UF2 volume.
 
 1. Download
-   `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_mbr.uf2`.
+   `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_mbr.uf2`.
 2. Enter UF2 mode with MeshCore's `uf2reset` command or a double reset.
 3. Confirm that the mounted volume belongs to the ordinary RAK4631, then copy
    the UF2 to it and wait for the device to reboot.
-4. Confirm `get bootloader.ver` reports OTAFIX 2.4.14.
+4. Confirm `get bootloader.ver` reports OTAFIX 2.4.15.
 
 This is a bootloader-family UF2 and uses the guarded bootloader staging path;
 it is not the application-UF2 partial-page path that regressed in OTAFIX 2.4.3.
@@ -973,12 +974,12 @@ path or one of the recovery paths below instead of trying to force it.
 #### Option 3: Legacy serial DFU with `meshfirmware` or `adafruit-nrfutil`
 
 This is a recovery-capable path, not an application-preserving bootloader-only
-update. The release ZIP contains S140 6.1.1 plus OTAFIX 2.4.14, and Legacy DFU
+update. The release ZIP contains S140 6.1.1 plus OTAFIX 2.4.15, and Legacy DFU
 uses application flash while replacing the bootloader.
 
 With [meshfirmware](https://github.com/mikecarper/meshfirmware), select
 **Custom**, select **nrf52**, and choose
-`wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_s140_6.1.1.zip`. Use
+`wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_s140_6.1.1.zip`. Use
 **flash-update (write only)**. Do not choose **flash-wipe + flash** unless a
 factory reset is intentional. Linux automatically classifies a custom nRF52
 ZIP as `flash-update`; Windows may ask when the filename is ambiguous.
@@ -987,7 +988,7 @@ The direct command, after putting the exact RAK4631 serial port into DFU, is:
 
 ```bash
 adafruit-nrfutil dfu serial \
-  -pkg wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_s140_6.1.1.zip \
+  -pkg wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_s140_6.1.1.zip \
   -p <RAK4631-DFU-serial-port> -b 115200 -sb
 ```
 
@@ -1001,7 +1002,7 @@ Finally verify `get bootloader.ver` after MeshCore is running again.
 Issue `start ota` while the current MeshCore application is still running, or
 use the bootloader's automatic BLE recovery when no valid application remains.
 Then send
-`wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_s140_6.1.1.zip` with one
+`wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_s140_6.1.1.zip` with one
 of these Legacy DFU senders:
 
 - Nordic's [nRF Device Firmware Update](https://www.nordicsemi.com/Products/Development-tools/nRF-Device-Firmware-Update)
@@ -1028,7 +1029,7 @@ the combined release HEX normally leaves application sectors untouched:
 
 ```bash
 nrfjprog --family NRF52 \
-  --program wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.14_s140_6.1.1.hex \
+  --program wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.15_s140_6.1.1.hex \
   --verify --sectorerase
 nrfjprog --family NRF52 --reset
 ```
@@ -1042,18 +1043,18 @@ For new RAK installations, select the normal `wiscore_rak4631_auto` or
 `wiscore_rak3401_auto` profile. These retain the ordinary `4631_DFU` and
 `3401_DFU` identities. Historical dedicated external and `*_AUTO_DFU`
 identities remain represented by matching local recovery bridges in
-`OTAFIX-2.4.14-R_recovery.zip`. Use the
+`OTAFIX-2.4.15-R_recovery.zip`. Use the
 [recovery instructions](docs/recovery-allow-all.md) for the one-time identity
 transition, then install the normal image for the physical board. Do not
 cross-flash a signed `.mota` package to change identity.
 
 Current exact-board bootloader UF2 downloads:
 
-- [Heltec T1 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.14/update-heltec_t1_bootloader-v0.11.0-OTAFIX2.4.14_mbr.uf2)
-- [Heltec T096 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.14/update-heltec_t096_bootloader-v0.11.0-OTAFIX2.4.14_mbr.uf2)
-- [Heltec T114 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.14/update-heltec_t114_bootloader-v0.11.0-OTAFIX2.4.14_mbr.uf2)
-- [Heltec MeshTower V2 combined UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.14/update-heltec_mesh_tower_v2_sdcard_bootloader-v0.11.0-OTAFIX2.4.14_mbr.uf2)
-- [WisBlock RAK3401 compatible UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.14/update-wiscore_rak3401_auto_bootloader-v0.11.0-OTAFIX2.4.14_mbr.uf2)
+- [Heltec T1 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.15/update-heltec_t1_bootloader-v0.11.0-OTAFIX2.4.15_mbr.uf2)
+- [Heltec T096 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.15/update-heltec_t096_bootloader-v0.11.0-OTAFIX2.4.15_mbr.uf2)
+- [Heltec T114 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.15/update-heltec_t114_bootloader-v0.11.0-OTAFIX2.4.15_mbr.uf2)
+- [Heltec MeshTower V2 combined UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.15/update-heltec_mesh_tower_v2_sdcard_bootloader-v0.11.0-OTAFIX2.4.15_mbr.uf2)
+- [WisBlock RAK3401 compatible UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.15/update-wiscore_rak3401_auto_bootloader-v0.11.0-OTAFIX2.4.15_mbr.uf2)
 
 An internal-only Tower requires the one-time local profile migration described
 in [combined MeshTower migration](docs/meshtower-dual-storage.md), even though

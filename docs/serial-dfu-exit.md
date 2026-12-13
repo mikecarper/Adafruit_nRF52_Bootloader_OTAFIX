@@ -52,6 +52,15 @@ and queued START versus exit ordering. On the Mercerwood T096, an explicit
 idle exit returned the application USB port in 1.51 seconds on the
 [2.4.14 preview 2 build](release-2.4.14.md#hardware-qualification).
 
+## Retrying a stalled upload
+
+With [OTAFIX 2.4.15](release-2.4.15.md), an accepted Legacy serial transfer
+that stops making progress for 20 seconds triggers a restart. With USB still
+connected, wait for the port to return, check the same board identity and
+restart the upload from the beginning. The timer restarts after flash
+preparation and allows the standard uploader to pause after START. An idle
+port without a transfer keeps the normal 12-minute timeout.
+
 ## Start a saved slot
 
 ### Discover the installed boot controls
