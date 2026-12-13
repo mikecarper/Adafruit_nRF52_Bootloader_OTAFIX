@@ -448,8 +448,12 @@ int main(void) {
   }
   // Elapsed time wraps, and an idle bank or BLE session must not reset.
   m_last_dfu_activity_ms = UINT32_MAX - 400u;
-  now = m_last_dfu_activity_ms + DFU_SERIAL_STALL_TIMEOUT_MS - 1u;
   bank_idle = false;
+  // adafruit-nrfutil 0.5.3.post16 sleeps for one extra page at 89.7 ms
+  // per page between START and INIT. Cover the full 0x26000..0xF4000 span.
+  now = m_last_dfu_activity_ms + (((0xF4000u - 0x26000u) / 4096u + 1u) * 897u + 9u) / 10u;
+  check_stall(BOOTLOADER_UPDATING, false);
+  now = m_last_dfu_activity_ms + DFU_SERIAL_STALL_TIMEOUT_MS - 1u;
   check_stall(BOOTLOADER_UPDATING, false);
   ++now;
   check_stall(BOOTLOADER_UPDATING, true);

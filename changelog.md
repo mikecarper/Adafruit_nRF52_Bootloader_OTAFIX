@@ -27,7 +27,8 @@
 - Reset on bootloader HardFaults. If BLE startup fails before advertising,
   try a valid application or its pending restore. With neither available,
   probe for a USB host when permitted or retry BLE when USB is locked.
-- Restart stalled Legacy serial DFU transfers after 15 seconds without progress.
+- Restart stalled Legacy serial DFU transfers after 20 seconds without progress.
+  This allows the stock Adafruit uploader to pause after START for large images.
   With USB still connected, the bootloader reopens the same USB mode for a fresh
   upload. The deadline starts again after flash preparation finishes.
 
