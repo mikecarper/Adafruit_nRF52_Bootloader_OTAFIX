@@ -386,9 +386,30 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertIn("-Oz", contents)
                 self.assertNotIn("-fmerge-all-constants", contents)
                 self.assertNotIn("-fipa-pta", contents)
-                # The unsigned RAK information-file sizing exception is measured
-                # in compiler_policy_test. Keep the old workaround out of the
-                # global flags, including every other board and release build.
+                # Only these two size-constrained profiles may disable modref.
+                # Check the enclosing unsigned build guard as well as the
+                # optional-key check inside the shared display options.
+                display_guard = (
+                    "ifeq ($(filter lilygo_techo_lite muzi_base,$(BOARD)):$(OTAFIX_PACKED_CODE):"
+                    "$(OTAFIX_DUAL_BLE),$(BOARD):1:1)\nifneq ($(SIGNED_FW),1)"
+                    if build_file == MAKEFILE else
+                    'if (BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$" AND OTAFIX_PACKED_CODE '
+                    'AND OTAFIX_DUAL_BLE AND\n    NOT SIGNED_FW)'
+                )
+                key_guard = (
+                    "ifeq ($(BOARD):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1)"
+                    if build_file == MAKEFILE else
+                    'if (BOARD STREQUAL "lilygo_techo_lite" AND DFU_VERIFY_SIGNATURES)'
+                )
+                before, guard, display = contents.partition(display_guard)
+                self.assertTrue(guard)
+                shared, guard, keyed = display.partition(key_guard)
+                self.assertTrue(guard)
+                self.assertNotIn("endif", shared)
+                exception, end, after = keyed.partition("endif")
+                self.assertTrue(end)
+                self.assertIn("-fno-ipa-modref", exception)
+                contents = before + shared + after
                 rak_guard = (
                     "ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)\n"
                     "ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)"
