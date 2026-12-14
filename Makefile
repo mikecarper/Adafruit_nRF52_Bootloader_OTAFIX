@@ -739,7 +739,8 @@ CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap -fno-c
   -fno-reorder-blocks -fno-if-conversion2 -flto-partition=1to1 \
   -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
 ifeq ($(BOARD):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1)
-CFLAGS += -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen
+# Keep e-paper and CURRENT.UF2 with both the optional key and Secure self-update.
+CFLAGS += -DDFU_COMPACT_UI=1 -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy
 endif
 endif
 endif

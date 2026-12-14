@@ -380,10 +380,9 @@ profiles, keeps
 `-fipa-pta` size flags. It also prevents restoration of the obsolete global
 `-fno-ipa-modref` workaround now that every bundled Nordic SVC wrapper carries
 its own `noipa` and memory barriers.
-Two profiles use this flag for size. They are the unsigned RAK4631 Auto Secure
-DFU build with populated UF2 information files and the packed T-Echo Lite
-dual-BLE build that verifies an optional key while accepting unsigned updates.
-The tests check both exceptions in Make and CMake.
+The unsigned RAK4631 Auto, the T-Echo Lite with an optional verification key,
+and 15 packed dual-BLE profiles use this flag to fit the available flash.
+The tests check the board list and build conditions in both Make and CMake.
 
 The historical field-kit regression guards the pinned radio versions, target
 identity, capabilities, UF2/DFU consistency, and provenance for old releases.

@@ -386,7 +386,36 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertIn("-Oz", contents)
                 self.assertNotIn("-fmerge-all-constants", contents)
                 self.assertNotIn("-fipa-pta", contents)
-                # Only these two size-constrained profiles may disable modref.
+                # Limit the compression flags to the qualified packed receivers.
+                boards = (
+                    "lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1 "
+                    "thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c "
+                    "wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense meshtracker_x1 wiscore_rak3401_auto"
+                ).split()
+                if build_file == MAKEFILE:
+                    declared = contents.split("SECURE_BL_BOARDS :=", 1)[1].split("ifneq", 1)[0].replace("\\", "")
+                    secure_guard = (
+                        "ifneq ($(filter $(SECURE_BL_BOARDS),$(BOARD)),)\n"
+                        "ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)\n"
+                        "ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)"
+                    )
+                else:
+                    declared = contents.split("set(secure_bl_boards", 1)[1].split(")", 1)[0]
+                    secure_guard = (
+                        "if (BOARD IN_LIST secure_bl_boards AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE "
+                        "AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)"
+                    )
+                self.assertCountEqual(boards, declared.split())
+                before, guard, guarded = contents.partition(secure_guard)
+                self.assertTrue(guard)
+                # The inner branch selects the X1 and RAK3401 Auto size flags.
+                inner, end, shared = guarded.partition("endif")
+                self.assertTrue(end)
+                exception, end, after = shared.partition("endif")
+                self.assertTrue(end)
+                self.assertIn("-fno-ipa-modref", exception)
+                contents = before + inner + after
+
                 # Check the enclosing unsigned build guard as well as the
                 # optional-key check inside the shared display options.
                 display_guard = (
@@ -409,6 +438,9 @@ class BuildProfileTest(unittest.TestCase):
                 exception, end, after = keyed.partition("endif")
                 self.assertTrue(end)
                 self.assertIn("-fno-ipa-modref", exception)
+                self.assertIn("-fno-builtin-memcpy", exception)
+                self.assertIn("DFU_COMPACT_UI=1", exception)
+                self.assertNotIn("DFU_COMPACT_UI=1", shared)
                 contents = before + shared + after
                 rak_guard = (
                     "ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)\n"

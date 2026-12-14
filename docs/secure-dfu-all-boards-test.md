@@ -85,6 +85,10 @@ The T-Echo Lite detects the optional SSD1681 e-paper panel and refreshes
 the DFU label in the background. Its release builds, including keyed,
 dual-bank, and recovery profiles, pack the bootloader code with a Thumb
 call filter and DEFLATE to fit the display in flash.
+For the T-Echo Lite build that accepts unsigned updates and also verifies
+an optional public key, the compact drive keeps `CURRENT.UF2`, leaves
+`INFO_UF2.TXT` empty and omits `INDEX.HTM`. The standard build without a
+key keeps both information files.
 `DFU_HEADLESS=ON` or `DFU_HEADLESS=1` omits the display driver.
 [T-Echo Lite display specification](https://wiki.lilygo.cc/datasheet/GDEM0122T61.pdf)
 
