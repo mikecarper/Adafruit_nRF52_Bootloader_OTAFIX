@@ -79,13 +79,13 @@ void usb_wait_ble_disconnected(void) {
   wait_for_phone = false;
 }
 
-void usb_wait_watch_insert(bool after_probe, bool valid_app, bool reconnecting) {
+void usb_wait_watch_insert(bool after_probe, bool expect_phone, bool reconnecting) {
   // Seed from the final probe sample so a cable inserted while BLE starts
   // is seen, but a charger that just timed out cannot trigger a reset loop.
   if (!after_probe) last_vbus = usb_wait_vbus_present();
   stable_vbus = last_vbus;
   pending = reconnecting && last_vbus;
-  wait_for_phone = valid_app;
+  wait_for_phone = expect_phone;
   grace = false;
   if (reconnecting) usb_wait_ble_disconnected();
   last_sample_ms = board_millis();

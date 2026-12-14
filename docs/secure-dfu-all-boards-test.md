@@ -107,6 +107,28 @@ On T1000-E and MeshTracker X1, a physical double reset also uses this USB
 probe. A data host keeps USB recovery available, and a wall charger falls
 back to Bluetooth after 30 seconds.
 
+**RAK3401 with standard OTAFIX 2.4.12.** An interrupted Legacy Bluetooth
+upload can leave the receiver busy. It may reject a fresh START even if
+the phone sees it again. START can also erase the first 4 KiB before the
+phone sends any firmware. The six-minute timeout cannot boot an erased app.
+
+1. Once the transfer has stopped, disconnect other Bluetooth clients. With
+   independent power, unplug USB and press Reset **once**. On 2.4.12 a
+   double reset selects USB even on battery.
+2. If the repeater starts, send `start ota` from its admin console. If the
+   app is invalid, the bootloader should offer Bluetooth after probing for
+   USB. Allow about three seconds on battery or 30 seconds on a charger.
+3. Scan for `3401_DFU` in a Legacy-capable DFU app. Send the matching
+   application ZIP from the beginning. The green LED alone cannot confirm
+   advertising. If the radio remains missing, use USB recovery.
+
+**RAK3401 with the new double-reset fallback.** After an interrupted
+upload, try reconnecting first. A reset discards partial Secure DFU data
+held in RAM. If needed, press Reset twice within half a second. A computer
+that recognizes the board keeps USB recovery active. Without a USB host,
+the board switches to Bluetooth after the probe above. OTAFIX 2.4.15 and
+earlier lack this double-reset fallback.
+
 To leave an idle UF2 drive, eject it in the operating system. Once the host
 acknowledges eject, the bootloader starts the installed application if it
 passes its validity checks. With no bootable application, eject switches to

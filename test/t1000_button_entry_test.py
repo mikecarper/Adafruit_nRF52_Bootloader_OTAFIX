@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the real T1000 button reader and DFU decision with bounded host mocks."""
+"""Run the real button reader and DFU transport decision with bounded host mocks."""
 
 import json
 import os
@@ -49,7 +49,7 @@ void board_dfu_status(dfu_ui_state_t state) { (void)state; }
 #if defined(REQUIRE_SINGLE_BUTTON) && defined(BUTTON_DFU_OTA)
 #error "P0.18 is RESET, not a second T1000 user button"
 #endif
-#if !defined(MOTA_ROLLBACK_ENABLED) && !defined(MOTA_RAK_SD_STORE)
+#if defined(BUTTON_DFU) && !defined(MOTA_ROLLBACK_ENABLED) && !defined(MOTA_RAK_SD_STORE)
 #define DEFAULT_TO_OTA_DFU 1
 #endif
 #define POWER_RESETREAS_RESETPIN_Msk 1u
@@ -62,8 +62,9 @@ static uint32_t *dbl_reset_mem = &dbl_reset_word;
 static bool _ota_dfu, _sd_inited, single_tap, host_mounts = true;
 static bool application_valid = true, rollback_pending, copy_needs_recovery;
 static unsigned insert_watch;
-void usb_wait_watch_insert(bool after_probe, bool valid_app, bool reconnecting) {
-  (void)valid_app;
+static bool wait_for_phone;
+void usb_wait_watch_insert(bool after_probe, bool expect_phone, bool reconnecting) {
+  wait_for_phone = expect_phone && !reconnecting;
   insert_watch = reconnecting ? 3 : (after_probe ? 2 : 1);
 }
 #if defined(MOTA_ROLLBACK_ENABLED)
@@ -81,6 +82,7 @@ static uint32_t last_timeout;
 static bool last_ota, last_cancel, release_after_qualification, second_held;
 static bool repress_after_release;
 enum { STATE_USB_UNMOUNTED, STATE_BLE_DISCONNECTED };
+#ifdef BUTTON_DFU
 static uint32_t nrf_gpio_pin_read(uint32_t pin) {
   gpio_reads++;
   bool pressed;
@@ -99,6 +101,7 @@ static uint32_t nrf_gpio_pin_read(uint32_t pin) {
   }
   return BUTTON_PULL == NRF_GPIO_PIN_PULLDOWN ? pressed : !pressed;
 }
+#endif
 static void delay_ms(uint32_t milliseconds) { now_ms += milliseconds; }
 #define NRFX_DELAY_MS(x) delay_ms(x)
 static bool bootloader_app_is_valid(void) { return application_valid; }
@@ -139,11 +142,15 @@ static uint32_t bootloader_dfu_start(bool ota, uint32_t timeout, bool cancel) {
         harness += function(watchdog, "void otafix_watchdog_start(uint32_t ticks)") + "\n"
         harness += function(main, "static void ble_watchdog_arm(") + "\n"
         harness += function(main, "static void ble_watchdog_release(") + "\n"
-        harness += function(boards, "bool button_pressed(uint32_t pin)") + "\n"
+        harness += "#ifdef BUTTON_DFU\n" + function(boards, "bool button_pressed(uint32_t pin)") + "\n#endif\n"
         harness += function(main, "static void serial_dfu_retry(") + "\n"
         harness += function(main, "static void check_dfu_mode(void) {") + "\n"
         harness += r'''
 int main(int argc, char **argv) {
+#ifndef BUTTON_DFU
+  // Only for the report below. The real RAK3401 entry path has no GPIO button.
+  const unsigned BUTTON_DFU = 0, BUTTON_PULL = 0;
+#endif
   if (argc != 17) return 2;
   fail_start = atoi(argv[16]);
   if (atoi(argv[15])) power.USBREGSTATUS = POWER_USBREGSTATUS_VBUSDETECT_Msk;
@@ -170,10 +177,10 @@ int main(int argc, char **argv) {
          "\"dfu_calls\":%u,\"ota\":%u,\"timeout_ms\":%u,\"cancel\":%u,"
          "\"gpio_reads\":%u,\"pull\":%u,\"button\":%u,"
          "\"primary_reads\":%u,\"secondary_reads\":%u,"
-         "\"recovery_magic\":%u,\"insert_watch\":%u}\n",
+         "\"recovery_magic\":%u,\"insert_watch\":%u,\"wait_for_phone\":%u}\n",
          now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
          last_cancel, gpio_reads, BUTTON_PULL, BUTTON_DFU,
-         primary_reads, secondary_reads, power.GPREGRET, insert_watch);
+         primary_reads, secondary_reads, power.GPREGRET, insert_watch, wait_for_phone);
   return 0;
 }
 '''
@@ -183,6 +190,7 @@ int main(int argc, char **argv) {
             "wismesh_tag": ("wismesh_tag", []),
             "meshtracker_x1": ("meshtracker_x1", ["-DDUAL_BLE_DFU=1"]),
             "rak_recovery": ("pca10056", ["-DMOTA_RAK_SD_STORE=1", "-DMOTA_ROLLBACK_ENABLED=1"]),
+            **{board: (board, ["-DDUAL_BLE_DFU=1"]) for board in cls.rak3401_boards},
         }
         for name, (board, flags) in profiles.items():
             binary = Path(cls.temp.name) / (f"{name}.exe" if os.name == "nt" else name)
@@ -270,8 +278,10 @@ int main(int argc, char **argv) {
         self.assertEqual((state["usb_calls"], state["ble_calls"], state["ota"]), (0, 1, 1))
         self.assertEqual((state["elapsed_ms"], state["gpio_reads"]), (0, 0))
 
-    def test_single_button_double_reset_probes_usb_then_falls_back_to_ble(self):
-        for board in ("t1000_e", "meshtracker_x1"):
+    rak3401_boards = ("wiscore_rak3401", "wiscore_rak3401_auto", "wiscore_rak3401_rak13302_w25q16")
+
+    def test_double_reset_probes_usb_then_falls_back_to_ble(self):
+        for board in ("t1000_e", "meshtracker_x1", *self.rak3401_boards):
             for app_valid in (False, True):
                 for host in (False, True):
                     with self.subTest(board=board, app_valid=app_valid, host=host):
@@ -279,6 +289,20 @@ int main(int argc, char **argv) {
                         self.assertEqual((state["usb_calls"], state["dfu_calls"], state["ble_calls"],
                                           state["ota"], state["cancel"], state["timeout_ms"]),
                                          (1, 1, not host, not host, 1, 0))
+
+    def test_rak3401_recovery_keeps_manual_transport_requests_and_late_usb(self):
+        for board in self.rak3401_boards:
+            with self.subTest(board=board):
+                self.assertEqual(self.run_entry(board=board, pin_reset=True)["dfu_calls"], 0)
+                for magic in (0x4e, 0x57):
+                    usb = self.run_entry(board=board, double_reset=True, magic=magic, host=False)
+                    self.assertEqual((usb["usb_calls"], usb["ota"], usb["timeout_ms"]), (1, 0, 30000))
+                ble = self.run_entry(board=board, magic=0xa8, double_reset=True)
+                self.assertEqual((ble["usb_calls"], ble["ota"], ble["wait_for_phone"]), (0, 1, 1))
+                locked = self.run_entry(board=board, double_reset=True, locked=True)
+                self.assertEqual((locked["usb_calls"], locked["ota"], locked["insert_watch"]), (0, 1, 0))
+                battery = self.run_entry(board=board, double_reset=True, host=False, vbus=False)
+                self.assertEqual((battery["insert_watch"], battery["wait_for_phone"]), (2, 0))
 
     def test_explicit_serial_or_uf2_still_takes_priority_over_double_reset(self):
         for magic in (0x4e, 0x57):

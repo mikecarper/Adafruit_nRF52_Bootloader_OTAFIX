@@ -620,6 +620,18 @@ static void check_dfu_mode(void) {
   bool probe_usb = !double_reset &&
                    (ble_usb || (!valid_app && !_ota_dfu && !serial_only_dfu && !uf2_dfu));
 
+#ifdef DFU_DOUBLE_RESET_PROBE_USB
+  // A reset-only carrier has no other manual route into Bluetooth DFU.
+  // Keep explicit application requests and the USB lock authoritative.
+  const bool reset_probe = double_reset && !explicit_ble && !serial_only_dfu && !uf2_dfu;
+  if (reset_probe) {
+    _ota_dfu = false;
+    probe_usb = true;
+  }
+#else
+  const bool reset_probe = false;
+#endif
+
   if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset && !probe_usb) {
     _ota_dfu = true; // set default to OTA only when no explicit UF2/serial/dbl-reset
   }
@@ -682,7 +694,9 @@ static void check_dfu_mode(void) {
 #endif
       led_state(STATE_BLE_DISCONNECTED);
 #ifdef NRF_USBD
-      if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app, ble_reconnecting);
+      // After manual recovery a later USB cable may claim an idle radio.
+      // A phone that requested OTA still gets first chance to connect.
+      if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app && !reset_probe, ble_reconnecting);
 #endif
       if (!is_sd_existed()) {
         otafix_system_reset();
