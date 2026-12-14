@@ -74,6 +74,9 @@
 #ifdef NRF_USBD
 
 #include "dfu_transport.h"
+#ifdef DUAL_BLE_DFU
+#include "secure_dfu_ble.h"
+#endif
 #include "uf2/uf2.h"
 #include "nrf_usbd.h"
 #include "tusb.h"
@@ -710,6 +713,12 @@ static void check_dfu_mode(void) {
         otafix_system_reset();
       }
       disable_softdevice();
+#ifdef SECURE_DFU_BOOTLOADER
+      if (secure_dfu_ble_bootloader_ready()) {
+        bootloader_copy_staged();
+        otafix_system_reset(); // MBR refused the copy. Leave the installed app intact.
+      }
+#endif
     }
     usb_teardown(); // allow booting to app after OTA even if USB is connected
   }

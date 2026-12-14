@@ -466,7 +466,22 @@ if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW 
   target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
   target_link_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
 endif ()
-if ((MOTA_QSPI_FLASH OR BOARD STREQUAL "meshtracker_x1") AND
+# Keep both BLE receivers and guarded bootloader staging within the packed region.
+set(secure_bl_boards
+  lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1
+  thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c
+  wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense
+  meshtracker_x1 wiscore_rak3401_auto)
+if (BOARD IN_LIST secure_bl_boards AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
+  set(secure_bl_size_options -fno-schedule-insns2 -fno-tree-ter -fno-optimize-sibling-calls)
+  if (BOARD MATCHES "^(meshtracker_x1|wiscore_rak3401_auto)$")
+    set(secure_bl_size_options ${MOTA_COMPACT_SIZE_OPTIONS})
+  endif ()
+  list(APPEND secure_bl_size_options -fno-builtin-memcmp -fno-ipa-modref)
+  target_compile_options(bootloader PRIVATE ${secure_bl_size_options})
+  target_link_options(bootloader PRIVATE ${secure_bl_size_options})
+endif ()
+if ((MOTA_QSPI_FLASH OR BOARD MATCHES "^(meshtracker_x1|t1000_e)$") AND
     OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Pack runtime interrupts with the USB and storage services they call.
   target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)

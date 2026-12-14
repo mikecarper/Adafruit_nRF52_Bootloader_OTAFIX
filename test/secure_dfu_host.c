@@ -5,7 +5,7 @@
 
 static secure_dfu_t       state;
 static secure_dfu_image_t expected;
-static uint8_t            flash[10000];
+static uint8_t            flash[40960];
 static uint32_t           offset, begins, writes, finishes;
 static bool               fail_write;
 

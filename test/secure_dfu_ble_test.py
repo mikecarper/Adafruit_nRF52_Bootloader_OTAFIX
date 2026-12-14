@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Execute the production BLE adapter with real SDK event types and mocked hardware."""
 import ctypes
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -12,7 +13,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from generate_secure_dfu_test import init_packet
+from generate_secure_dfu_test import init_packet, message, scalar, varint
 from secure_dfu_target import hardware_version, target
 
 
@@ -47,7 +48,7 @@ class BleReceiver(unittest.TestCase):
             sources.extend('lib/tinycrypt/lib/source/' + name for name in ('ecc.c', 'ecc_dsa.c', 'utils.c'))
         subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-Wno-pointer-to-int-cast', '-Wno-unused-variable',
-                        '-DNRF52840_XXAA', '-DS140', '-DSVCALL_AS_NORMAL_FUNCTION',
+                        '-DNRF52840_XXAA', '-DS140', '-DSVCALL_AS_NORMAL_FUNCTION', '-DMOTA_BOOTLOADER_VERSION=0x02041001',
                         f'-DSECURE_DFU_HW_VERSION={hardware_version(cls.board)}u',
                         f'-DTEST_APP_BASE={target(cls.board)["app_base"]}u', f'-DTEST_BLE_FLASH_BYTES={cls.flash_bytes}u', *flags,
                         '-DDFU_APP_DATA_RESERVED=0xA000', *sanitizers, '-shared', '-fPIC',
@@ -82,6 +83,8 @@ class BleReceiver(unittest.TestCase):
 
 
 class SecureDfuBleTest(BleReceiver):
+    flash_bytes = 40960
+
     def setUp(self):
         self.lib.test_ble_reset()
         self.image = struct.pack('<II', 0x20030000, 0x26009) + bytes(i % 251 for i in range(8696))
@@ -131,6 +134,29 @@ class SecureDfuBleTest(BleReceiver):
         self.assertTrue(self.lib.test_ble_completed())
         self.assertFalse(self.lib.test_ble_failed())
         self.assertEqual(self.lib.test_ble_activations(), 1)
+        self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
+
+    def test_bootloader_resume_and_final_receipt_do_not_commit_application_settings(self):
+        self.lib.secure_dfu_ble_bootloader_ready.restype = ctypes.c_bool
+        self.image = struct.pack('<II', 0x20030000, 0xf4009) + bytes(40960 - 8)
+        init = (scalar(1, 0x020411ff) + scalar(2, 0x3401) + message(3, varint(0xb6)) +
+                scalar(4, 2) + scalar(6, len(self.image)) +
+                message(8, scalar(1, 3) + message(2, hashlib.sha256(self.image).digest()[::-1])))
+        self.dat = message(1, scalar(1, 1) + message(2, init))
+        self.begin()
+        for start in range(0, len(self.image), 4096):
+            self.assertFalse(self.lib.secure_dfu_ble_bootloader_ready())
+            if start == 4096:
+                self.resume(start)
+            end = start + 4096
+            self.stage(start, end)
+            self.control(b'\x04', deliver=end != len(self.image))
+        self.assertTrue(self.lib.secure_dfu_ble_bootloader_ready())
+        self.assertTrue(self.lib.secure_dfu_ble_waiting_for_receipt())
+        self.lib.test_ble_tx_complete(self.lib.test_ble_tx_pending())
+        self.assertFalse(self.lib.secure_dfu_ble_waiting_for_receipt())
+        self.assertFalse(self.lib.bootloader_dfu_app_update_complete())
+        self.assertEqual(self.lib.test_ble_activations(), 0)
         self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
 
     def test_disconnect_during_flash_preserves_committed_offset(self):

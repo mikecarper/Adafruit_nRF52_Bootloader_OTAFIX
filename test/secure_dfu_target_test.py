@@ -145,7 +145,7 @@ class Targets(unittest.TestCase):
                 parse.restype = ctypes.c_bool
                 image = struct.pack('<II', 0x20030000, profile['app_base']+9)+bytes(248)
                 dat = init_packet(image, **profile)
-                output = ctypes.create_string_buffer(36)
+                output = ctypes.create_string_buffer(40)
                 self.assertTrue(parse(dat,len(dat),0xEA000-profile['app_base'],profile['fwid'],output))
                 other = init_packet(image, **{**profile,'hw_version':0x3401})
                 self.assertFalse(parse(other,len(other),0xEA000-profile['app_base'],profile['fwid'],output))

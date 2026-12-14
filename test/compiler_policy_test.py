@@ -150,8 +150,11 @@ class CompilerPolicyTests(unittest.TestCase):
                 for flag in FLAGS:
                     self.assertIn(flag, result.stdout.split())
                 self.assertNotIn("-fmerge-all-constants", result.stdout)
-        unchanged = self.make_variable("CFLAGS", board="wiscore_rak3401_auto", version="14.2.1")
-        self.assertNotIn(FLAGS[0], unchanged.stdout.split())
+        for secure in (0, 1):
+            result = self.make_variable("CFLAGS", board="wiscore_rak3401_auto", version="14.2.1",
+                                        extra=(f"DUAL_BLE_DFU={secure}",))
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(FLAGS[0] in result.stdout.split(), bool(secure))
 
     def test_full_volume_tower_flags_follow_secure_profile(self):
         tower = "heltec_mesh_tower_v2_sdcard"
@@ -213,7 +216,11 @@ class CompilerPolicyTests(unittest.TestCase):
         for board, secure, signed, compact, expected in (
             (RAK, 1, 0, 0, True), (RAK, 1, 0, 1, False),
             (RAK, 0, 0, 0, False), (RAK, 1, 1, 0, False), (RAK, 1, 1, 1, False),
-            ("wiscore_rak3401_auto", 1, 0, 0, False),
+            ("wiscore_rak3401_auto", 1, 0, 0, True),
+            ("wiscore_rak3401_auto", 0, 0, 0, False),
+            ("wiscore_rak3401_auto", 1, 0, 1, False),
+            ("wiscore_rak3401_auto", 1, 1, 0, False),
+            ("wiscore_rak3401", 1, 0, 0, False),
         ):
             for phase in ("CFLAGS", "LDFLAGS"):
                 with self.subTest(board=board, secure=secure, signed=signed, compact=compact, phase=phase):

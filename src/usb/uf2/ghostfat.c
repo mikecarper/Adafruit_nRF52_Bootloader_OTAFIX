@@ -445,46 +445,42 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
 /* Write UF2
  *------------------------------------------------------------------*/
 
-/**
- * Write an uf2 block wrapped by 512 sector.
- * @return number of bytes processed or a special result
- *  UF2_WRITE_CONFLICT : another USB interface owns the firmware write
- *  -1 : if not an uf2 block
- * 512 : write is successful (BPB_SECTOR_SIZE == 512)
- *   0 : is busy with flashing, tinyusb stack will call write_block again with the same parameters later on
- */
+#if defined(NRF52840_XXAA)
+bool bootloader_staging_available(void) {
+  const uint32_t start = BOOTLOADER_ADDR_NEW_RECEIVED;
+  bool room;
+  if (bootloader_app_is_valid()) {
+    const bootloader_settings_t *settings;
+    bootloader_util_settings_get(&settings);
+    uint32_t const base = DFU_BANK_0_REGION_START;
+    room = settings->bank_0 == BANK_VALID_APP && base < start &&
+           settings->bank_0_size - 1u < start - base;
+#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
+    // Stock apps may have no EndF trailer. Their validated, sealed DFU record
+    // bounds the app. Reuse only blank space or a copy of the installed loader.
+    room = ota_delta_live_app_fits_below(start) ||
+           (room && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
+            (bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE) ||
+             memcmp((const void*)(uintptr_t)start, (const void*)BOOTLOADER_ADDR_START,
+                    DFU_BL_IMAGE_MAX_SIZE) == 0));
+#endif
+  } else {
+    // A missing first app page does not make other programmed pages free.
+    room = bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
+  }
+  return room;
+}
+#endif
+
 static bool erase_bootloader_staging(WriteState* state) {
   if (state->bootloaderStagingErased) {
     return true;
   }
 
 #if defined(NRF52840_XXAA)
-  if (!state->bootloaderEraseOffset) {
-    const uint32_t start = BOOTLOADER_ADDR_NEW_RECEIVED;
-    bool room;
-    if (bootloader_app_is_valid()) {
-      const bootloader_settings_t *settings;
-      bootloader_util_settings_get(&settings);
-      uint32_t const base = DFU_BANK_0_REGION_START;
-      room = settings->bank_0 == BANK_VALID_APP && base < start &&
-             settings->bank_0_size - 1u < start - base;
-#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
-      // Stock apps may have no EndF trailer. Their validated, sealed DFU record
-      // bounds the app. Reuse only blank space or a copy of the installed loader.
-      room = ota_delta_live_app_fits_below(start) ||
-             (room && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
-              (bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE) ||
-               memcmp((const void*)(uintptr_t)start, (const void*)BOOTLOADER_ADDR_START,
-                      DFU_BL_IMAGE_MAX_SIZE) == 0));
-#endif
-    } else {
-      // A missing first app page does not make other programmed pages free.
-      room = bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
-    }
-    if (!room) {
-      state->aborted = true;
-      return false;
-    }
+  if (!state->bootloaderEraseOffset && !bootloader_staging_available()) {
+    state->aborted = true;
+    return false;
   }
 #endif
 
@@ -536,6 +532,14 @@ static bool prepare_app_block(UF2_Block const* block, WriteState* state) {
   return false;
 }
 
+/**
+ * Write an uf2 block wrapped by 512 sector.
+ * @return number of bytes processed or a special result
+ *  UF2_WRITE_CONFLICT : another USB interface owns the firmware write
+ *  -1 : if not an uf2 block
+ * 512 : write is successful (BPB_SECTOR_SIZE == 512)
+ *   0 : is busy with flashing, tinyusb stack will call write_block again with the same parameters later on
+ */
 // Keep the UF2 state machine outside TinyUSB's transfer-event stack frame.
 __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, WriteState* state) {
   UF2_Block* block = (void*)data;

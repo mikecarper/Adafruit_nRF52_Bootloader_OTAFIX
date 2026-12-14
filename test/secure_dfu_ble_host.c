@@ -118,7 +118,8 @@ uint32_t proc_soc(void) {
   completion(pending_data ? DATA_PACKET : START_PACKET, flash_error, (uint8_t *)pending_data);
   return NRF_SUCCESS;
 }
-uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32]) {
+uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootloader) {
+  (void)bootloader;
   assert(!pending);
   ++begins;
   image_size = size;

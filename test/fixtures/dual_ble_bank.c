@@ -17,6 +17,13 @@
 #undef DFU_IMAGE_MAX_SIZE_FULL
 #define DFU_BANK_0_REGION_START 0x26000u
 #define DFU_IMAGE_MAX_SIZE_FULL 0xC4000u
+#ifndef SIGNED_FW
+#include "ota_layout.h"
+#define SECURE_DFU_BOOTLOADER 1
+#define BOOTLOADER_ADDR_NEW_RECEIVED (MOTA_NRF52_EXTRAFS_START - DFU_BL_IMAGE_MAX_SIZE)
+static bool room;
+static bool bootloader_staging_available(void) { return room; }
+#endif
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + DFU_IMAGE_MAX_SIZE_FULL; }
 #define VERIFY_SUCCESS(code) do { if (code) return code; } while (0)
 #define VERIFY_PARAM_NOT_NULL(p) do { if (!(p)) return NRF_ERROR_NULL; } while (0)
@@ -32,6 +39,7 @@ typedef struct {
 static uint8_t *dfu_page_erased;
 static uint32_t dfu_image_page_count, dfu_base_address;
 static unsigned erases, stores, callbacks;
+static unsigned invalidations;
 static uint32_t last_packet;
 static uint8_t *last_data;
 static bool init_accepted;
@@ -81,8 +89,14 @@ static void complete_stores(void) {
 void bootloader_dfu_activity_mark(void) {}
 void bootloader_dfu_update_process(dfu_update_status_t const *update) {
     assert(update->status_code == DFU_BANK_0_ERASED);
+    ++invalidations;
 }
 uint32_t dfu_start_packet_validate(dfu_start_packet_t const *start, uint32_t *size) {
+    if (start->dfu_update_mode == DFU_UPDATE_BL) {
+        assert(!start->app_image_size && !start->sd_image_size);
+        *size = start->bl_image_size;
+        return NRF_SUCCESS;
+    }
     assert(start->dfu_update_mode == DFU_UPDATE_APP);
     *size = start->app_image_size; return NRF_SUCCESS;
 }
@@ -113,7 +127,7 @@ static void flash_nrf5x_write_erased(uint32_t a, const void *p, uint32_t n) {
 static void complete_erase(void) {
     assert(pending_clear != NULL);
     pstorage_handle_t *h = pending_clear;
-    memset(installed, 0xff, CODE_PAGE_SIZE);
+    if (h->block_id == DFU_BANK_0_REGION_START) memset(installed, 0xff, CODE_PAGE_SIZE);
     pending_clear = NULL; storage.cb(h, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
 }
 static void callback(uint32_t type, uint32_t result, uint8_t *data) {
@@ -180,7 +194,25 @@ int main(void) {
     assert(dfu_init() == NRF_SUCCESS);
     dfu_register_callback(callback);
     init_accepted = true; /* Secure calls the bank after verifying its command object. */
-    assert(dfu_secure_start(sizeof(words), digest) == NRF_SUCCESS);
+#ifdef SECURE_DFU_BOOTLOADER
+    memset(installed, 0xa5, sizeof(installed));
+    assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE, digest, true) == NRF_ERROR_FORBIDDEN);
+    room = true;
+    assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE - 4, digest, true) == NRF_ERROR_FORBIDDEN);
+    assert(!erases && !invalidations);
+    assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE, digest, true) == NRF_SUCCESS);
+    assert(pending_clear && pending_clear->block_id == BOOTLOADER_ADDR_NEW_RECEIVED);
+    assert(dfu_base_address + DFU_BL_IMAGE_MAX_SIZE == MOTA_NRF52_EXTRAFS_START);
+    complete_erase();
+    assert(!invalidations && callbacks == 1 && erases == 1);
+    for (unsigned i = 0; i < sizeof(installed); i++) assert(installed[i] == 0xa5);
+    // An interrupted bootloader must never redirect a new application to scratch.
+    callbacks = erases = 0;
+#else
+    assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE, digest, true) == NRF_ERROR_FORBIDDEN);
+#endif
+    assert(dfu_secure_start(sizeof(words), digest, false) == NRF_SUCCESS);
+    assert(pending_clear && pending_clear->block_id == DFU_BANK_0_REGION_START);
     assert(erases == 1 && callbacks == 0);
     assert(dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
     complete_erase();

@@ -130,6 +130,9 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
   const uint8_t *const init_start = init.p;
 #endif
   secure_dfu_image_t candidate = {0};
+#ifdef SECURE_DFU_BOOTLOADER
+  uint32_t bl_size = 0;
+#endif
   bool               sd_match  = false;
   while (init.p != init.end) {
     if (!varint(&init, &key) || key == 0 || (key >> 3) > 10) {
@@ -182,8 +185,17 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
           sd_match |= value == fwid;
           break;
         case 4:
-        case 5:
+#ifdef SECURE_DFU_BOOTLOADER
+          if (value != 0 && value != 2) return false;
+          candidate.bootloader = value == 2;
+          break;
         case 6:
+          bl_size = value;
+          break;
+#else
+        case 6:
+#endif
+        case 5:
         case 9:
           if (value != 0) {
             return false;
@@ -197,7 +209,16 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
       }
     }
   }
-  if ((seen & 0x18Cu) != 0x18Cu || !sd_match || candidate.size < 8 || candidate.size > max_image ||
+#ifdef SECURE_DFU_BOOTLOADER
+  // Never interpret a mixed or partial system package as an application.
+  if (candidate.bootloader) {
+    if (bl_size != MOTA_NRF52_BL_SIZE || candidate.size) return false;
+    candidate.size = bl_size;
+  } else if (bl_size) {
+    return false;
+  }
+#endif
+  if ((seen & 0x10Cu) != 0x10Cu || !sd_match || candidate.size < 8 || candidate.size > max_image ||
       (candidate.size & 3u)) {
     return false;
   }
@@ -291,6 +312,9 @@ __attribute__((noinline)) static uint8_t execute(secure_dfu_t *s) {
   // EXECUTE to erase anything, so a lost link during setup or receipt leaves
   // the existing app bootable. A smaller image fits entirely in one object.
   if (s->committed == 0 && !bootloader_image_vectors_valid((const uint8_t *)s->data, s->object_size,
+#ifdef SECURE_DFU_BOOTLOADER
+                                                            s->image.bootloader ? MOTA_NRF52_BL_START :
+#endif
                                                             secure_dfu_app_base(), s->image.size)) {
     return BAD_OBJECT;
   }

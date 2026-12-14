@@ -754,8 +754,23 @@ ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
 endif
 endif
+SECURE_BL_BOARDS := lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1 \
+  thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c \
+  wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense meshtracker_x1 wiscore_rak3401_auto
+ifneq ($(filter $(SECURE_BL_BOARDS),$(BOARD)),)
+ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)
+ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
+ifneq ($(filter meshtracker_x1 wiscore_rak3401_auto,$(BOARD)),)
+CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS)
+else
+CFLAGS += -fno-schedule-insns2 -fno-tree-ter -fno-optimize-sibling-calls
+endif
+CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
+endif
+endif
+endif
 # Pack runtime interrupts with the USB and storage services they call.
-ifneq ($(call mota_feature_flag,MOTA_QSPI_FLASH)$(filter meshtracker_x1,$(BOARD)),)
+ifneq ($(call mota_feature_flag,MOTA_QSPI_FLASH)$(filter meshtracker_x1 t1000_e,$(BOARD)),)
 ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -includesrc/packed_runtime_irqs.h

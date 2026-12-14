@@ -88,6 +88,23 @@ against a trusted P-256 public key while still accepting unsigned updates.
 UF2 uses its own board and address checks. For build dependencies and package checks,
 see the [DFU guide](docs/secure-dfu-all-boards-test.md).
 
+### Bluetooth bootloader updates from Bluefy
+
+This source adds Nordic Secure DFU bootloader updates to the standard
+single-bank nRF52840 build. OTAFIX 2.4.15 and earlier support application
+updates only on that service. First install a compatible bootloader using
+the existing USB instructions. Future updates can use **Update bootloader**
+in the [web flasher](https://mikecarper.github.io/meshfirmware/) when the
+running Companion reports an older compatible release.
+
+The phone sends only the 40 KiB bootloader from the verified release ZIP.
+The receiver checks the board, installed SoftDevice, layout, version and
+whole-image integrity. It stages the image below ExtraFS using the UF2 space
+check and leaves the application boot record intact. If there is no room,
+use USB. Keep power connected through the MBR copy and restart. Reconnect
+to check the installed version. The standard build accepts unsigned packets.
+The Secure DFU service name alone does not imply signature verification.
+
 In development builds with a UF2 drive, copy the board's application or
 bootloader UF2 onto the drive to install it. Save `CURRENT.UF2` to back up
 the installed application and SoftDevice. With the same SoftDevice

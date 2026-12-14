@@ -1,4 +1,4 @@
-// Nordic Secure DFU for application updates. A configured public key verifies
+// Nordic Secure DFU for applications and standard OTAFIX bootloaders. A configured public key verifies
 // signed commands. SIGNED_FW makes signatures mandatory. All profiles check the
 // whole-image SHA-256. Resume is within the same powered DFU session.
 #ifndef OTAFIX_SECURE_DFU_H
@@ -10,6 +10,11 @@
 
 #define SECURE_DFU_COMMAND_MAX 256u
 #define SECURE_DFU_OBJECT_MAX  4096u
+#if defined(MOTA_BOOTLOADER_VERSION) && defined(NRF52840_XXAA) && !defined(SIGNED_FW) && \
+    !(defined(RECOVERY_ALLOW_ALL_BOARDS) && RECOVERY_ALLOW_ALL_BOARDS)
+#define SECURE_DFU_BOOTLOADER 1
+#include "ota_layout.h"
+#endif
 #ifndef SECURE_DFU_HW_VERSION
 #error "Build must supply the Secure DFU target hardware version"
 #endif
@@ -17,6 +22,7 @@
 typedef struct {
   uint32_t size;
   uint8_t  sha256[32]; // Conventional SHA-256 byte order (wire hash is reversed).
+  bool     bootloader;
 } secure_dfu_image_t;
 
 typedef struct {

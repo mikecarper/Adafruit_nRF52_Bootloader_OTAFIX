@@ -32,6 +32,9 @@
 #include "boards.h"
 #ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
+#ifdef SECURE_DFU_BOOTLOADER
+#include "usb/uf2/uf2cfg.h"
+#endif
 #include "sha256.h"
 #include "crc16.h"
 static bool m_secure_transfer;
@@ -158,6 +161,10 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
  */
 static void dfu_cleared_func_app(void)
 {
+#ifdef SECURE_DFU_BOOTLOADER
+    // Staging never changes the installed application's boot record.
+    if (m_secure_transfer && IS_UPDATING_BL(m_start_packet)) return;
+#endif
     dfu_update_status_t update_status = { 0 };
     update_status.status_code = DFU_BANK_0_ERASED;
     bootloader_dfu_update_process(&update_status);
@@ -368,7 +375,7 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t *p_packet)
 #ifdef DUAL_BLE_DFU
 void dfu_secure_activity(void) { bootloader_dfu_activity_mark(); }
 
-uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32]) {
+uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootloader) {
     if (!is_ota() || (m_dfu_state != DFU_STATE_IDLE && !m_secure_transfer)) {
         return NRF_ERROR_FORBIDDEN;
     }
@@ -378,6 +385,17 @@ uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32]) {
     m_data_received = 0;
     memcpy(m_secure_digest, digest, sizeof(m_secure_digest));
     dfu_start_packet_t start = {.dfu_update_mode = DFU_UPDATE_APP, .app_image_size = size};
+#ifdef SECURE_DFU_BOOTLOADER
+    // A new COMMAND may follow an interrupted transfer of either kind.
+    m_storage_handle_app.block_id = DFU_BANK_0_REGION_START;
+    if (bootloader) {
+        if (size != DFU_BL_IMAGE_MAX_SIZE || !bootloader_staging_available()) return NRF_ERROR_FORBIDDEN;
+        m_storage_handle_app.block_id = BOOTLOADER_ADDR_NEW_RECEIVED;
+        start = (dfu_start_packet_t){.dfu_update_mode = DFU_UPDATE_BL, .bl_image_size = size};
+    }
+#else
+    if (bootloader) return NRF_ERROR_FORBIDDEN;
+#endif
     return start_packet(&start, true);
 }
 #endif
@@ -600,6 +618,16 @@ uint32_t dfu_image_validate()
                     err_code = memcmp(digest, m_secure_digest, sizeof(digest)) == 0 ?
                                NRF_SUCCESS : NRF_ERROR_INVALID_DATA;
                     m_image_crc = crc16_compute(image, m_image_size, NULL);
+#ifdef SECURE_DFU_BOOTLOADER
+                    if (IS_UPDATING_BL(m_start_packet)) {
+                        extern const bootloader_update_envelope_t bootloaderUpdateManifest;
+                        bootloader_image_info_t info;
+                        if (!bootloader_image_info(image, MOTA_NRF52_BL_START, m_image_size,
+                                                   bootloaderUpdateManifest.manifest.board_id,
+                                                   bootloaderUpdateManifest.manifest.device_name, &info) ||
+                            info.boot_version <= MOTA_BOOTLOADER_VERSION) return NRF_ERROR_INVALID_DATA;
+                    }
+#endif
                 } else
 #endif
                 err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,

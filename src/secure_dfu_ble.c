@@ -92,7 +92,7 @@ bool secure_dfu_begin(const secure_dfu_image_t *image) {
   dfu_register_callback(flash_callback);
   flash_done = false;
   dfu_secure_connection_policy(true);
-  uint32_t result = dfu_secure_start(image->size, image->sha256);
+  uint32_t result = dfu_secure_start(image->size, image->sha256, image->bootloader);
   bool     ok     = result == NRF_SUCCESS && flash_wait(false);
   dfu_secure_connection_policy(false);
   return ok;
@@ -121,14 +121,22 @@ bool secure_dfu_write(const uint32_t *data, uint32_t length) {
 
 bool secure_dfu_finish(void) {
   if (dfu_image_validate() != NRF_SUCCESS) return false;
-  APP_ERROR_CHECK(dfu_image_activate());
-  // The last EXECUTE can be acknowledged only after the settings writes
-  // finish. They use their own pstorage callback, not flash_callback.
-  (void)flash_wait(true);
+  if (!session.image.bootloader) {
+    APP_ERROR_CHECK(dfu_image_activate());
+    // The last EXECUTE can be acknowledged only after the settings writes
+    // finish. They use their own pstorage callback, not flash_callback.
+    (void)flash_wait(true);
+  }
   committed_at = board_millis();
   final_receipt_pending = true;
   return true;
 }
+
+#ifdef SECURE_DFU_BOOTLOADER
+bool secure_dfu_ble_bootloader_ready(void) {
+  return session.completed && session.image.bootloader;
+}
+#endif
 
 bool secure_dfu_ble_waiting_for_receipt(void) {
   // Keep the link briefly for the phone to receive its result. Losing the

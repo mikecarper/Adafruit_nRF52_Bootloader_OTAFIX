@@ -35,6 +35,8 @@
 #if defined(NRF52840_XXAA)
 #include "ota_layout.h"
 #define BOOTLOADER_ADDR_NEW_RECEIVED  (MOTA_NRF52_EXTRAFS_START-DFU_BL_IMAGE_MAX_SIZE)
+bool bootloader_staging_available(void);
+void bootloader_copy_staged(void);
 #else
 #define BOOTLOADER_ADDR_NEW_RECEIVED  (USER_FLASH_END-DFU_BL_IMAGE_MAX_SIZE)
 #endif

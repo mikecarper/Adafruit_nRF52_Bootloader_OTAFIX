@@ -18,7 +18,7 @@ from generate_secure_dfu_test import init_packet, message, scalar, varint
 
 
 class Image(ctypes.Structure):
-    _fields_ = [('size', ctypes.c_uint32), ('digest', ctypes.c_uint8 * 32)]
+    _fields_ = [('size', ctypes.c_uint32), ('digest', ctypes.c_uint8 * 32), ('bootloader', ctypes.c_bool)]
 
 
 class SecureDfuTest(unittest.TestCase):
@@ -31,6 +31,7 @@ class SecureDfuTest(unittest.TestCase):
             if os.environ.get('SECURE_DFU_TEST_SANITIZE') == '1' else []
         subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         *sanitizers, '-DDFU_ACCEPT_SIGNED_FORMAT=1', '-DSECURE_DFU_HW_VERSION=0x3401',
+                        '-DNRF52840_XXAA', '-DMOTA_BOOTLOADER_VERSION=0x02041001',
                         '-shared', '-fPIC', '-I' + str(ROOT / 'src'),
                         str(ROOT / 'src/secure_dfu.c'), str(ROOT / 'src/sha256.c'), str(ROOT/'src/usb/uf2/bootloader_image.c'),
                         str(ROOT / 'test/secure_dfu_host.c'), '-o', str(library)], check=True)
@@ -120,10 +121,31 @@ class SecureDfuTest(unittest.TestCase):
         self.assertTrue(dropped)
         self.assertTrue(self.lib.test_completed())
         self.assertEqual(self.lib.test_begins(), 1)
-        self.assertEqual(self.lib.test_writes(), 3)
+        self.assertEqual(self.lib.test_writes(), (len(self.image) + 4095) // 4096)
         self.assertEqual(self.lib.test_finishes(), 1)
         self.assertEqual(ctypes.string_at(self.lib.test_flash(), len(self.image)), self.image)
         self.create(1, len(self.dat), 8)
+
+    def test_only_complete_bootloader_images_use_the_bootloader_vector_base(self):
+        self.image = struct.pack('<II', 0x20030000, 0xf4009) + bytes(40960 - 8)
+        def packet(kind=2, bl=40960, sd=0, app=0):
+            init = (scalar(1, 0x020411ff) + scalar(2, 0x3401) + message(3, varint(0xb6)) +
+                    scalar(4, kind) + scalar(5, sd) + scalar(6, bl) + (scalar(7, app) if app else b'') +
+                    message(8, scalar(1, 3) + message(2, hashlib.sha256(self.image).digest()[::-1])))
+            return message(1, scalar(1, 1) + message(2, init))
+        for invalid in (packet(0), packet(1), packet(3), packet(bl=0), packet(bl=40956),
+                        packet(bl=40964), packet(sd=4), packet(app=4)):
+            self.create(1, len(invalid))
+            self.packet(invalid)
+            self.control(b'\x04', 5)
+            self.assertEqual(self.lib.test_begins(), 0)
+        self.dat = packet()
+        parsed = Image()
+        self.assertTrue(self.lib.secure_dfu_parse_command(self.dat, len(self.dat), 40960, 0xb6, ctypes.byref(parsed)))
+        self.assertTrue(parsed.bootloader)
+        self.assertEqual(parsed.size, len(self.image))
+        self.lib.test_reset()
+        self.run_transfer(8193)
 
     def test_resume_at_byte_and_object_boundaries(self):
         for drop in (0, 1, 3, 4, 7, 19, 20, 127, 128, 239, 240, 241, 243, 244,

@@ -217,6 +217,7 @@ static void bootloader_dfu_update_process(dfu_update_status_t const *status) {
 static void led_state(unsigned state) { led = state; }
 static void defer_app_completion(void) { assert(!"unexpected app update"); }
 '''
+        harness += function(source, "void bootloader_copy_staged(void)") + "\n"
         harness += function(source, "void tud_msc_write10_complete_cb(uint8_t lun)") + r'''
 int main(void) {
   staged[0] = 1;
@@ -356,6 +357,7 @@ static void complete_app_update(void) {
             "void uf2_write_session_reset(void)",
             "void uf2_write_session_close(void)",
             "bool uf2_file_write_active(void)",
+            "void bootloader_copy_staged(void)",
             "void tud_msc_write10_complete_cb(uint8_t lun)",
             "__attribute__((noinline)) static void finish_msc_command(void)",
             "void tud_msc_command_begin_cb(uint8_t lun, uint8_t const scsi_cmd[16])",

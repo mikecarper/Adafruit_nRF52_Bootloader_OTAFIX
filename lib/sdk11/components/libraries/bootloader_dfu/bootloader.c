@@ -338,7 +338,11 @@ static void wait_for_events(void)
         (m_update_status == BOOTLOADER_TIMEOUT) ||
         (m_update_status == BOOTLOADER_SYS_RESET) ||
         (m_update_status == BOOTLOADER_RESET_TO_SELF) ||
-         (m_update_status == BOOTLOADER_APP_COMPLETE
+         ((m_update_status == BOOTLOADER_APP_COMPLETE
+#ifdef SECURE_DFU_BOOTLOADER
+           || secure_dfu_ble_bootloader_ready()
+#endif
+           )
 #ifdef DUAL_BLE_DFU
           && !secure_dfu_ble_waiting_for_receipt()
 #endif

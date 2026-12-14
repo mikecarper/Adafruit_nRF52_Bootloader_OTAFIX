@@ -316,6 +316,18 @@ int32_t tud_msc_write10_cb (uint8_t lun, uint32_t lba, uint32_t offset, uint8_t*
   return count;
 }
 
+// Both transports finish receiving and validating the entire staged image
+// before handing it to the MBR. Success resets directly into the new loader.
+void bootloader_copy_staged(void)
+{
+  sd_mbr_command_t command = {
+    .command = SD_MBR_COMMAND_COPY_BL,
+    .params.copy_bl.bl_src = (uint32_t *)BOOTLOADER_ADDR_NEW_RECEIVED,
+    .params.copy_bl.bl_len = DFU_BL_IMAGE_MAX_SIZE / 4
+  };
+  sd_mbr_command(&command);
+}
+
 // Callback invoked when WRITE10 command is completed (status received and accepted by host).
 void tud_msc_write10_complete_cb(uint8_t lun)
 {
@@ -361,15 +373,8 @@ void tud_msc_write10_complete_cb(uint8_t lun)
         {
           PRINTF("Copying new bootloader\r\n");
 
-          sd_mbr_command_t command =
-          {
-            .command = SD_MBR_COMMAND_COPY_BL,
-            .params.copy_bl.bl_src = new_bootloader,
-            .params.copy_bl.bl_len = DFU_BL_IMAGE_MAX_SIZE/4 // size in words
-          };
-
           // COPY_BL starts the new bootloader on success. A return leaves USB available for retry.
-          sd_mbr_command(&command);
+          bootloader_copy_staged();
           board_dfu_status(DFU_UI_FAILED);
           uf2_write_session_reset();
           led_state(STATE_USB_MOUNTED);
