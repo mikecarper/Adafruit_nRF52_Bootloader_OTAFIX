@@ -617,20 +617,10 @@ static void check_dfu_mode(void) {
 
   // With no application and no explicitly requested transport, briefly offer
   // USB first. If an active host does not enumerate us, fall back to BLE OTA.
-  bool probe_usb = !double_reset &&
-                   (ble_usb || (!valid_app && !_ota_dfu && !serial_only_dfu && !uf2_dfu));
-
-#ifdef DFU_DOUBLE_RESET_PROBE_USB
-  // A reset-only carrier has no other manual route into Bluetooth DFU.
-  // Keep explicit application requests and the USB lock authoritative.
+  // Double reset overrides the default transport, never an explicit request.
   const bool reset_probe = double_reset && !explicit_ble && !serial_only_dfu && !uf2_dfu;
-  if (reset_probe) {
-    _ota_dfu = false;
-    probe_usb = true;
-  }
-#else
-  const bool reset_probe = false;
-#endif
+  if (reset_probe) _ota_dfu = false;
+  bool probe_usb = reset_probe || ble_usb || (!valid_app && !_ota_dfu && !serial_only_dfu && !uf2_dfu);
 
   if ((dfu_start || !valid_app) && !serial_only_dfu && !uf2_dfu && !double_reset && !probe_usb) {
     _ota_dfu = true; // set default to OTA only when no explicit UF2/serial/dbl-reset
@@ -648,10 +638,6 @@ static void check_dfu_mode(void) {
     probe_usb = true;
   } else if (button_route == DFU_SINGLE_BUTTON_USB) {
     _ota_dfu = false;
-    // Cable reconnection can register as a double reset on a single-button
-    // tracker. Give a USB host time to enumerate, then allow Bluetooth when
-    // the cable supplies only power. Keep explicit software USB requests.
-    probe_usb |= double_reset && !serial_only_dfu && !uf2_dfu;
   } else if (button_route == DFU_SINGLE_BUTTON_BLE) {
     _ota_dfu = true;
   }

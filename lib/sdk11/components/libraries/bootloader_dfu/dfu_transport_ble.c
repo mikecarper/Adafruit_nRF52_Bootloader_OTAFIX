@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include "dfu_transport.h"
+#include "dfu_timeout.h"
 #include "dfu.h"
 #include "dfu_signature.h"
 #include <dfu_types.h>
@@ -56,7 +57,6 @@
 
 #define APP_ADV_INTERVAL                     MSEC_TO_UNITS(25, UNIT_0_625_MS)                        /**< The advertising interval (25 ms.). */
 #define APP_ADV_TIMEOUT                      BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED                   /**< The advertising timeout in units of seconds. This is set to @ref BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED so that the advertisement is done as long as there there is a call to @ref dfu_transport_close function.*/
-#define APP_DIRECTED_ADV_TIMEOUT             50                                                      /**< number of direct advertisement (each lasting 1.28seconds). */
 #define PEER_ADDRESS_TYPE_INVALID            0xFF                                                    /**< Value indicating that no valid peer address exists. This will be the case when a private resolvable address is used in which case there is no address available but instead an IRK is present. */
 #define PEER_ADDRESS_TYPE_INVALID            0xFF                                                    /**< Value indicating that no valid peer address exists. This will be the case when a private resolvable address is used in which case there is no address available but instead an IRK is present. */
 
@@ -117,7 +117,7 @@ static uint16_t             m_conn_handle            = BLE_CONN_HANDLE_INVALID; 
 static bool                 m_is_advertising         = false;                                        /**< Variable to indicate if advertising is ongoing.*/
 static dfu_ble_peer_data_t  m_ble_peer_data;                                                         /**< BLE Peer data exchanged from application on buttonless update mode. */
 static bool                 m_ble_peer_data_valid    = false;                                        /**< True if BLE Peer data has been exchanged from application. */
-static uint32_t             m_direct_adv_cnt         = APP_DIRECTED_ADV_TIMEOUT;                     /**< Counter of direct advertisements. */
+static uint32_t             link_checked_ms;
 static uint8_t            * mp_final_packet;                                                         /**< Pointer to final data packet received. When callback for succesful packet handling is received from dfu bank handling a transfer complete response can be sent to peer. */
 static bool                 m_ble_data_policy_active = false;                                        /**< True only while firmware DATA packets are expected. */
 static bool                 m_service_change_pending = false;                                        /**< Retry a bonded GATT cache invalidation until the SoftDevice accepts it. */
@@ -622,6 +622,8 @@ static void app_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
         {
             return;
         }
+        // Small ATT packets can remain in RAM until the next receipt.
+        bootloader_dfu_activity_mark();
 
         // The START sizes are word-aligned. Reaching the declared byte count
         // with a suffix would therefore indicate stream corruption.
@@ -939,6 +941,24 @@ static void advertising_start(void)
 }
 
 
+void dfu_transport_ble_maintain(uint32_t now)
+{
+    if (m_tear_down_in_progress || now - link_checked_ms < DFU_BLE_STALL_TIMEOUT_MS) return;
+    link_checked_ms = now;
+    if (IS_CONNECTED())
+    {
+        if (sd_ble_gap_disconnect(m_conn_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION) == NRF_SUCCESS)
+            board_dfu_status(DFU_UI_STALLED);
+    }
+    else if (m_is_advertising)
+    {
+        // A lost termination event leaves the local flag set. Starting the
+        // configured set is a no-op (INVALID_STATE) if still on air. Never
+        // stop a live set, reset an active transfer or change its identity.
+        (void)sd_ble_gap_adv_start(_adv_handle, BLE_CONN_CFG_HIGH_BANDWIDTH);
+    }
+}
+
 bool dfu_transport_ble_release_for_usb(void)
 {
     if (IS_CONNECTED() || m_tear_down_in_progress) return false;
@@ -982,6 +1002,7 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
         case BLE_GAP_EVT_CONNECTED:
             {
                 m_conn_handle    = p_ble_evt->evt.gap_evt.conn_handle;
+                link_checked_ms  = board_millis();
                 m_is_advertising = false;
                 // A reconnect must receive an explicit DATA control-point
                 // event before the low-latency policy is enabled again.
@@ -993,7 +1014,6 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
             break;
 
         case BLE_GAP_EVT_DISCONNECTED:
-            m_direct_adv_cnt = APP_DIRECTED_ADV_TIMEOUT;
             // The connection-scoped SoftDevice options are gone with the link.
             // Clear local phase state without issuing an option call on the
             // stale handle.
@@ -1080,19 +1100,13 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
             break;
 
         case BLE_GAP_EVT_ADV_SET_TERMINATED:
-            if (p_ble_evt->evt.gap_evt.params.adv_set_terminated.reason == BLE_GAP_EVT_ADV_SET_TERMINATED_REASON_TIMEOUT)
+            // The single undirected recovery set can expire by time or
+            // event count. Explicit closure and active links always win.
+            if (!IS_CONNECTED() && !m_tear_down_in_progress && m_is_advertising &&
+                p_ble_evt->evt.gap_evt.params.adv_set_terminated.adv_handle == _adv_handle)
             {
                 m_is_advertising = false;
-                m_direct_adv_cnt--;
-                if (m_direct_adv_cnt == 0)
-                {
-                    dfu_update_status_t update_status = {.status_code = DFU_TIMEOUT};
-                    bootloader_dfu_update_process(&update_status);
-                }
-                else
-                {
-                    advertising_start();
-                }
+                advertising_start();
             }
             break;
 

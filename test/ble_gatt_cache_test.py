@@ -177,12 +177,12 @@ prefix = r'''
 #define BLE_GAP_EVT_CONNECTED 1
 #define BLE_GAP_EVT_DISCONNECTED 2
 #define BLE_CONN_HANDLE_INVALID 0xffff
-#define APP_DIRECTED_ADV_TIMEOUT 3
 static bool m_service_change_pending, m_service_attrs_initialized;
 static bool m_ble_peer_data_valid, m_is_advertising, m_ble_data_policy_active;
 static bool m_tear_down_in_progress, m_accum_active;
 static uint16_t m_conn_handle, m_accum_len;
-static unsigned m_direct_adv_cnt;
+static uint32_t link_checked_ms;
+static uint32_t board_millis(void) { return 150; }
 static uint32_t m_reported_image_size;
 enum { PKT_TYPE_INVALID };
 static int m_pkt_type;

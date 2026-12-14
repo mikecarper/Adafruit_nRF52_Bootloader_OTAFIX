@@ -331,14 +331,17 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
     VERIFY_SUCCESS(err_code);
     if (m_image_size > DFU_IMAGE_MAX_SIZE_FULL)
     {
+        board_dfu_status(DFU_UI_SPACE);
         return NRF_ERROR_DATA_SIZE;
     }
 
     if (IS_UPDATING_SD(m_start_packet))
     {
         uint32_t const base = DFU_BANK_0_REGION_START;
-        if (m_image_size > bootloader_app_write_limit(base) - base)
+        if (m_image_size > bootloader_app_write_limit(base) - base) {
+            board_dfu_status(DFU_UI_SPACE);
             return NRF_ERROR_DATA_SIZE;
+        }
         mp_storage_handle_active = &m_storage_handle_app;
         m_functions.cleared  = dfu_cleared_func_app;
         m_functions.activate = dfu_activate_sd;
@@ -349,6 +352,7 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
         if (m_image_size > DFU_IMAGE_MAX_SIZE_BANKED || DFU_BANK_1_REGION_START >= limit ||
             m_image_size > limit - DFU_BANK_1_REGION_START)
         {
+            board_dfu_status(DFU_UI_SPACE);
             return NRF_ERROR_DATA_SIZE;
         }
         if (staging_would_overwrite_application(m_image_size))
@@ -568,6 +572,7 @@ uint32_t dfu_image_validate()
                 err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,
                                                  m_image_size,
                                                  &m_image_crc);
+                bool integrity_failure = err_code == NRF_ERROR_INVALID_DATA;
                 if (err_code == NRF_SUCCESS)
                 {
                     err_code = dfu_image_policy_validate(
@@ -581,7 +586,7 @@ uint32_t dfu_image_validate()
                 }
                 else
                 {
-                    board_dfu_status(DFU_UI_FAILED);
+                    board_dfu_status(integrity_failure ? DFU_UI_INTEGRITY : DFU_UI_FAILED);
                 }
             }
             break;

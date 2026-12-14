@@ -391,9 +391,8 @@ __attribute__((noinline)) size_t secure_dfu_control(secure_dfu_t *s, const uint8
   out[0] = 0x60;
   out[1] = op;
   out[2] = status;
-  if (status == OK) {
-    secure_dfu_activity();
-  }
+  // Only accepted packet bytes and real flash work extend the deadline.
+  // A phone can poll SELECT or repeat a committed EXECUTE indefinitely.
   return 3 + extra;
 }
 

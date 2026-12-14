@@ -388,6 +388,7 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertNotIn("-fipa-pta", contents)
                 # Limit the compression flags to the qualified packed receivers.
                 boards = (
+                    "gat562_mesh_watch13 lilygo_techo_card nano_g2_ultra heltec_t1 "
                     "lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1 "
                     "thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c "
                     "wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense meshtracker_x1 wiscore_rak3401_auto"
@@ -442,6 +443,17 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertIn("DFU_COMPACT_UI=1", exception)
                 self.assertNotIn("DFU_COMPACT_UI=1", shared)
                 contents = before + shared + after
+                t114_guard = (
+                    "ifeq ($(BOARD),heltec_t114)\nCFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS)"
+                    if build_file == MAKEFILE else
+                    'if (BOARD STREQUAL "heltec_t114")\n    set(t114_key_options'
+                )
+                before, guard, guarded = contents.partition(t114_guard)
+                self.assertTrue(guard)
+                exception, end, after = guarded.partition("endif")
+                self.assertTrue(end)
+                self.assertIn("-fno-ipa-modref", exception)
+                contents = before + after
                 rak_guard = (
                     "ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)\n"
                     "ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)"

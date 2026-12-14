@@ -444,7 +444,7 @@ if (BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$" AND OTAFIX_PACKED_CODE AND O
   if (BOARD STREQUAL "lilygo_techo_lite" AND DFU_VERIFY_SIGNATURES)
     # Keep e-paper and CURRENT.UF2 with both the optional key and Secure self-update.
     target_compile_definitions(bootloader PRIVATE DFU_COMPACT_UI=1)
-    list(APPEND display_size_options -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy)
+    list(APPEND display_size_options -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps)
   endif ()
   target_compile_options(bootloader PRIVATE ${display_size_options}
     -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
@@ -456,6 +456,11 @@ if (BOARD MATCHES "^heltec_(t096|t114)$" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_
   # These handlers run only after the packed code is restored to RAM.
   target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
+  if (BOARD STREQUAL "heltec_t114")
+    set(t114_key_options ${MOTA_COMPACT_SIZE_OPTIONS} -fno-ipa-modref -fno-builtin-memcmp -mslow-flash-data)
+    target_compile_options(bootloader PRIVATE ${t114_key_options})
+    target_link_options(bootloader PRIVATE ${t114_key_options})
+  endif ()
 endif ()
 if (MOTA_SD_DUAL_STORE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   # Sharing the calibrated delay loop and using these branch options saved
@@ -470,6 +475,7 @@ if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW 
 endif ()
 # Keep both BLE receivers and guarded bootloader staging within the packed region.
 set(secure_bl_boards
+  gat562_mesh_watch13 lilygo_techo_card nano_g2_ultra heltec_t1
   lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1
   thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c
   wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense

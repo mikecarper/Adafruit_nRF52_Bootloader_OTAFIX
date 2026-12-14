@@ -23,6 +23,9 @@
  */
 
 #include "boards.h"
+#ifdef DUAL_BLE_DFU
+#include "secure_dfu_ble.h"
+#endif
 #include "system_reset.h"
 #include "nrf_pwm.h"
 #include "app_scheduler.h"
@@ -116,18 +119,23 @@ bool button_pressed(uint32_t pin) {
 // the BLE peer record, outside both the application handoff and the DFU stack.
 static volatile uint32_t retry_hint __attribute__((section(".noinit")));
 static volatile dfu_ui_state_t ui_state;
+static dfu_ui_state_t last_error;
 #define DFU_RETRY_TAG 0xd7f05200u
 
+dfu_ui_state_t board_dfu_last_error(void) {
+  return last_error;
+}
+
 void board_dfu_retry(dfu_ui_state_t reason) {
-  // A validation failure can be followed by a disconnect from the sender.
-  retry_hint = DFU_RETRY_TAG + (ui_state == DFU_UI_FAILED ? DFU_UI_FAILED : reason);
+  // A validation failure or stalled link can be followed by a disconnect.
+  retry_hint = DFU_RETRY_TAG + (ui_state >= DFU_UI_TIMEOUT && ui_state <= DFU_UI_STALLED ? ui_state : reason);
 }
 
 static void consume_retry_hint(void) {
   uint32_t reason = retry_hint - DFU_RETRY_TAG;
   retry_hint = 0;
-  if (reason >= DFU_UI_TIMEOUT && reason <= DFU_UI_BLE_ERROR) {
-    ui_state = (dfu_ui_state_t)reason;
+  if (reason >= DFU_UI_TIMEOUT && reason <= DFU_UI_STALLED) {
+    ui_state = last_error = (dfu_ui_state_t)reason;
   }
 }
 
@@ -269,15 +277,14 @@ void board_teardown(void) {
 #if LEDS_NUMBER > 0
 static volatile uint8_t write_pulse_ticks;
 #endif
-#ifdef DFU_HAS_DISPLAY
+#if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)
 static unsigned write_percent;
-#ifndef DFU_EPD_COMPACT
 static uint32_t write_started, write_bytes, write_total;
-#endif
 #endif
 
 void board_dfu_status(dfu_ui_state_t state) {
   ui_state = state;
+  if (state >= DFU_UI_TIMEOUT && state <= DFU_UI_STALLED) last_error = state;
 #if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)
   if (state == DFU_UI_ERASE) {
     write_percent = 0;
@@ -298,16 +305,14 @@ void board_dfu_progress(uint32_t written, uint32_t total) {
     write_pulse_ticks = 120;
   }
 #endif
-#ifdef DFU_HAS_DISPLAY
+#if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)
   if (total && written <= total) {
     write_percent = written * 100u / total;
-#ifndef DFU_EPD_COMPACT
     if (!write_total || written <= write_bytes || total != write_total) {
       write_started = board_millis();
     }
     write_bytes = written;
     write_total = total;
-#endif
   }
 #endif
   ui_state = DFU_UI_WRITE;
@@ -326,7 +331,8 @@ static void put_number(char *end, unsigned value) {
 static void status_columns(uint8_t *columns, dfu_ui_state_t state, uint32_t now) {
   static const char *const dfu_status_labels[] = {
     "BLE READY", "BLE CONNECTED", "TIMED OUT", "UPDATE FAILED", "LINK LOST",
-    "BLE START FAILED", "ERASING", "WRITING", "VERIFYING", "RESTARTING", "VERIFIED - REBOOTING",
+    "BLE START FAILED", "NO SPACE", "CHECKSUM FAILED", "BLE STALLED",
+    "ERASING", "WRITING", "VERIFYING", "RESTARTING", "VERIFIED - REBOOTING",
   };
   char metrics[] = "WRITE    kB/s ~    s";
   _Static_assert((sizeof(metrics) - 1) * 6 == DFU_STATUS_COLUMNS, "metrics must fit the status row");
@@ -534,10 +540,14 @@ void screen_draw_drag(void) { epd_label = 1; }
 void screen_draw_ble(void) { epd_label = 2; }
 
 void board_display_poll(void) {
+#ifdef DFU_EPD_COMPACT
+  // Keep the transport label visible. The LED shows progress without
+  // repeated full e-paper refreshes during the transfer.
+  const unsigned frame = epd_label;
+#else
   // Full e-paper refreshes are slow. Skip intermediate quarters while busy.
   const unsigned quarters = write_percent / 25;
   unsigned frame = epd_label + 2 * quarters;
-#ifndef DFU_EPD_COMPACT
   const dfu_ui_state_t state = ui_state;
   frame += 16 * state;
 #endif
@@ -598,7 +608,6 @@ void board_display_poll(void) {
           }
         }
       }
-#endif
       if (quarters && y >= 116 && y < 124) {
         // Four 32-pixel sections with a one-pixel outline.
         memset(line + 4, 0, 16);
@@ -607,6 +616,7 @@ void board_display_poll(void) {
           line[19] &= 0xfe;
         }
       }
+#endif
       if (!spi_write(_spim, line, sizeof(line))) {
         return;
       }
@@ -836,15 +846,18 @@ void led_tick(void) {
   const dfu_ui_state_t state = ui_state;
   if (state == DFU_UI_RESTART || state == DFU_UI_SAVED) {
     duty_cycle = 0xff;
-  } else if (state >= DFU_UI_TIMEOUT && state <= DFU_UI_BLE_ERROR) {
+  } else if (state >= DFU_UI_TIMEOUT && state <= DFU_UI_STALLED) {
     // Groups of two flashes for timeouts, three for failed/interrupted updates.
     const unsigned phase = (millis / 128) % 16;
-    const unsigned pulses = state == DFU_UI_TIMEOUT ? 2 : 3;
+    const unsigned pulses = state == DFU_UI_TIMEOUT || state == DFU_UI_STALLED ? 2 : 3;
     duty_cycle = phase < pulses * 2 && phase % 2 == 0 ? 0xff : 0;
   } else if (write_pulse_ticks) {
     // Full brightness for 60 ms, then a dark gap even on continuous writes.
     duty_cycle = write_pulse_ticks > 60 ? 0xff : 0;
     --write_pulse_ticks;
+  } else if (state == DFU_UI_IDLE && primary_cycle_length == 1024) {
+    // One short flash per second identifies BLE discovery on one-LED radios.
+    duty_cycle = (millis & 1023u) < 100 ? 0xff : 0;
   }
 #endif
   #if LED_STATE_ON == 1
@@ -899,23 +912,24 @@ void led_state(uint32_t state) {
 
     case STATE_BLE_CONNECTED:
       board_dfu_status(DFU_UI_CONNECTED);
+      primary_cycle_length = 3000;
       new_rgb_color = 0x0000ff;
       #ifdef LED_SECONDARY_PIN
       secondary_cycle_length = 3000;
-      #else
-      primary_cycle_length = 3000;
       #endif
       break;
 
     case STATE_BLE_DISCONNECTED:
-      if (ui_state == DFU_UI_CONNECTED || ui_state == DFU_UI_WRITE) {
-        board_dfu_status(ui_state == DFU_UI_WRITE ? DFU_UI_LINK_LOST : DFU_UI_IDLE);
-      }
+      // Secure can lose a link while the first object is still in RAM.
+#ifdef DUAL_BLE_DFU
+      if (ui_state == DFU_UI_CONNECTED && secure_dfu_ble_has_session()) board_dfu_status(DFU_UI_LINK_LOST);
+#endif
+      if (ui_state == DFU_UI_CONNECTED) board_dfu_status(DFU_UI_IDLE);
+      if (ui_state >= DFU_UI_ERASE && ui_state <= DFU_UI_VERIFY) board_dfu_status(DFU_UI_LINK_LOST);
+      primary_cycle_length = 1024;
       new_rgb_color = 0xff00ff;
       #ifdef LED_SECONDARY_PIN
       secondary_cycle_length = 300;
-      #else
-      primary_cycle_length = 300;
       #endif
       break;
 

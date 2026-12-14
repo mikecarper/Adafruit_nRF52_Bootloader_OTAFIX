@@ -33,6 +33,143 @@ def declaration(source, name):
 
 
 class BleRecoveryTest(unittest.TestCase):
+    def test_single_led_recovery_signals_and_retained_reason(self):
+        board = (ROOT / "src/boards/boards.c").read_text()
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "dfu_status.h"
+#define LEDS_NUMBER 1
+#define LED_PRIMARY 0
+#define LED_STATE_ON 0
+#define DUAL_BLE_DFU
+#define BOARD_RGB_BRIGHTNESS 0
+#define DFU_RETRY_TAG 0xd7f05200u
+enum { STATE_USB_MOUNTED, STATE_BOOTLOADER_STARTED, STATE_USB_UNMOUNTED, STATE_WRITING_STARTED,
+       STATE_WRITING_FINISHED, STATE_BLE_CONNECTED, STATE_BLE_DISCONNECTED };
+static uint32_t primary_cycle_length = 300, _systick_count, rgb_color, retry_hint;
+static bool temp_color_active, partial;
+static uint8_t write_pulse_ticks;
+static unsigned duty;
+static dfu_ui_state_t ui_state, last_error;
+static bool secure_dfu_ble_has_session(void) { return partial; }
+static void led_pwm_duty_cycle(unsigned led, unsigned value) { assert(!led); duty = value; }
+'''
+        for signature in ("void board_dfu_status(", "void board_dfu_retry(", "static void consume_retry_hint(",
+                          "void led_state(", "void led_tick("):
+            harness += function(board, signature) + "\n"
+        harness += r'''
+static unsigned pulses(void) {
+  unsigned count = 0, previous = 0;
+  for (_systick_count = 0; _systick_count < 2048; ++_systick_count) {
+    led_tick();
+    if (!previous && duty) ++count;
+    previous = duty;
+  }
+  return count;
+}
+int main(void) {
+  led_state(STATE_BLE_DISCONNECTED);
+  assert(pulses() == 2); // One per second
+  led_state(STATE_BLE_CONNECTED);
+  _systick_count = 1500; led_tick(); assert(duty == 0x4f);
+  led_state(STATE_BLE_DISCONNECTED);
+  assert(ui_state == DFU_UI_IDLE && !last_error);
+  led_state(STATE_BLE_CONNECTED);
+  partial = true;
+  led_state(STATE_BLE_DISCONNECTED);
+  assert(last_error == DFU_UI_LINK_LOST && pulses() == 3);
+  board_dfu_status(DFU_UI_WRITE);
+  write_pulse_ticks = 120;
+  for (unsigned tick = 0; tick < 120; ++tick) {
+    led_tick();
+    assert(duty == (tick < 60 ? 255u : 0u));
+  }
+  for (unsigned state = DFU_UI_TIMEOUT; state <= DFU_UI_STALLED; ++state) {
+    board_dfu_status(state);
+    led_state(STATE_BLE_DISCONNECTED);
+    board_dfu_retry(DFU_UI_LINK_LOST);
+    ui_state = last_error = DFU_UI_IDLE;
+    consume_retry_hint();
+    assert(!retry_hint && last_error == state && ui_state == state);
+    assert(pulses() == (state == DFU_UI_TIMEOUT || state == DFU_UI_STALLED ? 2u : 3u));
+    led_state(STATE_BLE_CONNECTED);
+    assert(last_error == state);
+  }
+  board_dfu_status(DFU_UI_SAVED);
+  led_tick(); assert(duty == 255);
+}
+'''
+        self.run_recovery_harness(harness)
+
+    def run_recovery_harness(self, harness):
+        with tempfile.TemporaryDirectory() as directory:
+            exe = str(Path(directory) / "ble_link_test")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(ROOT / "src"), "-x", "c", "-", "-o", exe],
+                           input=harness, text=True, check=True)
+            subprocess.run([exe], check=True)
+
+    def test_stuck_phone_and_lost_advertising(self):
+        source = (CORE / "dfu_transport_ble.c").read_text()
+        terminated = source[source.index("case BLE_GAP_EVT_ADV_SET_TERMINATED:"):
+                            source.index("case BLE_EVT_USER_MEM_REQUEST:")]
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include "dfu_timeout.h"
+#include "dfu_status.h"
+#define NRF_SUCCESS 0
+#define BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION 19
+#define BLE_CONN_CFG_HIGH_BANDWIDTH 2
+#define BLE_GAP_EVT_ADV_SET_TERMINATED 1
+#define IS_CONNECTED() (m_conn_handle != 0)
+static bool m_tear_down_in_progress, m_is_advertising;
+static unsigned m_conn_handle, _adv_handle = 8, disconnects, restarts, probes, stalls;
+static uint32_t link_checked_ms;
+static int sd_ble_gap_disconnect(unsigned h, unsigned reason) {
+  assert(h == 9 && reason == 19); ++disconnects; return NRF_SUCCESS;
+}
+void board_dfu_status(dfu_ui_state_t s) { assert(s == DFU_UI_STALLED); ++stalls; }
+static int sd_ble_gap_adv_start(unsigned h, unsigned cfg) {
+  assert(h == 8 && cfg == 2); ++probes; return 1;
+}
+static void advertising_start(void) { assert(!m_is_advertising); m_is_advertising = true; ++restarts; }
+''' + function(source, "void dfu_transport_ble_maintain(") + r'''
+static void terminate(unsigned handle) {
+  struct { struct { struct { struct { struct { unsigned adv_handle; }
+    adv_set_terminated; } params; } gap_evt; } evt; } evt, *p_ble_evt = &evt;
+  evt.evt.gap_evt.params.adv_set_terminated.adv_handle = handle;
+  switch (1) {
+''' + terminated + r'''
+  }
+}
+int main(void) {
+  uint32_t start = UINT32_MAX - 250;
+  link_checked_ms = start;
+  m_conn_handle = 9;
+  dfu_transport_ble_maintain(start + 59999);
+  assert(!disconnects);
+  dfu_transport_ble_maintain(start + 60000);
+  dfu_transport_ble_maintain(start + 60001);
+  assert(disconnects == 1 && stalls == 1 && !probes);
+  m_is_advertising = true;
+  terminate(8);
+  m_conn_handle = 0;
+  terminate(7);
+  m_tear_down_in_progress = true;
+  terminate(8);
+  dfu_transport_ble_maintain(start + 120000);
+  assert(!restarts && !probes);
+  m_tear_down_in_progress = false;
+  terminate(8);
+  dfu_transport_ble_maintain(start + 120000);
+  assert(restarts == 1 && probes == 1 && disconnects == 1);
+}
+'''
+        self.run_recovery_harness(harness)
+
     def test_usb_insert_yields_only_from_idle_ble(self):
         transport = (CORE / "dfu_transport_ble.c").read_text()
         main = (ROOT / "src/main.c").read_text()

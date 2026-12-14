@@ -281,7 +281,7 @@ int main(int argc, char **argv) {
     rak3401_boards = ("wiscore_rak3401", "wiscore_rak3401_auto", "wiscore_rak3401_rak13302_w25q16")
 
     def test_double_reset_probes_usb_then_falls_back_to_ble(self):
-        for board in ("t1000_e", "meshtracker_x1", *self.rak3401_boards):
+        for board in ("t1000_e", "meshtracker_x1", "wismesh_tag", "rak_recovery", *self.rak3401_boards):
             for app_valid in (False, True):
                 for host in (False, True):
                     with self.subTest(board=board, app_valid=app_valid, host=host):

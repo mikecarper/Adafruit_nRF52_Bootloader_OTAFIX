@@ -322,6 +322,12 @@ static void wait_for_events(void)
     // Only an accepted serial transfer gets the short retry deadline.
     // Keep the normal idle and button behavior for all other sessions.
     bool const serial_stalled = elapsed >= DFU_SERIAL_STALL_TIMEOUT_MS && !is_ota() && !dfu_bank_is_idle();
+    // A stalled central can still be sending link-layer keepalives. Drop only
+    // the link, allowing ordinary Secure resume or a clean Legacy restart.
+    if (elapsed >= DFU_BLE_STALL_TIMEOUT_MS && is_ota() && !reset &&
+        m_update_status == BOOTLOADER_UPDATING && !pstorage_write_pending()) {
+      dfu_transport_ble_maintain(now);
+    }
     if (reset || serial_stalled) {
       bootloader_dfu_reset_if_quiet(serial_stalled ? BOOTLOADER_RESET_TO_SELF : BOOTLOADER_IDLE_RESET);
       if ((serial_stalled && m_update_status == BOOTLOADER_RESET_TO_SELF) ||

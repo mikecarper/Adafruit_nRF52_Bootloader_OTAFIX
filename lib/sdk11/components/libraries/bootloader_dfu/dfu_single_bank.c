@@ -324,6 +324,7 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
     uint32_t const base = DFU_BANK_0_REGION_START;
     if (m_image_size > bootloader_app_write_limit(base) - base)
     {
+        board_dfu_status(DFU_UI_SPACE);
         return NRF_ERROR_DATA_SIZE;
     }
 
@@ -389,7 +390,10 @@ uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootload
     // A new COMMAND may follow an interrupted transfer of either kind.
     m_storage_handle_app.block_id = DFU_BANK_0_REGION_START;
     if (bootloader) {
-        if (size != DFU_BL_IMAGE_MAX_SIZE || !bootloader_staging_available()) return NRF_ERROR_FORBIDDEN;
+        if (size != DFU_BL_IMAGE_MAX_SIZE || !bootloader_staging_available()) {
+            board_dfu_status(DFU_UI_SPACE);
+            return NRF_ERROR_FORBIDDEN;
+        }
         m_storage_handle_app.block_id = BOOTLOADER_ADDR_NEW_RECEIVED;
         start = (dfu_start_packet_t){.dfu_update_mode = DFU_UPDATE_BL, .bl_image_size = size};
     }
@@ -625,7 +629,10 @@ uint32_t dfu_image_validate()
                         if (!bootloader_image_info(image, MOTA_NRF52_BL_START, m_image_size,
                                                    bootloaderUpdateManifest.manifest.board_id,
                                                    bootloaderUpdateManifest.manifest.device_name, &info) ||
-                            info.boot_version <= MOTA_BOOTLOADER_VERSION) return NRF_ERROR_INVALID_DATA;
+                            info.boot_version <= MOTA_BOOTLOADER_VERSION) {
+                            board_dfu_status(DFU_UI_FAILED);
+                            return NRF_ERROR_INVALID_DATA;
+                        }
                     }
 #endif
                 } else
@@ -633,6 +640,7 @@ uint32_t dfu_image_validate()
                 err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,
                                                  m_image_size,
                                                  &m_image_crc);
+                bool integrity_failure = err_code == NRF_ERROR_INVALID_DATA;
                 if (err_code == NRF_SUCCESS)
                 {
                     err_code = dfu_image_policy_validate(
@@ -646,7 +654,7 @@ uint32_t dfu_image_validate()
                 }
                 else
                 {
-                    board_dfu_status(DFU_UI_FAILED);
+                    board_dfu_status(integrity_failure ? DFU_UI_INTEGRITY : DFU_UI_FAILED);
                 }
             }
             break;

@@ -43,7 +43,6 @@
  * The carrier has a reset switch only. Double reset should also provide
  * a route to Bluetooth recovery in the field without a USB host.
  *------------------------------------------------------------------*/
-#define DFU_DOUBLE_RESET_PROBE_USB 1
 
 //--------------------------------------------------------------------+
 // BLE OTA

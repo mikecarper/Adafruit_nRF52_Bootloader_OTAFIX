@@ -6,6 +6,7 @@
 // Stock adafruit-nrfutil waits up to 18.57 s after START for a full
 // nRF52840 application, even if the bootloader defers erasing until INIT.
 #define DFU_SERIAL_STALL_TIMEOUT_MS 20000u
+#define DFU_BLE_STALL_TIMEOUT_MS 60000u
 #define DFU_IDLE_TIMEOUT_MS    720000u
 #define DFU_RESET_QUIET_MS      1000u
 #define DFU_RESET_DEBOUNCE_MS     30u

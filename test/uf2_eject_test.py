@@ -64,6 +64,10 @@ static void bootloader_dfu_update_process(dfu_update_status_t const *event) {
 static void otafix_watchdog_feed(void) {}
 static void pstorage_process(void) {}
 static void dfu_transport_ble_poll(void) {}
+static void dfu_transport_ble_maintain(uint32_t timestamp) {
+  assert(timestamp == now && timestamp - m_last_dfu_activity_ms >= DFU_BLE_STALL_TIMEOUT_MS);
+  assert(!flash_pending && m_update_status == BOOTLOADER_UPDATING);
+}
 static bool secure_dfu_ble_waiting_for_receipt(void) { return false; }
 static void app_sched_execute(void) {
   // Return from the real wait loop after a single foreground pass.

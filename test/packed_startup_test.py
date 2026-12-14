@@ -270,8 +270,10 @@ class PackedStartup(unittest.TestCase):
                 check_text(text)
 
         if "board_dfu_status" in self.symbols:
-            for state, text in ((8, "VERIFYING"), (3, "UPDATE FAILED"), (1, "BLE CONNECTED"),
-                                (2, "TIMED OUT"), (9, "RESTARTING"), (10, "VERIFIED - REBOOTING")):
+            for state, text in ((11, "VERIFYING"), (3, "UPDATE FAILED"), (1, "BLE CONNECTED"),
+                                (2, "TIMED OUT"), (4, "LINK LOST"), (5, "BLE START FAILED"),
+                                (6, "NO SPACE"), (7, "CHECKSUM FAILED"), (8, "BLE STALLED"),
+                                (12, "RESTARTING"), (13, "VERIFIED - REBOOTING")):
                 lines.clear()
                 self.call_firmware(cpu, "board_dfu_status", state)
                 self.call_firmware(cpu, "board_display_poll")

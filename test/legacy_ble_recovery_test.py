@@ -30,7 +30,6 @@ class LegacyBleRecoveryTest(unittest.TestCase):
 #define BLE_GAP_EVT_DISCONNECTED 2
 #define BLE_CONN_HANDLE_INVALID 0xffff
 #define BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION 0x13
-#define APP_DIRECTED_ADV_TIMEOUT 3
 #define START_PACKET 3
 #define DATA_PACKET 4
 #define INIT_PACKET 1
@@ -52,7 +51,6 @@ typedef struct { struct { struct { uint32_t len; uint8_t *p_data; } ble_dfu_pkt_
 static bool m_is_advertising, m_ble_data_policy_active, m_service_change_pending;
 static bool m_service_attrs_initialized, m_accum_active, m_tear_down_in_progress;
 static uint16_t m_conn_handle, m_accum_len;
-static unsigned m_direct_adv_cnt;
 static uint32_t m_reported_image_size, m_num_of_firmware_bytes_rcvd;
 static uint8_t m_update_mode;
 enum { PKT_TYPE_INVALID };

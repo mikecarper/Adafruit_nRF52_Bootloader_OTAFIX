@@ -330,6 +330,8 @@ static bool ota, bank_idle = true;
 static int erase_completed = -1;
 static uint32_t board_millis(void) { return gesture ? ms : now; }
 static bool is_ota(void) { return ota; }
+static unsigned ble_checks;
+static void dfu_transport_ble_maintain(uint32_t t) { assert(ota && t == board_millis()); ++ble_checks; }
 static bool dfu_bank_is_idle(void) { return bank_idle; }
 static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t *p_data);
 static bool button_pressed(unsigned pin) {
@@ -461,6 +463,18 @@ int main(void) {
   check_stall(BOOTLOADER_APP_SETTINGS_SAVING, false);
   ota = true;
   check_stall(BOOTLOADER_UPDATING, false);
+  now = m_last_dfu_activity_ms + 59999u;
+  check_stall(BOOTLOADER_UPDATING, false);
+  assert(ble_checks == 0);
+  ++now;
+  flash_pending = true;
+  check_stall(BOOTLOADER_UPDATING, false);
+  flash_pending = false;
+  check_stall(BOOTLOADER_SETTINGS_SAVING, false);
+  assert(ble_checks == 0);
+  check_stall(BOOTLOADER_UPDATING, false);
+  assert(ble_checks == 1);
+  now = m_last_dfu_activity_ms + DFU_SERIAL_STALL_TIMEOUT_MS;
   ota = false;
   bank_idle = true;
   check_stall(BOOTLOADER_UPDATING, false);

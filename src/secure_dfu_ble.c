@@ -5,6 +5,10 @@
 #include "bootloader.h"
 #include "dfu.h"
 #include "dfu_transport.h"
+#include "dfu_status.h"
+#ifdef SECURE_DFU_BOOTLOADER
+#include "usb/uf2/uf2cfg.h"
+#endif
 #include "nrf_sdm.h"
 #include "pstorage.h"
 #include "system_reset.h"
@@ -299,7 +303,6 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       if (owner == DFU_LEGACY || !w->len || (!control && owner != DFU_SECURE)) {
         break;
       }
-      owner = DFU_SECURE;
       if (queue_count == 8) {
         // Never consume bytes or erase flash when their required receipt cannot
         // be queued. A compliant PRN-limited sender cannot fill this queue.
@@ -316,8 +319,23 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
         break;
       }
       uint8_t slot  = (queue_head + queue_count) % 8;
-      lengths[slot] = control ? secure_dfu_control(&session, w->data, w->len, notifications[slot])
-                              : secure_dfu_packet(&session, w->data, w->len, notifications[slot]);
+      uint8_t *out = notifications[slot];
+      // OTAFIX status is read-only. It must not claim the receiver, change
+      // the selected object, or extend either inactivity deadline.
+      if (control && w->len == 1 && w->data[0] == 0xd0) {
+        const uint8_t status[] = {0x60, 0xd0, 1, 1, board_dfu_last_error(), 0, 0};
+        memcpy(out, status, sizeof(status));
+#ifdef SECURE_DFU_BOOTLOADER
+        // A live, resumable bootloader upload already owns the staging pages.
+        if ((session.committed && session.image.bootloader) || bootloader_staging_available())
+          out[6] = MOTA_NRF52_BL_SIZE >> 8;
+#endif
+        lengths[slot] = sizeof(status);
+      } else {
+        owner = DFU_SECURE;
+        lengths[slot] = control ? secure_dfu_control(&session, w->data, w->len, out)
+                                : secure_dfu_packet(&session, w->data, w->len, out);
+      }
       // On reconnect, the phone re-executes COMMAND before selecting DATA.
       // That COMMAND receipt must never trigger application activation, even
       // if every data byte was committed before the previous link was lost.

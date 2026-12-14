@@ -5,7 +5,7 @@ Current release: [OTAFIX 2.4.15](release-2.4.15.md). [Download 2.4.15](https://g
 Standard single-bank nRF52840 builds from this source advertise
 both Nordic Secure DFU (`FE59`) and Legacy DFU
 (`00001530-1212-efde-1523-785feabcd123`). Enter Bluetooth DFU once and
-connect with an updater for the package you have. The first control write
+connect with an updater for the package you have. The first protocol command
 selects the protocol for that connection. The bootloader preserves a resumable
 Secure transfer across a disconnect. A Legacy transfer that has accepted START
 sizes restarts from the beginning after a disconnect.
@@ -88,7 +88,8 @@ call filter and DEFLATE to fit the display in flash.
 For the T-Echo Lite build that accepts unsigned updates and also verifies
 an optional public key, the compact drive keeps `CURRENT.UF2`, leaves
 `INFO_UF2.TXT` empty and omits `INDEX.HTM`. The standard build without a
-key keeps both information files.
+key keeps both information files. In the next optional-key build, the e-paper
+label stays visible during writing and the LED shows transfer activity.
 `DFU_HEADLESS=ON` or `DFU_HEADLESS=1` omits the display driver.
 [T-Echo Lite display specification](https://wiki.lilygo.cc/datasheet/GDEM0122T61.pdf)
 
@@ -104,7 +105,8 @@ bootloader gives it 60 seconds to reconnect before trying a pending USB
 cable. With no data cable, Bluetooth recovery stays available.
 A charger returns the board to Bluetooth after the USB enumeration window.
 On T1000-E and MeshTracker X1, a physical double reset also uses this USB
-probe. A data host keeps USB recovery available, and a wall charger falls
+probe. The next build extends this to all boards with native USB and double
+reset. A data host keeps USB recovery available, and a wall charger falls
 back to Bluetooth after 30 seconds.
 
 **RAK3401 with standard OTAFIX 2.4.12.** An interrupted Legacy Bluetooth
@@ -122,12 +124,12 @@ phone sends any firmware. The six-minute timeout cannot boot an erased app.
    application ZIP from the beginning. The green LED alone cannot confirm
    advertising. If the radio remains missing, use USB recovery.
 
-**RAK3401 with the new double-reset fallback.** After an interrupted
+**Double-reset fallback in the next build.** After an interrupted
 upload, try reconnecting first. A reset discards partial Secure DFU data
 held in RAM. If needed, press Reset twice within half a second. A computer
 that recognizes the board keeps USB recovery active. Without a USB host,
-the board switches to Bluetooth after the probe above. OTAFIX 2.4.15 and
-earlier lack this double-reset fallback.
+the board switches to Bluetooth after the probe above. Explicit transport
+requests and the wired data lock still take precedence.
 
 To leave an idle UF2 drive, eject it in the operating system. Once the host
 acknowledges eject, the bootloader starts the installed application if it
@@ -138,6 +140,69 @@ DFU reboots after 12 minutes without firmware-update activity. Reading the
 drive or scanning its directory does not extend this interval. A valid
 application starts after the reboot. A board without a valid application
 starts Bluetooth recovery. Reconnect USB to switch back while Bluetooth is idle.
+
+## Bluetooth recovery changes for 2.4.16 qualification
+
+The following changes are in source builds. Installing a new application
+alone leaves the existing bootloader in place.
+
+- A phone that stays connected without DFU progress for 60 seconds loses the
+  connection. A slow upload can run much longer while packets arrive. Pending
+  flash writes and final settings commits take precedence. Secure DFU can
+  resume on the same powered session. Restart a Legacy transfer from byte zero.
+- After disconnect, the separate 60-second USB handoff window gives the
+  phone first chance to reconnect. The 12-minute inactivity timer still
+  governs leaving DFU. No timer can start an invalid application.
+- The bootloader restarts advertising on unexpected termination of its own
+  advertising set. While idle it also tries to rearm the set once per minute
+  in case that event was missed. A live connection or shutdown blocks rearming.
+
+| Primary LED on equipped boards | Meaning |
+| --- | --- |
+| One short flash per second | Bluetooth DFU waiting for a connection |
+| Slow breathing | Connected |
+| Short bright pulses | Writing |
+| Two flashes together | Timeout or stalled phone |
+| Three flashes together | Interrupted update or other failure |
+| Solid during restart | Finishing the update |
+
+The pattern is a local hint. Confirm discovery with a scan and installation
+by checking the running application's version.
+
+### Read-only diagnostic request
+
+Enable FE59 control point notifications and send one byte `D0` before
+starting a transfer. The reply is `60 D0 01 01 reason low high`. The fourth
+byte is the schema version. The final two bytes give usable bootloader
+staging capacity in little-endian bytes, either zero or 40,960. Zero can
+also mean this profile cannot self-update over Secure DFU. Application
+updates have a separate limit. The receiver rechecks space before writing.
+The query leaves transfer ownership, offsets and activity timers unchanged.
+Earlier OTAFIX receivers can return `60 D0 02` for an unsupported request.
+
+Reason codes are 0 for no recorded issue, 2 for idle timeout, 3 for image
+rejection, 4 for link loss, 5 for Bluetooth startup failure, 6 for insufficient
+space, 7 for integrity failure and 8 for a stalled phone. The most recent
+reason survives reconnects in DFU and a controlled retry reset via the
+existing RAM hint. Power loss can clear it.
+
+### Android compatibility check
+
+Run the host test with JDK 17, Nordic's Android DFU 2.11.0 AAR and Android SDK 35.
+
+```sh
+python3 test/android_dfu_choice_test.py --aar "$DFU_AAR" --android-jar "$ANDROID_JAR"
+```
+
+The real Android service selector sees a simulated GATT table with both
+services and selects Secure. On Linux, add `--zip "$SECURE_ZIP" --gson "$GSON_JAR"`
+to check the browser download with Nordic's archive reader.
+For radio qualification, also test a real phone.
+Scan for the exact board, send an application-only Secure ZIP, interrupt
+after a receipt and reconnect. Confirm the offset and final application
+version. Repeat with a Legacy-specific sender and check for a clean restart.
+Hold an idle connection open past 60 seconds and verify it becomes
+discoverable again. Check a powered USB cable separately from a data host.
 
 Press the DFU or user button three times in two seconds to reboot sooner
 while DFU is idle. Release the button used to enter DFU before tapping.

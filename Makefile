@@ -740,13 +740,16 @@ CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap -fno-c
   -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
 ifeq ($(BOARD):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1)
 # Keep e-paper and CURRENT.UF2 with both the optional key and Secure self-update.
-CFLAGS += -DDFU_COMPACT_UI=1 -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy
+CFLAGS += -DDFU_COMPACT_UI=1 -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps
 endif
 endif
 endif
 ifeq ($(filter heltec_t096 heltec_t114,$(BOARD)):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),$(BOARD):1:1:1)
 ifneq ($(SIGNED_FW),1)
 CFLAGS += -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
+ifeq ($(BOARD),heltec_t114)
+CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -fno-ipa-modref -fno-builtin-memcmp -mslow-flash-data
+endif
 endif
 endif
 ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)
@@ -755,7 +758,8 @@ ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
 endif
 endif
-SECURE_BL_BOARDS := lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1 \
+SECURE_BL_BOARDS := gat562_mesh_watch13 lilygo_techo_card nano_g2_ultra heltec_t1 \
+  lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1 \
   thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c \
   wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense meshtracker_x1 wiscore_rak3401_auto
 ifneq ($(filter $(SECURE_BL_BOARDS),$(BOARD)),)

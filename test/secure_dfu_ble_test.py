@@ -136,6 +136,27 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(self.lib.test_ble_activations(), 1)
         self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
 
+    def test_status_does_not_claim_transport_or_discard_partial_data(self):
+        self.lib.test_ble_status(6, False)
+        self.assertEqual(self.control(b'\xd0'), b'\x01\x06\x00\x00')
+        self.assertTrue(self.lib.secure_dfu_ble_claim_legacy())
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.begin()
+        self.create(2, 4096)
+        self.write(4, self.image[:80])
+        before = self.select(2)
+        received = self.lib.test_ble_activity()
+        self.assertGreater(received, 0)
+        self.lib.test_ble_status(8, True)
+        self.assertEqual(self.control(b'\xd0'), b'\x01\x08\x00\xa0')
+        self.assertEqual(self.select(2), before)
+        self.control(b'\x03')
+        self.assertEqual(self.lib.test_ble_activity(), received)
+        self.write(4, self.image[80:100])
+        self.assertEqual(self.lib.test_ble_activity(), received + 1)
+        self.assertEqual(self.lib.test_ble_writes(), 0)
+
     def test_bootloader_resume_and_final_receipt_do_not_commit_application_settings(self):
         self.lib.secure_dfu_ble_bootloader_ready.restype = ctypes.c_bool
         self.image = struct.pack('<II', 0x20030000, 0xf4009) + bytes(40960 - 8)
