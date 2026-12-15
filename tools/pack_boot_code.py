@@ -35,7 +35,7 @@ def pack(raw, *, thumb_calls=False):
     filtered = encode_thumb_calls(raw) if thumb_calls else raw
     upkr = shutil.which("upkr")
     if not upkr:
-        raise SystemExit("Install the host packer with cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force")
+        raise SystemExit("Install the host packer with cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "code").write_bytes(filtered)

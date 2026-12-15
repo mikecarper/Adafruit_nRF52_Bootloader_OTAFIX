@@ -84,7 +84,7 @@ jobs:
 
     - name: Install Tools
       run: |
-        cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force
+        cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr
         pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools -r tools/requirements-packed.txt
 
     - name: Build normal Secure BLE, Legacy BLE and USB bootloaders
@@ -187,7 +187,7 @@ jobs:
 
       - name: Install Tools
         run: |
-          cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force
+          cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr
           pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools unicorn==2.1.4 -r tools/requirements-packed.txt
 
       - name: Run host tests

@@ -794,7 +794,7 @@ the loader refuses cancellation.
 ## Building from source (Docker)
 
 The Docker image includes the [nRF52 fork of Upkr](https://github.com/mikecarper/upkr).
-For a native build, install it with `cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force`
+For a native build, install it with `cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr`
 and keep the Cargo bin directory on PATH. Upkr compresses only the bootloader's
 own RAM code. Application ZIP, UF2, and tracker snapshot formats stay unchanged.
 
@@ -907,7 +907,7 @@ Python's `cryptography` package and an unencrypted NIST P-256 private key that
 matches `SIGNED_FW_QX`/`SIGNED_FW_QY`:
 
 ```bash
-cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force
+cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr
 python3 -m pip install adafruit-nrfutil intelhex cryptography -r tools/requirements-packed.txt
 make BOARD=heltec_t096 SIGNED_FW=1 \
   SIGNED_FW_QX='<32 comma-separated bytes>' \
