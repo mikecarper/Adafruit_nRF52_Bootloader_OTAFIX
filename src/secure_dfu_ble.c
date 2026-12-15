@@ -26,6 +26,7 @@ static uint32_t          committed_at;
 static bool              final_notifications[8];
 static bool              notifications_enabled;
 static bool              connection_blocked;
+static bool              link_used;
 static uint16_t          tx_pending;
 static uint32_t          last_notification_attempt;
 // A client can discover and subscribe to both services. Its first control
@@ -37,6 +38,7 @@ bool secure_dfu_ble_claim_legacy(void) {
   // An unclaimed read-only status response still belongs to FE59.
   if (owner == DFU_SECURE || (owner == DFU_UNCLAIMED && queue_count)) return false;
   owner = DFU_LEGACY;
+  dfu_current.transport = DFU_DIAG_LEGACY;
   notifications_enabled = true; // Legacy CCCD checked before claiming.
   return true;
 }
@@ -54,6 +56,10 @@ uint8_t *secure_dfu_ble_legacy_reply(uint8_t length) {
   lengths[slot] = length;
   final_notifications[slot] = false;
   return notifications[slot];
+}
+
+bool secure_dfu_ble_link_used(void) {
+  return link_used;
 }
 
 bool secure_dfu_ble_has_session(void) {
@@ -267,6 +273,7 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       service->conn_handle = event->evt.gap_evt.conn_handle;
       // A partially received command or data object is resumable. A failed
       // flash transaction also keeps ownership until the bootloader resets.
+      link_used = false;
       owner = session.command_size ? DFU_SECURE : DFU_UNCLAIMED;
       clear_receipts();
       connection_blocked = false;
@@ -344,10 +351,23 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
           out[6] = MOTA_NRF52_BL_SIZE >> 8;
 #endif
         lengths[slot] = sizeof(status);
+      } else if (control && w->len == 1 && w->data[0] == 0xd1) {
+        // Always fits the minimum MTU. Both counters are little-endian u32.
+        const uint8_t detail[] = {0x60, 0xd1, 1, 1, board_dfu_last_error(),
+                                  dfu_previous.transport, dfu_previous.phase};
+        memcpy(out, detail, sizeof(detail));
+        memcpy(out + 7, &dfu_previous.received, 4);
+        memcpy(out + 11, &dfu_previous.total, 4);
+        lengths[slot] = 15;
       } else {
+        link_used = true;
         owner = DFU_SECURE;
+        dfu_current.transport = DFU_DIAG_SECURE;
         lengths[slot] = control ? secure_dfu_control(&session, w->data, w->len, out)
                                 : secure_dfu_packet(&session, w->data, w->len, out);
+        dfu_current.received = session.committed + session.object_offset;
+        dfu_current.total = session.image.size;
+        if (!control && session.selected == 2 && dfu_current.received) dfu_current.phase = DFU_UI_WRITE;
       }
       // On reconnect, the phone re-executes COMMAND before selecting DATA.
       // That COMMAND receipt must never trigger application activation, even

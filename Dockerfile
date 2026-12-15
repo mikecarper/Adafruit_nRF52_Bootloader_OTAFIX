@@ -5,7 +5,7 @@
 # Trixie's native sanitizer runtime avoids Bookworm's GCC 12 ASan startup
 # failures on newer host kernels. This does not select the firmware compiler.
 FROM rust:1.90-trixie AS packer
-RUN cargo install upkr --version 0.2.3 --locked
+RUN cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force
 
 FROM debian:trixie-slim
 COPY --from=packer /usr/local/cargo/bin/upkr /usr/local/bin/upkr

@@ -1,2 +1,2 @@
 pyelftools==0.33
-# Also install the host encoder with cargo install upkr --version 0.2.3 --locked
+# Also install the host encoder with cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force

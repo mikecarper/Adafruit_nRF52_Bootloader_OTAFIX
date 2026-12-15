@@ -14,11 +14,16 @@
 #define SD_FWID_GET(base) 0xB6u
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + TEST_BLE_FLASH_BYTES; }
 #include "../src/secure_dfu_ble.c"
+dfu_diagnostic_t dfu_current, dfu_previous;
 static uint8_t diagnostic;
 static bool staging_room;
 dfu_ui_state_t board_dfu_last_error(void) { return diagnostic; }
 bool bootloader_staging_available(void) { return staging_room; }
-void test_ble_status(uint8_t error, bool room) { diagnostic = error; staging_room = room; }
+void test_ble_status(uint8_t error, bool room) {
+  diagnostic = error;
+  staging_room = room;
+  dfu_previous = dfu_current;
+}
 #include "sha256.h"
 #include <assert.h>
 #include <setjmp.h>
@@ -219,6 +224,7 @@ static void dispatch(ble_evt_t *event) {
 void test_ble_reset(void) {
   accepted_packets = 0;
   diagnostic = DFU_UI_IDLE;
+  dfu_current = dfu_previous = (dfu_diagnostic_t){0};
   staging_room = false;
   clear_receipts();
   fault_code = hvx_error = flash_error = clock_ticks = watchdog_feeds = 0;

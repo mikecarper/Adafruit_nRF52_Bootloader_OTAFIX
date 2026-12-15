@@ -27,6 +27,8 @@ class LegacyBleRecoveryTest(unittest.TestCase):
 #include "nrf_error.h"
 #include "ble_err.h"
 #include "dfu_signature.h"
+#include "dfu_status.h"
+dfu_diagnostic_t dfu_current;
 #define APP_ERROR_CHECK(code) assert((code) == NRF_SUCCESS)
 #define BLE_GAP_EVT_DISCONNECTED 2
 #define BLE_CONN_HANDLE_INVALID 0xffff

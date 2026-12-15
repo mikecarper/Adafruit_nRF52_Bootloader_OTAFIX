@@ -53,6 +53,9 @@ static bool temp_color_active, partial;
 static uint8_t write_pulse_ticks;
 static unsigned duty;
 static dfu_ui_state_t ui_state, last_error;
+dfu_diagnostic_t dfu_current, dfu_previous;
+static bool link_used = true;
+static bool secure_dfu_ble_link_used(void) { return link_used; }
 static bool secure_dfu_ble_has_session(void) { return partial; }
 static void led_pwm_duty_cycle(unsigned led, unsigned value) { assert(!led); duty = value; }
 '''
@@ -80,6 +83,7 @@ int main(void) {
   partial = true;
   led_state(STATE_BLE_DISCONNECTED);
   assert(last_error == DFU_UI_LINK_LOST && pulses() == 3);
+  dfu_current = (dfu_diagnostic_t){228123, 710296, DFU_DIAG_SECURE, DFU_UI_WRITE};
   board_dfu_status(DFU_UI_WRITE);
   write_pulse_ticks = 120;
   for (unsigned tick = 0; tick < 120; ++tick) {
@@ -93,10 +97,15 @@ int main(void) {
     ui_state = last_error = DFU_UI_IDLE;
     consume_retry_hint();
     assert(!retry_hint && last_error == state && ui_state == state);
+    assert(dfu_previous.received == 228123 && dfu_previous.total == 710296);
+    assert(dfu_previous.transport == DFU_DIAG_SECURE && dfu_previous.phase == DFU_UI_WRITE);
     assert(pulses() == (state == DFU_UI_TIMEOUT || state == DFU_UI_STALLED ? 2u : 3u));
     led_state(STATE_BLE_CONNECTED);
     assert(last_error == state);
   }
+  link_used = false;
+  led_state(STATE_BLE_DISCONNECTED);
+  assert(last_error == DFU_UI_STALLED && dfu_previous.received == 228123);
   board_dfu_status(DFU_UI_SAVED);
   led_tick(); assert(duty == 255);
 }

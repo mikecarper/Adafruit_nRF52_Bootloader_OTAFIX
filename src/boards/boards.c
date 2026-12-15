@@ -120,6 +120,10 @@ bool button_pressed(uint32_t pin) {
 static volatile uint32_t retry_hint __attribute__((section(".noinit")));
 static volatile dfu_ui_state_t ui_state;
 static dfu_ui_state_t last_error;
+#ifdef DUAL_BLE_DFU
+dfu_diagnostic_t dfu_current;
+dfu_diagnostic_t dfu_previous __attribute__((section(".noinit")));
+#endif
 #define DFU_RETRY_TAG 0xd7f05200u
 
 dfu_ui_state_t board_dfu_last_error(void) {
@@ -128,6 +132,9 @@ dfu_ui_state_t board_dfu_last_error(void) {
 
 void board_dfu_retry(dfu_ui_state_t reason) {
   // A validation failure or stalled link can be followed by a disconnect.
+#ifdef DUAL_BLE_DFU
+  if (ui_state < DFU_UI_TIMEOUT || ui_state > DFU_UI_STALLED) dfu_previous = dfu_current;
+#endif
   retry_hint = DFU_RETRY_TAG + (ui_state >= DFU_UI_TIMEOUT && ui_state <= DFU_UI_STALLED ? ui_state : reason);
 }
 
@@ -136,6 +143,10 @@ static void consume_retry_hint(void) {
   retry_hint = 0;
   if (reason >= DFU_UI_TIMEOUT && reason <= DFU_UI_STALLED) {
     ui_state = last_error = (dfu_ui_state_t)reason;
+#ifdef DUAL_BLE_DFU
+  } else {
+    dfu_previous = (dfu_diagnostic_t){0};
+#endif
   }
 }
 
@@ -284,7 +295,17 @@ static uint32_t write_started, write_bytes, write_total;
 
 void board_dfu_status(dfu_ui_state_t state) {
   ui_state = state;
-  if (state >= DFU_UI_TIMEOUT && state <= DFU_UI_STALLED) last_error = state;
+  if (state >= DFU_UI_TIMEOUT && state <= DFU_UI_STALLED) {
+    last_error = state;
+#ifdef DUAL_BLE_DFU
+    dfu_previous = dfu_current;
+  } else if (state == DFU_UI_CONNECTED && !secure_dfu_ble_has_session()) {
+    dfu_current = (dfu_diagnostic_t){.transport = DFU_DIAG_BLE, .phase = DFU_UI_CONNECTED};
+  } else if (state >= DFU_UI_ERASE) {
+    if (!dfu_current.transport) dfu_current.transport = DFU_DIAG_USB;
+    dfu_current.phase = state;
+#endif
+  }
 #if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)
   if (state == DFU_UI_ERASE) {
     write_percent = 0;
@@ -299,6 +320,14 @@ void board_dfu_status(dfu_ui_state_t state) {
 }
 
 void board_dfu_progress(uint32_t written, uint32_t total) {
+#ifdef DUAL_BLE_DFU
+  // BLE counts packets accepted in RAM, even before the first page write.
+  if (dfu_current.transport == DFU_DIAG_USB || !dfu_current.transport) {
+    dfu_current = (dfu_diagnostic_t){written, total, DFU_DIAG_USB, DFU_UI_WRITE};
+  } else {
+    dfu_current.phase = DFU_UI_WRITE;
+  }
+#endif
   // Consecutive writes share a visible pulse. Never delay flash or radio work.
 #if LEDS_NUMBER > 0
   if (!write_pulse_ticks) {
@@ -890,6 +919,9 @@ void led_state(uint32_t state) {
   uint32_t temp_color = 0;
   switch (state) {
     case STATE_USB_MOUNTED:
+#ifdef DUAL_BLE_DFU
+      dfu_current = (dfu_diagnostic_t){.transport = DFU_DIAG_USB};
+#endif
       new_rgb_color = 0x00ff00;
       primary_cycle_length = 3000;
       break;
@@ -922,7 +954,9 @@ void led_state(uint32_t state) {
     case STATE_BLE_DISCONNECTED:
       // Secure can lose a link while the first object is still in RAM.
 #ifdef DUAL_BLE_DFU
-      if (ui_state == DFU_UI_CONNECTED && secure_dfu_ble_has_session()) board_dfu_status(DFU_UI_LINK_LOST);
+      // Closing a diagnostic-only connection must preserve the original cause.
+      if (ui_state == DFU_UI_CONNECTED && secure_dfu_ble_link_used() && secure_dfu_ble_has_session())
+        board_dfu_status(DFU_UI_LINK_LOST);
 #endif
       if (ui_state == DFU_UI_CONNECTED) board_dfu_status(DFU_UI_IDLE);
       if (ui_state >= DFU_UI_ERASE && ui_state <= DFU_UI_VERIFY) board_dfu_status(DFU_UI_LINK_LOST);

@@ -23,6 +23,17 @@ typedef enum {
   DFU_UI_SAVED,
 } dfu_ui_state_t;
 
+// Requests D0 and D1 never acquire a transfer. D1 returns the last
+// interruption separately from the currently active transport counters.
+enum { DFU_DIAG_NONE, DFU_DIAG_BLE, DFU_DIAG_SECURE, DFU_DIAG_LEGACY, DFU_DIAG_USB };
+typedef struct {
+  uint32_t received;
+  uint32_t total;
+  uint8_t  transport;
+  uint8_t  phase;
+} dfu_diagnostic_t;
+extern dfu_diagnostic_t dfu_current, dfu_previous;
+
 void board_dfu_status(dfu_ui_state_t state);
 dfu_ui_state_t board_dfu_last_error(void);
 void board_dfu_retry(dfu_ui_state_t reason);

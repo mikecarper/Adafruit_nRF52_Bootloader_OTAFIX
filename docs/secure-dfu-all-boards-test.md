@@ -33,7 +33,7 @@ the entire signed package. Set `SIGNED_FW` on to require a signature for DFU ZIP
 
 Install the packed-build dependencies with
 `python -m pip install -r tools/requirements-packed.txt` and
-`cargo install upkr --version 0.2.3 --locked`. Tagged builds enable
+`cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force`. Tagged builds enable
 both Bluetooth services by default. For a Legacy-only build, set
 `DUAL_BLE_DFU=OFF` in CMake or `DUAL_BLE_DFU=0` in Make. The historical
 recovery and dual-bank profiles use Legacy BLE. The `SECURE_DFU_TEST`
@@ -302,8 +302,8 @@ image, and remove that temporary signer after verification.
 
 Use Arm GNU 15.3.Rel1 and install the pinned packer dependencies with
 `python -m pip install -r tools/requirements-packed.txt` and
-`cargo install upkr --version 0.2.3 --locked`. Make and CMake both use
-Upkr at level 9 with two parity contexts. The packed record contains the
+`cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force`. Make and CMake both use
+the nRF52 fork of Upkr with `--nrf52 -l 10`. The bootloader includes the matching decoder. The packed record contains the
 original CRC-32, a 16-bit compressed length, and one Upkr stream.
 Supply the public coordinates of the key used to sign the test application ZIP. The board keeps its `4631_DFU` identity, signed Legacy USB
 serial DFU, and the internal, SPI NOR and RAK15002 microSD staging paths.

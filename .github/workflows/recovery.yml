@@ -121,7 +121,9 @@ jobs:
           release: ${{ steps.compiler.outputs.release }}
       - name: Install packaging tools
         run: |
-          if [[ -f src/packed_upkr.c ]]; then
+          if grep -q -- '--nrf52' tools/pack_boot_code.py 2>/dev/null; then
+            cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force
+          elif [[ -f src/packed_upkr.c ]]; then
             cargo install upkr --version 0.2.3 --locked
           fi
           pip3 install adafruit-nrfutil intelhex setuptools

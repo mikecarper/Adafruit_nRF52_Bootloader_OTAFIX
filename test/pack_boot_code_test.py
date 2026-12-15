@@ -72,7 +72,7 @@ class PackedBootCodeTest(unittest.TestCase):
 
     def test_missing_encoder_explains_installation(self):
         with mock.patch.object(pack_boot_code.shutil, "which", return_value=None):
-            with self.assertRaisesRegex(SystemExit, "cargo install upkr"):
+            with self.assertRaisesRegex(SystemExit, "cargo install .*mikecarper/upkr"):
                 pack_boot_code.pack(b'test')
 
 

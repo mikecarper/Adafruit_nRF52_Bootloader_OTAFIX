@@ -1,16 +1,21 @@
-// Byte-mode Upkr 0.2.3, -p 2. Format and probability model from
-// https://github.com/exoticorn/upkr (Unlicense). All code here runs before
+// Byte-mode Upkr --nrf52 from https://github.com/mikecarper/upkr.
+// Based on exoticorn/upkr (Unlicense). All code here runs before
 // the SRAM image exists. Keep the packed_boot_ prefix for the linker script.
 #include "packed_upkr.h"
 #include "watchdog.h"
 
 #include <string.h>
 
+// Each halfword parity needs one offset flag and three number trees
+// (distance, length for nearby matches, length for distant matches).
+// At most 17 bits are decoded per number, so the trees need 34 slots.
+enum { TREE = 34, GROUP = 1 + 3 * TREE, FLAGS = 512, MATCHES = FLAGS + 2 };
+
 typedef struct {
   const uint8_t *next;
   const uint8_t *end;
   uint32_t       state;
-  uint8_t        probs[512 + 1 + 64 + 64];
+  uint8_t        probs[MATCHES + 2 * GROUP];
   bool           failed;
 } upkr_stream_t;
 
@@ -27,11 +32,11 @@ static unsigned packed_boot_bit(upkr_stream_t *s, unsigned context) {
   unsigned low = state & 255;
   if (low < p) {
     s->state = p * (state >> 8) + low;
-    s->probs[context] = p + ((264 - p) >> 4);
+    s->probs[context] = p + ((276 - p) >> 5);
     return 1;
   }
   s->state = (256 - p) * (state >> 8) + low - p;
-  s->probs[context] = p - ((p + 8) >> 4);
+  s->probs[context] = p - ((p + 20) >> 5);
   return 0;
 }
 
@@ -58,17 +63,19 @@ bool packed_boot_upkr(uint8_t *output, unsigned size, const uint8_t *input, unsi
   unsigned pos = 0, distance = 0, last_feed = 0;
   bool previous_match = false;
   while (!s.failed) {
-    unsigned base = (pos & 1u) << 8;
-    if (packed_boot_bit(&s, base)) {
-      if (previous_match || packed_boot_bit(&s, 512)) {
-        distance = packed_boot_number(&s, 513) - 1;
+    unsigned parity = pos & 1u;
+    unsigned base = parity << 8;
+    if (packed_boot_bit(&s, previous_match ? FLAGS + parity : base)) {
+      unsigned group = MATCHES + GROUP * parity;
+      if (previous_match || packed_boot_bit(&s, group)) {
+        distance = packed_boot_number(&s, group + 1) - 1;
         if (!distance) {
           // The end marker must consume the entire stream and restore the
           // encoder's initial rANS state. The caller also checks the CRC.
           return !s.failed && pos == size && s.next == s.end && s.state == 4096;
         }
       }
-      unsigned length = packed_boot_number(&s, 577);
+      unsigned length = packed_boot_number(&s, group + 1 + TREE + (distance > 256 ? TREE : 0));
       if (s.failed || !distance || distance > pos || length > size - pos) return false;
       while (length--) {
         output[pos] = output[pos - distance];

@@ -689,10 +689,30 @@ update; neither a name nor a shared USB VID/PID alone identifies an exact board.
 
 ---
 
+## Read the last Bluetooth update failure
+
+While the radio advertises in DFU mode, open **Advanced options & troubleshooting**
+in a compatible web flasher, expand **Bluetooth update diagnostics**, and choose
+**Read diagnostics**. Select the radio's DFU name. On a supported build the
+report includes the reason, transport, last stage, and received and expected
+byte counts when available. Received bytes can include data buffered in RAM.
+Use the normal DFU resume check to determine what can be resumed.
+
+This is one volatile record. It can survive a bootloader retry reset. Power
+loss or a fresh boot can clear it. Reading it leaves the transfer untouched.
+
+On the Secure DFU control point, enable notifications and write the single
+byte `D0` to read the existing status. Write `D1` for the detailed record.
+A successful response is 15 bytes, starting with `60 D1 01 01`, then the reason,
+transport and stage (one byte each), followed by two little-endian uint32
+counters for received and expected bytes. The codes are in
+[`src/dfu_status.h`](src/dfu_status.h). Older bootloaders may only support
+`D0`. These queries do not select a transfer protocol or extend its timeout.
+
 ## Building from source (Docker)
 
-The Docker image includes [Upkr](https://github.com/exoticorn/upkr) 0.2.3.
-For a native build, install it with `cargo install upkr --version 0.2.3 --locked`
+The Docker image includes the [nRF52 fork of Upkr](https://github.com/mikecarper/upkr).
+For a native build, install it with `cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force`
 and keep the Cargo bin directory on PATH. Upkr compresses only the bootloader's
 own RAM code. Application ZIP, UF2, and tracker snapshot formats stay unchanged.
 
@@ -805,7 +825,7 @@ Python's `cryptography` package and an unencrypted NIST P-256 private key that
 matches `SIGNED_FW_QX`/`SIGNED_FW_QY`:
 
 ```bash
-cargo install upkr --version 0.2.3 --locked
+cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force
 python3 -m pip install adafruit-nrfutil intelhex cryptography -r tools/requirements-packed.txt
 make BOARD=heltec_t096 SIGNED_FW=1 \
   SIGNED_FW_QX='<32 comma-separated bytes>' \

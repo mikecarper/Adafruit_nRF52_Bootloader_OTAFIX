@@ -35,12 +35,12 @@ def pack(raw, *, thumb_calls=False):
     filtered = encode_thumb_calls(raw) if thumb_calls else raw
     upkr = shutil.which("upkr")
     if not upkr:
-        raise SystemExit("Install the host packer with cargo install upkr --version 0.2.3 --locked")
+        raise SystemExit("Install the host packer with cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "code").write_bytes(filtered)
-        for args in (["-9", "code", "packed"], ["-u", "packed", "decoded"]):
-            result = subprocess.run([upkr, "-p", "2", *args], cwd=root, capture_output=True)
+        for args in (["-l", "10", "code", "packed"], ["-u", "packed", "decoded"]):
+            result = subprocess.run([upkr, "--nrf52", *args], cwd=root, capture_output=True)
             if result.returncode:
                 raise RuntimeError(f"Upkr {args[0]} failed: {result.stderr.decode(errors='replace')}")
         compressed = (root / "packed").read_bytes()

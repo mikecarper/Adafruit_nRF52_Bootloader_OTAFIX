@@ -460,6 +460,9 @@ static void start_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
             m_reported_image_size = start_packet.sd_image_size +
                                     start_packet.bl_image_size +
                                     start_packet.app_image_size;
+#ifdef DUAL_BLE_DFU
+            dfu_current.total = m_reported_image_size;
+#endif
         }
 
         APP_ERROR_CHECK(err_code);
@@ -610,6 +613,10 @@ static void app_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
         return;
     }
 
+#ifdef DUAL_BLE_DFU
+    dfu_current.received = received + pkt_len;
+    dfu_current.phase = DFU_UI_WRITE;
+#endif
     // Check if this is the first data packet and decide whether to accumulate packets
     if (m_num_of_firmware_bytes_rcvd == 0 && m_accum_len == 0)
     {

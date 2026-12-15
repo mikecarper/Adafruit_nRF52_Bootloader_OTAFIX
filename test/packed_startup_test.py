@@ -85,6 +85,7 @@ class PackedStartup(unittest.TestCase):
         # Configured board, no pending NFC or pin-reset fuse programming.
         cpu.mem_map(0x10000000, 0x2000, UC_PROT_READ)  # FICR/UICR
         cpu.mem_map(0x40000000, 0x30000)              # peripheral registers
+        cpu.mem_map(0x50000000, 0x2000)               # GPIO ports for activity indicators
         cpu.mem_map(0xE000E000, 0x1000)               # System Control Block
         cpu.reg_write(UC_ARM_REG_XPSR, 0x01000000)
         cpu.reg_write(UC_ARM_REG_SP, self.vectors[0])
@@ -99,6 +100,11 @@ class PackedStartup(unittest.TestCase):
             emu.emu_stop()
 
         def reset_or_retained_write(emu, access, address, size, value, _):
+            # Only after startup may the DFU status handler update the
+            # designated 12-byte diagnostic record in the retained area.
+            record = self.symbols.get("dfu_previous")
+            if events == ["main"] and record and record <= address and address + size <= record + 12:
+                return
             if address == AIRCR and size == 4 and value >> 16 == 0x05FA and value & 4:
                 events.append("system-reset")
             else:
@@ -204,7 +210,6 @@ class PackedStartup(unittest.TestCase):
     def check_display_transfer(self, failed_transfer):
         cpu = self.machine(self.image)
         self.assertEqual(self.reset(cpu), ["main"])
-        cpu.mem_map(0x50000000, 0x2000)  # GPIO ports 0 and 1
         spim = 0x40003000
         start, stop, stopped, end, enable = [spim + offset for offset in (0x10, 0x14, 0x104, 0x118, 0x500)]
         cpu.mem_write(enable, word(7))
