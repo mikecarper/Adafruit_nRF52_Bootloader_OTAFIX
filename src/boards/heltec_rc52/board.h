@@ -1,7 +1,7 @@
 #ifndef HELTEC_RC52_BOARD_H
 #define HELTEC_RC52_BOARD_H
 
-#if !defined(OTAFIX_RC52_COMPILE_ONLY) || OTAFIX_RC52_COMPILE_ONLY != 1
+#if !defined(OTAFIX_RC52_QUALIFICATION_ONLY) || OTAFIX_RC52_QUALIFICATION_ONLY != 1
   #error "Heltec RC52 requires an explicit qualification build"
 #endif
 
@@ -29,17 +29,18 @@
 #define DISPLAY_HEIGHT        128
 #endif
 
-// The vendor BSP lists USB IDs, but the factory DFU descriptor is unverified.
-#define USB_DESC_VID          0x0000
-#define USB_DESC_UF2_PID      0x0000
-#define USB_DESC_CDC_ONLY_PID 0x0000
-#define CFG_UF2_BOARD_APP_ID  0x00000000
+// HelTecAutomation/Heltec_nRF52 boards.txt identifies the RC52 DFU
+// interface as heltec_rc52.vid.1/pid.1. The application uses 0x8071.
+// This shared Heltec USB ID cannot distinguish RC52 from other Heltec boards.
+#define USB_DESC_VID          0x239A
+#define USB_DESC_UF2_PID      0x0071
+#define USB_DESC_CDC_ONLY_PID 0x0071
 
 #define BLEDIS_MANUFACTURER "Heltec Automation"
-#define BLEDIS_MODEL        "Heltec RC52 DRAFT"
-#define UF2_PRODUCT_NAME   "Heltec RC52 DRAFT - DO NOT FLASH"
-#define UF2_VOLUME_LABEL   "RC52DRAFT"
-#define UF2_BOARD_ID       "nRF52840-Heltec-RC52-DRAFT"
-#define UF2_INDEX_URL      "https://heltec.org/project/rc52/"
+#define BLEDIS_MODEL        "Heltec RC52"
+#define UF2_PRODUCT_NAME    "Heltec RadioCore RC52"
+#define UF2_VOLUME_LABEL    "HELTECRC52"
+#define UF2_BOARD_ID        "nRF52840-Heltec-RC52"
+#define UF2_INDEX_URL       "https://wiki.heltec.org/docs/devices/open-source-hardware/radio_core_series/meshtastic"
 
 #endif // HELTEC_RC52_BOARD_H

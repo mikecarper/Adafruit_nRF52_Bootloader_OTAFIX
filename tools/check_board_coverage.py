@@ -92,7 +92,7 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
             raise ValueError(f"{board}: missing qualification metadata")
         if "files" in item or q.get("hardwareQualified") is not False:
             raise ValueError(f"{board}: unavailable profile cannot claim qualified downloads")
-        if (q.get("factoryIdentity") not in {"verified", "unverified"} or
+        if (q.get("factoryIdentity") not in {"verified", "vendor-documented", "unverified"} or
                 not isinstance(q.get("blockers"), list) or not q["blockers"] or
                 any(not isinstance(value, str) or not value.strip() for value in q["blockers"]) or
                 not isinstance(q.get("evidence"), list) or not q["evidence"] or
@@ -126,6 +126,10 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
                     raise ValueError(f"{board}: missing pending release exclusion")
                 pending.add(board)
                 category = "pending"
+                if q["factoryIdentity"] == "vendor-documented":
+                    if any("OTAFIX_EXPERIMENTAL_PORT_PREVIEW" not in script or "--preview-only" not in script
+                           for script in (make, cmake)):
+                        raise ValueError(f"{board}: documented identity requires exact preview tag guards")
                 if q["factoryIdentity"] == "unverified":
                     # Unknown USB identity must remain an invalid compiler
                     # fixture, with explicit test-build guards in both systems.

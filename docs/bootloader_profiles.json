@@ -49,8 +49,8 @@
     },
     {
       "id": "heltec_rc52", "label": "Heltec RadioCore RC52", "productNames": ["Heltec RC52", "Heltec RC52 with display", "Heltec RC52 without display", "RC52", "RC52 with display", "RC52 without display"], "meshcoreHardware": ["heltec_rc52", "heltec_rc52_without_display"],
-      "reason": "The compile-only RC52 profile detects the optional T108 display for USB/BLE DFU status and supports operation with the panel disconnected. Its factory DFU identity and hardware qualification are pending.",
-      "qualification": {"status": "source-pending", "sourceBoard": "heltec_rc52", "storage": "internal", "factoryIdentity": "unverified", "hardwareQualified": false, "blockers": ["Capture stock DFU USB VID/PID and INFO_UF2 board identity.", "Verify app-preserving USB/BLE DFU, internal staging, and power behavior with and without the optional display."], "evidence": ["https://github.com/meshcore-dev/MeshCore/pull/3032", "https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h", "https://wiki.heltec.org/docs/devices/open-source-hardware/radio_core_series/meshtastic"]}
+      "reason": "The RC52 preview uses the USB ID documented by Heltec and detects the optional T108 display. Physical DFU, panel detection and power behavior still require testing.",
+      "qualification": {"status": "source-pending", "sourceBoard": "heltec_rc52", "storage": "internal", "factoryIdentity": "vendor-documented", "hardwareQualified": false, "blockers": ["Confirm the documented USB ID and INFO_UF2 on stock hardware.", "Verify app-preserving USB/BLE DFU, internal staging and power behavior with and without the optional display."], "evidence": ["https://github.com/HelTecAutomation/Heltec_nRF52/blob/b69d5fb6cc497555047467a36e7a256aa1b6bd56/boards.txt", "https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h", "https://wiki.heltec.org/docs/devices/open-source-hardware/radio_core_series/meshtastic"]}
     },
     {
       "id": "lilygo_t_impulse_plus", "label": "LilyGo T-Impulse Plus", "meshcoreHardware": ["LilyGo_T_Impulse_Plus"],

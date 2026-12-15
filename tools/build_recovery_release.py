@@ -25,6 +25,8 @@ RELEASE_BLOCKED_BOARDS = {
     board: "Compile-only: factory USB identity is not verified."
     for board in sorted(COMPILE_ONLY_BOARDS)
 }
+# A vendor-documented USB ID supports the separate RC52 preview only.
+RELEASE_BLOCKED_BOARDS["heltec_rc52"] = "RC52 requires on-device DFU verification before recovery packaging."
 
 
 def inspect_profile(artifacts, board, tag, packed):

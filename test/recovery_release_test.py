@@ -128,9 +128,9 @@ class RecoveryReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version/layout"):
             release.inspect_profile(self.input, "gat562", TAG, VERSION-1)
 
-    def test_compile_only_port_is_excluded_even_from_all_board_bundle(self):
-        compile_only = ("heltec_rc52", "thinknode_m4", "thinknode_m8")
-        for board in compile_only:
+    def test_preview_only_and_compile_only_ports_excluded_even_from_all_board_bundle(self):
+        excluded = ("heltec_rc52", "thinknode_m4", "thinknode_m8")
+        for board in excluded:
             pending = self.root / "src/boards" / board
             pending.mkdir()
             (pending / "board.cmake").write_text("set(OTAFIX_BOARD_QUALIFICATION_PENDING ON)\n")
@@ -139,7 +139,7 @@ class RecoveryReleaseTest(unittest.TestCase):
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual(manifest["board_count"], 1)
             self.assertEqual(manifest["qualification_pending_boards"], [])
-            for board in compile_only:
+            for board in excluded:
                 self.assertIn(board, manifest["excluded_boards"])
                 self.assertFalse(any(board in name for name in archive.namelist()))
 

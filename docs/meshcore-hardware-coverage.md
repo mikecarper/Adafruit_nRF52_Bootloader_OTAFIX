@@ -95,7 +95,7 @@ that marker only after the checks below pass. They remain excluded from
 | `thinknode_m8` | V0.3-tested source confirms M1's button is M8's display enable and M1's LED is M8's GPS PPS. | Compile-only draft: no PWM LEDs, button P0.12 active low, QSPI P1.14/15/12/13/P0.07/05; unique `TNM8_DFU`. Factory USB identity is unknown; invalid 0000:0000 fixtures prevent a valid bootloader update identity. |
 | `heltec_mesh_pocket_v2` | [Heltec V2 BSP](https://github.com/HelTecAutomation/Heltec_nRF52/tree/b69d5fb6cc497555047467a36e7a256aa1b6bd56/variants/HT-mesh-pocket-v2) assigns P0.13 to I2C and P0.20 to USB data. | Confirm USB, BLE DFU, power-bank handoff and internal staging on a V2 before promotion. |
 | `heltec_mesh_solar` | Conflicting LED/flash BSP definitions cannot be copied safely; author-confirmed watchdog revision needs servicing throughout DFU. | Internal-staging S140 6.1.1 qualification candidate with no LED/QSPI/rail outputs, confirmed button P1.10 and DONE P0.09/1 ms pulse/60-second feed. Preserve factory HT-n5262 239A:0071 with unique `SOLARINT_DFU`; explicit test-mode/version guards. |
-| `heltec_rc52` | Heltec documents the P1.10 active-low button, native USB UF2 entry by double reset and optional T108 display header. | One compile-only `RC52_DFU` internal-staging image checks for the NV3001B ID on display SDA. A matching panel shows USB or BLE DFU, and an absent panel leaves the display rail and backlight off. Stock USB identity, panel readback and physical DFU qualification are pending. [Heltec pin map](https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h) |
+| `heltec_rc52` | Heltec documents the P1.10 active-low button, native USB UF2 entry by double reset and optional T108 display header. | One preview `RC52_DFU` internal-staging image checks for the NV3001B ID on display SDA. A matching panel shows USB or BLE DFU, and an absent panel leaves the display rail and backlight off. Stock USB identity, panel readback and physical DFU qualification are pending. [Heltec pin map](https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h) |
 | `thinknode_m4` | The M4 has a bespoke PCB, an active-low P0.04 button, and S140 6.1.1 app layout. Elecrow's published application UF2 starts at `0x26000`. | Compile-only `TNM4_DFU` with internal staging, a zero USB fixture, and no external-flash or rail outputs. External staging needs verified routing for the 2 MB chip. |
 
 Primary references:
@@ -104,11 +104,13 @@ Primary references:
 [T-Impulse Plus factory bootloader](https://github.com/Xinyuan-LilyGO/T-Impulse-Plus/tree/main/bootloader),
 [Muzi manufacturer bootloader](https://github.com/muzi-works/Adafruit_nRF52_Bootloader/tree/master/src/boards/muzi_base).
 
-RC52 and M4 build only with an explicit qualification version. Verify their
-stock USB identity and actual DFU entry before building an image for hardware.
-Their internal-staging candidates exercise the existing internal delta and
-bootloader paths. [Heltec RC52 support](https://github.com/meshcore-dev/MeshCore/pull/3032)
-and [Elecrow M4 firmware](https://github.com/Elecrow-RD/ThinkNode_M4_Power_Bank_LoRa_Device_with_LoRa_Tracker_Function_Powered_By_nRF52840/tree/78f757d324c95a8759f550e06cfe0af2ac0a99f2/factory_firmware).
+[Heltec's RC52 board definition](https://github.com/HelTecAutomation/Heltec_nRF52/blob/b69d5fb6cc497555047467a36e7a256aa1b6bd56/boards.txt)
+lists DFU USB ID `239A:0071` and S140 6.1.1 with FWID `0x00B6`.
+The RC52 preview supports both display configurations. Confirm the ID on hardware
+and test USB and BLE entry before including this board in normal or recovery downloads.
+
+The M4 remains a compile-only target. Its application image gives no factory
+bootloader ID. See [Elecrow M4 firmware](https://github.com/Elecrow-RD/ThinkNode_M4_Power_Bank_LoRa_Device_with_LoRa_Tracker_Function_Powered_By_nRF52840/tree/78f757d324c95a8759f550e06cfe0af2ac0a99f2/factory_firmware).
 
 The follow-up [seven-board pin provenance audit](seven-board-pin-provenance.md)
 records manufacturer references, factory download inspection, git blame,

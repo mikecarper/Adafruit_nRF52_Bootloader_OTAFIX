@@ -189,7 +189,12 @@ int main(void) {
             self.assertNotEqual(header.returncode, 0)
             self.assertIn("explicit qualification build", header.stderr)
 
-    def test_solar_preview_is_explicit_and_requires_an_exact_preview_tag(self):
+    def test_internal_previews_require_an_exact_preview_tag(self):
+        for board in ("heltec_mesh_solar", "heltec_mesh_pocket_v2", "heltec_rc52"):
+            with self.subTest(board=board):
+                self.check_internal_preview_tag(board)
+
+    def check_internal_preview_tag(self, board):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             fake_git = directory / "git"
@@ -200,12 +205,12 @@ int main(void) {
             cmakelists.write_text(
                 "cmake_minimum_required(VERSION 3.17)\nproject(preview NONE)\n"
                 f'set(Python_EXECUTABLE "{sys.executable}")\n'
-                f'include("{ROOT / "src/boards/heltec_mesh_solar/board.cmake"}")\n',
+                f'include("{ROOT / "src/boards" / board / "board.cmake"}")\n',
                 encoding="ascii")
             makefile = (f"PYTHON := {sys.executable}\n"
                         "MOTA_BOOTLOADER_TEST_BUILD := 1\n"
                         "OTAFIX_EXPERIMENTAL_PORT_PREVIEW := 1\n"
-                        f"include {ROOT / 'src/boards/heltec_mesh_solar/board.mk'}\n"
+                        f"include {ROOT / 'src/boards' / board / 'board.mk'}\n"
                         "all:\n\t@true\n")
             for index, (tag, accepted) in enumerate((
                 ("v0.11.0-OTAFIX2.4.13-preview.1", True),
