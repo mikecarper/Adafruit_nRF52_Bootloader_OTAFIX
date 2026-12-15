@@ -28,6 +28,9 @@ static bool              final_notifications[8];
 static bool              notifications_enabled;
 static bool              connection_blocked;
 static bool              link_used;
+// Sticky across reconnects and replacement commands, even after a checksum
+// failure clears session.committed. Erase may already have been requested.
+static bool              flash_started;
 static uint16_t          tx_pending;
 static uint8_t           boot_request; // target + 1 until the last notification drains
 static uint32_t          last_notification_attempt;
@@ -66,6 +69,11 @@ bool secure_dfu_ble_link_used(void) {
 
 bool secure_dfu_ble_has_session(void) {
   return session.command_size != 0 && !session.failed;
+}
+
+static bool can_cancel(void) {
+  return owner == DFU_SECURE && !link_used && !flash_started && !session.completed &&
+         secure_dfu_ble_has_session() && bootloader_dfu_can_cancel();
 }
 
 static void flash_callback(uint32_t packet, uint32_t result, uint8_t *data) {
@@ -117,6 +125,7 @@ bool secure_dfu_begin(const secure_dfu_image_t *image) {
   dfu_register_callback(flash_callback);
   flash_done = false;
   dfu_secure_connection_policy(true);
+  flash_started = true;
   uint32_t result = dfu_secure_start(image->size, image->sha256, image->bootloader);
   bool     ok     = result == NRF_SUCCESS && flash_wait(false);
   dfu_secure_connection_policy(false);
@@ -248,6 +257,7 @@ static uint32_t characteristic(ble_dfu_t *service, uint16_t uuid, bool control) 
 
 uint32_t secure_dfu_ble_init(ble_dfu_t *service) {
   secure_dfu_init(&session);
+  flash_started = false;
   final_receipt_pending = false;
   connection_blocked = true;
   owner = DFU_UNCLAIMED;
@@ -298,6 +308,13 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       if (boot_request && !queue_count && !tx_pending) {
         uint8_t target = boot_request - 1u;
         boot_request = 0;
+        if (target == 3) {
+          if (!can_cancel()) break;
+          secure_dfu_init(&session);
+          owner = DFU_UNCLAIMED;
+          dfu_record(DFU_DIAG_SECURE, DFU_CANCELLED, 0);
+          target = 0;
+        }
         bootloader_dfu_start_target(target);
       } else if (final_response_sent && queue_count == 0 && tx_pending == 0) {
         final_response_sent = false;
@@ -358,16 +375,27 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
           out[6] = MOTA_NRF52_BL_SIZE >> 8;
 #endif
         lengths[slot] = sizeof(status);
-      } else if (control && w->data[0] >= 0xd1 && w->data[0] <= 0xd3) {
+      } else if (control && w->data[0] >= 0xd1 && w->data[0] <= 0xd5) {
         out[0] = 0x60;
         out[1] = w->data[0];
         out[2] = 3; // invalid parameters
         lengths[slot] = 3;
-        if (out[1] != 0xd3 && w->len == 1) {
+        if (out[1] != 0xd3 && out[1] != 0xd5 && w->len == 1) {
           out[2] = 1;
           if (out[1] == 0xd1) dfu_diagnostic_payload(out + 3);
-          else bootloader_dfu_info(out + 3);
+          else if (out[1] == 0xd2) bootloader_dfu_info(out + 3);
+          else {
+            bootloader_dfu_profile(out + 3);
+            out[14] |= can_cancel();
+          }
           lengths[slot] = 15;
+        } else if (out[1] == 0xd5 && w->len == 4 && w->op == BLE_GATTS_OP_WRITE_REQ &&
+                   w->data[1] == 1 && w->data[2] == 0 && w->data[3] == 0xa5) {
+          out[2] = 8;
+          if (!queue_count && can_cancel()) {
+            boot_request = 4; // Cancel only after receipt drains. Disconnect preserves resume.
+            out[2] = 1;
+          }
         } else if (out[1] == 0xd3 && w->len == 4 && w->op == BLE_GATTS_OP_WRITE_REQ &&
                    w->data[1] == 1 && w->data[2] <= 2 && w->data[3] == 0xa5) {
           out[2] = 8; // operation not permitted

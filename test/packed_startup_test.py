@@ -100,11 +100,13 @@ class PackedStartup(unittest.TestCase):
             emu.emu_stop()
 
         def reset_or_retained_write(emu, access, address, size, value, _):
-            # Only after startup may the DFU status handler update the
-            # designated 12-byte diagnostic record in the retained area.
-            record = self.symbols.get("dfu_previous")
-            if events == ["main"] and record and record <= address and address + size <= record + 12:
-                return
+            # No writes during unpack. After main, status may touch only
+            # the exact retained diagnostic and sealed last-result records.
+            if events == ["main"]:
+                for name, length in (("dfu_previous", 12), ("dfu_result", 8)):
+                    record = self.symbols.get(name)
+                    if record and record <= address and address + size <= record + length:
+                        return
             if address == AIRCR and size == 4 and value >> 16 == 0x05FA and value & 4:
                 events.append("system-reset")
             else:

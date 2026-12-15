@@ -39,7 +39,8 @@ class BleRecoveryTest(unittest.TestCase):
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include "dfu_status.h"
+#include "dfu_result.h"
+volatile dfu_result_t dfu_result;
 #define LEDS_NUMBER 1
 #define LED_PRIMARY 0
 #define LED_STATE_ON 0

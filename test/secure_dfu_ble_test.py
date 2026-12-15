@@ -126,6 +126,51 @@ class SecureDfuBleTest(BleReceiver):
         self.control(b'\xd3\x01\x00\xa5', 8)
         self.assertEqual(self.lib.test_ble_target(), 0)
 
+    def test_cancel_only_reconnected_unwritten_session_after_receipt(self):
+        cancel = b'\xd5\x01\x00\xa5'
+        self.control(cancel, 8)
+        self.begin()
+        self.stage(0, 4096)
+        self.control(cancel, 8)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.control(b'\xd4')[11], 1)
+        self.lib.test_ble_cancel_permitted(False)
+        self.control(cancel, 8)
+        self.lib.test_ble_cancel_permitted(True)
+        for bad in (b'\xd5', b'\xd5\x01\x01\xa5', b'\xd5\x01\x00\x00', b'\xd4\x00'):
+            self.control(bad, 3)
+        self.control(cancel, deliver=False)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.lib.test_ble_target(), 0)
+        self.assertEqual(self.select(2)[1:], (4096, zlib.crc32(self.image[:4096])))
+        self.control(cancel, 8)  # a sender resumed
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.control(cancel, deliver=False)
+        self.lib.test_ble_cancel_permitted(False)
+        self.lib.test_ble_tx_complete(1)  # recheck storage and application
+        self.assertEqual(self.lib.test_ble_target(), 0)
+        self.lib.test_ble_cancel_permitted(True)
+        self.control(cancel)
+        self.assertEqual(self.lib.test_ble_target(), 1)
+        self.assertFalse(self.lib.secure_dfu_ble_has_session())
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.assertEqual(self.lib.test_ble_writes(), 0)
+        self.assertEqual(self.control(b'\xd4')[8:], bytes((5, 0, 0, 0)))
+
+    def test_cannot_cancel_after_first_execute(self):
+        self.begin()
+        self.stage(0, 4096)
+        self.control(b'\x04')
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.control(b'\xd4')[11], 0)
+        self.control(b'\xd5\x01\x00\xa5', 8)
+        self.assertEqual(self.lib.test_ble_target(), 0)
+        self.finish(4096)
+
     def test_idle_current_app(self):
         self.control(b'\xd3\x01\x00\xa5')
         self.assertEqual(self.lib.test_ble_target(), 1)
@@ -300,6 +345,7 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(self.lib.test_ble_activations(), 0)
         self.lib.test_ble_connection(False)
         self.connect()
+        self.control(b'\xd5\x01\x00\xa5', 8)  # failed checksum cleared the offsets
         self.assertEqual(self.select(1)[1:], (0, 0))
         self.image = original
         self.begin()

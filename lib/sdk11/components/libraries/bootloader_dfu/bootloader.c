@@ -127,12 +127,22 @@ void bootloader_mark_usb_mounted(void)
     m_last_dfu_activity_ms = board_millis();
 }
 
-static bool bootloader_dfu_control_idle(void) {
+static bool dfu_storage_idle(void) {
   if (m_update_status != BOOTLOADER_UPDATING || dfu_serial_write_active() ||
       !dfu_bank_is_idle() || pstorage_write_pending()) return false;
 #if defined(CFG_TUD_MSC) && CFG_TUD_MSC
   if (uf2_write_session_busy()) return false;
 #endif
+  return true;
+}
+
+bool bootloader_dfu_can_cancel(void) {
+  // Only the BLE receiver may release its own RAM session.
+  return dfu_storage_idle() && bootloader_app_is_valid();
+}
+
+static bool bootloader_dfu_control_idle(void) {
+  if (!dfu_storage_idle()) return false;
 #ifdef DUAL_BLE_DFU
   if (secure_dfu_ble_has_session()) return false;
 #endif
@@ -231,6 +241,54 @@ void bootloader_dfu_info(uint8_t *out) {
   out[3] = 0;
   memcpy(out + 4, &capacity, 4);
   memcpy(out + 8, &version, 4);
+}
+
+void bootloader_dfu_profile(uint8_t *out) {
+  uint8_t storage = 0;
+#ifdef MOTA_INTERNAL_BOOTLOADER_UPDATE
+  storage |= 1;
+#endif
+#ifdef MOTA_QSPI_FLASH
+  storage |= 2;
+#endif
+#ifdef MOTA_SD_CARD
+  storage |= 4;
+#endif
+#ifdef MOTA_RAK_AUTO_STORE
+  storage |= 8;
+#endif
+#ifdef MOTA_TRACKER_SLOT
+  storage |= 16;
+#endif
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  storage |= 32;
+#endif
+#ifdef DUALBANK_FW
+  storage |= 64;
+#endif
+#if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
+  storage |= 128;
+#endif
+  const uint16_t fwid = SD_FWID_GET(MBR_SIZE);
+#ifdef SECURE_DFU_HW_VERSION
+  const uint32_t profile = SECURE_DFU_HW_VERSION;
+#else
+  const uint32_t profile = 0;
+#endif
+  const uint32_t result = dfu_result_read(&dfu_result);
+  out[0] = 1;
+  out[1] = storage;
+  memcpy(out + 2, &fwid, 2);
+  memcpy(out + 4, &profile, 4);
+  out[8] = (result >> 8) & 15;
+  out[9] = result;
+  out[10] = (result >> 12) & 15;
+  // Bit 0 is set only by the Secure BLE receiver, after a reconnect.
+  // A temporary bridge can be installed on different physical hardware.
+  out[11] = 0;
+#if defined(RECOVERY_ALLOW_ALL_BOARDS) && RECOVERY_ALLOW_ALL_BOARDS
+  out[11] |= 2;
+#endif
 }
 
 void bootloader_dfu_exit_if_idle(void) {

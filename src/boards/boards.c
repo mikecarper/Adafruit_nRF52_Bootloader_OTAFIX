@@ -304,11 +304,23 @@ void board_dfu_status(dfu_ui_state_t state) {
     last_error = state;
 #ifdef DUAL_BLE_DFU
     dfu_previous = dfu_current;
+    if (dfu_current.total || dfu_current.phase >= DFU_UI_ERASE || state == DFU_UI_SPACE ||
+        (dfu_current.transport == DFU_DIAG_SECURE && secure_dfu_ble_has_session())) {
+      bool interrupted = state == DFU_UI_LINK_LOST || state == DFU_UI_TIMEOUT || state == DFU_UI_STALLED;
+      dfu_record(dfu_current.transport, interrupted ? DFU_INTERRUPTED : DFU_REJECTED, state);
+    }
   } else if (state == DFU_UI_CONNECTED && !secure_dfu_ble_has_session()) {
     dfu_current = (dfu_diagnostic_t){.transport = DFU_DIAG_BLE, .phase = DFU_UI_CONNECTED};
   } else if (state >= DFU_UI_ERASE) {
     if (!dfu_current.transport) dfu_current.transport = DFU_DIAG_USB;
     dfu_current.phase = state;
+    // A reset after the first erase and before commit is an interrupted update.
+    if (state == DFU_UI_ERASE) dfu_record(dfu_current.transport, DFU_INTERRUPTED, 0);
+#else
+    if (state == DFU_UI_FAILED || state == DFU_UI_INTEGRITY || state == DFU_UI_SPACE)
+      dfu_record(is_ota() ? DFU_DIAG_LEGACY : DFU_DIAG_USB, DFU_REJECTED, state);
+  } else if (state == DFU_UI_ERASE) {
+    dfu_record(is_ota() ? DFU_DIAG_LEGACY : DFU_DIAG_USB, DFU_INTERRUPTED, 0);
 #endif
   }
 #if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)

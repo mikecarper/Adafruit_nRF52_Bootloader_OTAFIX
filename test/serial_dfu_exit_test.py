@@ -33,6 +33,9 @@ class SerialDfuExitTests(unittest.TestCase):
 #define DUAL_BLE_DFU 1
 #include "dfu_recovery.h"
 #define MOTA_BOOTLOADER_VERSION 0x02041001u
+#define SD_FWID_GET(base) 0x0123u
+#define SECURE_DFU_HW_VERSION 0xabcdef01u
+volatile dfu_result_t dfu_result;
 #define DFU_BANK_0_REGION_START 0x26000u
 static uint32_t bootloader_app_write_limit(uint32_t base) { return base + 655360; }
 bool dfu_boot_loop;
@@ -122,6 +125,8 @@ static uint32_t hci_transport_evt_handler_reg(void (*callback)(hci_transport_evt
 }
 '''
         harness += serial
+        harness += function(boot, "static bool dfu_storage_idle(void)")
+        harness += function(boot, "bool bootloader_dfu_can_cancel(void)")
         harness += function(boot, "static bool bootloader_dfu_control_idle(void)")
         harness += function(boot, "uint8_t const *bootloader_dfu_capability_reply(void)")
         harness += function(boot, "static void bootloader_dfu_leave(void)")
@@ -129,7 +134,7 @@ static uint32_t hci_transport_evt_handler_reg(void (*callback)(hci_transport_evt
         harness += "\nstatic uint8_t m_requested_slot;\n"
         harness += function(boot, "bool bootloader_dfu_request_slot(uint8_t slot)")
         for signature in ("static bool dfu_target_available(", "bool bootloader_dfu_can_start(",
-                          "void bootloader_dfu_start_target(", "void bootloader_dfu_info("):
+                          "void bootloader_dfu_start_target(", "void bootloader_dfu_info(", "void bootloader_dfu_profile("):
             harness += function(boot, signature)
         harness += r'''
 static void reset(void) {
@@ -239,6 +244,29 @@ int main(void) {
   }
   reset(); foreground = true;
   uint8_t info[12];
+  volatile dfu_handoff_t shared = {0};
+  shared.attempt = 42;
+  assert(dfu_take_handoff(&shared) == 42 && shared.attempt == 42);
+  dfu_record(DFU_DIAG_SECURE, DFU_SAVED, 0);
+  dfu_arm_handoff(&shared, 2);
+  dfu_result.value = 0;
+  assert(dfu_app_failures(dfu_take_handoff(&shared), true) == 3);
+  assert(dfu_take_handoff(&shared) == 0);
+  dfu_arm_handoff(&shared, 2);
+  shared.attempt = DFU_APP_HEALTHY;
+  assert(!dfu_app_failures(dfu_take_handoff(&shared), true));
+  bootloader_dfu_profile(info);
+  assert(info[0] == 1 && (info[1] & 32) && info[2] == 0x23 && info[3] == 1);
+  assert(uint32_decode(info + 4) == SECURE_DFU_HW_VERSION);
+  assert(info[8] == DFU_CONFIRMED && !info[9] && info[10] == DFU_DIAG_SECURE && !info[11]);
+  dfu_result.inverse ^= 1;
+  bootloader_dfu_profile(info);
+  assert(!uint32_decode(info + 8));  // corrupt warm reset record
+  secure_session = true;
+  assert(bootloader_dfu_can_cancel());
+  flash_pending = true;
+  assert(!bootloader_dfu_can_cancel());
+  secure_session = flash_pending = false;
   bootloader_dfu_info(info);
   assert(info[0] == 1 && info[1] == 127 && info[2] == DFU_IDLE && info[3] == 0);
   assert(uint32_decode(info + 4) == 655360 && uint32_decode(info + 8) == MOTA_BOOTLOADER_VERSION);

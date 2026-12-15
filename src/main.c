@@ -279,7 +279,7 @@ static void serial_dfu_retry(uint8_t requested_entry) {
 //
 //--------------------------------------------------------------------+
 bool dfu_boot_loop;
-static volatile uint32_t app_attempt __attribute__((section(".noinit")));
+volatile dfu_result_t dfu_result __attribute__((section(".noinit")));
 
 int main(void) {
   // bootloader_util_app_start() protects MBR and settings with ACL/BPROT;
@@ -299,9 +299,24 @@ int main(void) {
 #endif
   uint32_t const reason = NRF_POWER->RESETREAS;
   uint32_t const faults = POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk;
+  uint32_t const app_attempt = dfu_take_handoff(DFU_HANDOFF);
   unsigned const failures = dfu_app_failures(app_attempt, !requested_entry && (reason & faults) && !(reason & ~faults));
-  app_attempt = 0;
   dfu_boot_loop = failures >= 3;
+#ifdef NRF52840_XXAA
+  // A reset alone does not prove COPY_BL finished. Compare before staging
+  // can be reused. Only the fixed, known source regions may be read.
+  uint32_t const prior = dfu_result_read(&dfu_result);
+  if (((prior >> 8) & 15) == DFU_COPY_REQUESTED) {
+    uint8_t const transport = (prior >> 12) & 15;
+    uintptr_t stage = BOOTLOADER_ADDR_NEW_RECEIVED;
+    if (transport == DFU_DIAG_MOTA) {
+      stage = (uint8_t)prior * MOTA_NRF52_FLASH_PAGE;
+      if (stage != MOTA_NRF52_INTERNAL_BL_SLOT_START && stage != MOTA_NRF52_BL_SCRATCH_START) stage = 0;
+    }
+    bool copied = stage && memcmp((void const *)BOOTLOADER_ADDR_START, (void const *)stage, DFU_BL_IMAGE_MAX_SIZE) == 0;
+    dfu_record(transport, copied ? DFU_LOADER_INSTALLED : DFU_REJECTED, copied ? 0 : DFU_UI_INTEGRITY);
+  }
+#endif
 
   // Populate Boot Address and MBR Param into MBR if not already
   // MBR_BOOTLOADER_ADDR/MBR_PARAM_PAGE_ADDR are used if available, else UICR registers are used
@@ -321,16 +336,20 @@ int main(void) {
   if (bootloader_dfu_sd_in_progress()) {
     ble_watchdog_release(0);
     led_state(STATE_WRITING_STARTED);
+    uint8_t source = (dfu_result_read(&dfu_result) >> 12) & 15;
 
     if (!dfu_power_low() && bootloader_dfu_sd_update_continue() == NRF_SUCCESS &&
         bootloader_dfu_sd_update_finalize() == NRF_SUCCESS) {
       led_state(STATE_WRITING_FINISHED);
+      // The installed image has now passed the staged-copy check.
+      dfu_record(source, DFU_SAVED, 0);
       // Boot the replacement with clean peripherals and no stale entry hint.
       NRF_POWER->GPREGRET = 0;
       otafix_system_reset();
     }
     // Keep the staging record, but offer a fresh recovery session immediately
     // when the flash copy fails. A new transfer supersedes the staged image.
+    dfu_record(source, DFU_REJECTED, DFU_UI_FAILED);
     copy_needs_recovery = true;
   }
 
@@ -396,6 +415,11 @@ int main(void) {
   }
 
   if (reset_after_app_update) {
+#ifdef DUAL_BLE_DFU
+    dfu_record(dfu_current.transport, DFU_SAVED, 0);
+#else
+    dfu_record(is_ota() ? DFU_DIAG_LEGACY : DFU_DIAG_USB, DFU_SAVED, 0);
+#endif
     uint32_t entry = 0;
 #if defined(MOTA_HAS_RESTORE_RECORD)
     if (!ota_rollback_cancel()) entry = DFU_MAGIC_OTA_RESET;
@@ -443,7 +467,7 @@ int main(void) {
     NRF_POWER->POFCON = 0;
     NRF_POWER->EVENTS_POFWARN = 0;
 #endif
-    app_attempt = DFU_APP_ATTEMPT + (dfu_boot_loop ? 0 : failures);
+    dfu_arm_handoff(DFU_HANDOFF, dfu_boot_loop ? 0 : failures);
     bootloader_app_start();
   }
 

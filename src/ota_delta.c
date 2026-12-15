@@ -3,6 +3,10 @@
 // (OTA_DELTA_HOST_TEST: the test TU provides the otah_* flash/settings/gpregret stubs + crc16).
 #include "ota_delta.h"
 #include "dfu_power.h"
+#include "dfu_result.h"
+#ifdef OTA_DELTA_HOST_TEST
+volatile dfu_result_t dfu_result;
+#endif
 #include "dfu_entry.h"
 #include "ota_layout.h"
 #include "ota_bl_info.h"
@@ -209,6 +213,15 @@ static const uint8_t APRV[4]    = {'A', 'P', 'R', 'V'};
 #define PAGE          MOTA_NRF52_FLASH_PAGE
 #define MOTA_MIN_LEN  (8u + MOTA_MFL + 5u)
 
+static void record_apply_result(uint32_t v) {
+  // Mirror the existing mOTA diagnostic while it is still available.
+  if (v != 0xACu && v != GPREGRET2_BL_MBR_HANDOFF) {
+    uint8_t outcome = v == 0xB8u ? DFU_SAVED :
+                      v == 0xB1u || v == GPREGRET2_BL_GATE ? DFU_INTERRUPTED : DFU_REJECTED;
+    dfu_record(DFU_DIAG_MOTA, outcome, v);
+  }
+}
+
 // ---- platform flash / settings / gpregret abstraction --------------------------------------------
 #ifdef OTA_DELTA_HOST_TEST
 extern void     otah_read(uint32_t addr, void *dst, uint32_t n);
@@ -258,6 +271,7 @@ static uint32_t gpregret2_get(void) {
 }
 static void gpregret2_set(uint32_t v) {
   otah_gpregret2_set(v);
+  record_apply_result(v);
 }
 static uint16_t crc16_region(uint32_t a, uint32_t len) {
   return otah_crc16(a, len);
@@ -324,6 +338,7 @@ static uint32_t gpregret2_get(void) {
 }
 __attribute__((noinline, noclone)) static void gpregret2_set(uint32_t v) {
   NRF_POWER->GPREGRET2 = v;
+  record_apply_result(v);
 }
 static uint16_t crc16_region(uint32_t a, uint32_t len) {
   return crc16_compute((const uint8_t *)(uintptr_t)a, len, NULL);
@@ -1646,6 +1661,9 @@ static int boot_image_metadata_valid_at(uint32_t address,
 }
 
 static int mbr_copy_bootloader(uint32_t raw_start) {
+  // Keep the exact staging page for the reset-time copy check. Adaptive
+  // builds may use either the internal slot or the external-store scratch.
+  dfu_record(DFU_DIAG_MOTA, DFU_COPY_REQUESTED, raw_start / MOTA_NRF52_FLASH_PAGE);
 #ifdef OTA_DELTA_HOST_TEST
   return otah_mbr_copy_bl(raw_start, MOTA_NRF52_BL_SIZE / 4u);
 #else
@@ -2378,8 +2396,12 @@ static bool rollback_restore(uint32_t page) {
   uint32_t source;
   bool source_valid = rollback_source(record->media, record->offset, size, hash, &source);
   uint32_t completed = MOTA_ROLLBACK_DONE;
+  // Preserve the reason before the journal is advanced in place.
+  uint8_t rollback_reason = record->phase == MOTA_ROLLBACK_RUNNING ? 1 :
+                            record->phase == MOTA_ROLLBACK_INSTALLING ? 2 : 3;
 #ifdef MOTA_DUAL_BOOT_ENABLED
   if (slot_request(record->phase)) {
+    rollback_reason = 0;
     source_valid = source_valid && slot_vectors(source, size);
     if (source_valid && record->phase != MOTA_SLOT_COPYING) {
       source_valid = (record->phase == MOTA_SLOT_RECOVER_ARMED ||
@@ -2456,6 +2478,10 @@ static bool rollback_restore(uint32_t page) {
 #endif
   if (!rollback_phase(page, restored ? completed : MOTA_ROLLBACK_FAILED)) goto recovery;
   gpregret2_set(restored ? 0xACu : 0xADu);
+  if (restored) {
+    uint8_t outcome = completed == MOTA_ROLLBACK_TRIAL ? DFU_TRIAL : rollback_reason ? DFU_ROLLED_BACK : DFU_SAVED;
+    dfu_record(DFU_DIAG_MOTA, outcome, outcome == DFU_ROLLED_BACK ? rollback_reason : 0);
+  }
   return finish_apply(true);
 
 recovery:

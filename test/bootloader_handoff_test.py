@@ -92,6 +92,8 @@ harness = r"""
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include "dfu_result.h"
+volatile dfu_result_t dfu_result;
 #define NRF_SUCCESS 0u
 #define NRFX_DELAY_MS(x) ((void)(x))
 enum { STATE_WRITING_STARTED, STATE_WRITING_FINISHED };
@@ -124,6 +126,24 @@ static uint32_t bootloader_dfu_sd_update_finalize(void) {
     return step(5);
 }
 """
+# Model staged MBR copies without dereferencing simulated flash addresses.
+harness += r"""
+#include <stddef.h>
+#include "ota_layout.h"
+#define BOOTLOADER_ADDR_START MOTA_NRF52_BL_START
+#define BOOTLOADER_ADDR_NEW_RECEIVED (MOTA_NRF52_EXTRAFS_START - MOTA_NRF52_BL_SIZE)
+#define DFU_BL_IMAGE_MAX_SIZE MOTA_NRF52_BL_SIZE
+static uintptr_t expected;
+static int different;
+static int compare_staged(const void *a, const void *b, size_t n) {
+    assert((uintptr_t)a == BOOTLOADER_ADDR_START && n == MOTA_NRF52_BL_SIZE);
+    assert((uintptr_t)b == expected && expected);
+    return different;
+}
+static void check_copy(void) {
+"""
+start = source.index("uint32_t const prior = dfu_result_read(&dfu_result);")
+harness += source[start:source.index("\n#endif", start)].replace("memcmp(", "compare_staged(") + "\n}\n"
 harness += function(core, "uint32_t bootloader_dfu_sd_update_continue(void)")
 # Hardware reset never returns. Model that boundary with an immediate return.
 harness += "\nstatic void try_pending_copy(void) {\n" + copy_block.replace(
@@ -131,8 +151,21 @@ harness += "\nstatic void try_pending_copy(void) {\n" + copy_block.replace(
 ) + "\n}\n"
 harness += r"""
 int main(void) {
+    const uintptr_t sources[] = {BOOTLOADER_ADDR_NEW_RECEIVED, BOOTLOADER_ADDR_NEW_RECEIVED,
+                                 MOTA_NRF52_BL_SCRATCH_START, MOTA_NRF52_INTERNAL_BL_SLOT_START, 0};
+    for (unsigned i = 0; i < 5; ++i) {
+        unsigned transport = i == 0 ? DFU_DIAG_SECURE : i == 1 ? DFU_DIAG_USB : DFU_DIAG_MOTA;
+        expected = sources[i];
+        for (different = 0; different <= 1; ++different) {
+            dfu_record(transport, DFU_COPY_REQUESTED, i < 2 ? 0 : expected / MOTA_NRF52_FLASH_PAGE);
+            check_copy();
+            unsigned outcome = different || !expected ? DFU_REJECTED : DFU_LOADER_INSTALLED;
+            assert(((dfu_result_read(&dfu_result) >> 8) & 255) == ((transport << 4) | outcome));
+        }
+    }
     try_pending_copy();
     assert(!calls && !resets && !copy_needs_recovery);
+    dfu_record(DFU_DIAG_USB, DFU_COPY_REQUESTED, 0);
     pending = low = true;
     try_pending_copy();
     assert(copy_needs_recovery && !calls && !resets && !finalizations);
@@ -142,12 +175,14 @@ int main(void) {
         copy_needs_recovery = false;
         try_pending_copy();
         assert(copy_needs_recovery && !resets && led == STATE_WRITING_STARTED);
+        assert((dfu_result_read(&dfu_result) & 0xffff) == ((DFU_DIAG_USB << 12) | (DFU_REJECTED << 8) | DFU_UI_FAILED));
         assert(calls == fail_step && finalizations == (fail_step == 5));
     }
     calls = finalizations = 0;
     copy_needs_recovery = false;
     try_pending_copy();
     assert(calls == 5 && finalizations == 1 && resets == 1);
+    assert((dfu_result_read(&dfu_result) & 0xffff) == ((DFU_DIAG_USB << 12) | (DFU_SAVED << 8)));
     assert(led == STATE_WRITING_FINISHED && !copy_needs_recovery);
     already_done = true;
     calls = 0;
@@ -157,7 +192,7 @@ int main(void) {
 with tempfile.TemporaryDirectory() as temp:
     binary = Path(temp) / ("copy.exe" if os.name == "nt" else "copy")
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    "-x", "c", "-", "-o", str(binary)], input=harness, text=True, check=True)
+                    "-I", str(src), "-x", "c", "-", "-o", str(binary)], input=harness, text=True, check=True)
     subprocess.run([str(binary)], check=True)
 
 print("bootloader handoff reset checks passed")

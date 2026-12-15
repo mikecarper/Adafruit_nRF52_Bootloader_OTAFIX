@@ -30,9 +30,12 @@ the standard package for the same board and version before installation.
   window when a cable is pending and wired updates are enabled. If the
   host cannot enumerate the radio, recovery can return to Bluetooth.
   The overall idle timeout remains 12 minutes.
-- **Read diagnostics** in a compatible flasher to see the last interruption,
-  transfer method, stage and byte counts. The report can survive a handoff
-  to USB. A reset or loss of power can clear it.
+- **Cancel update & restart** is available after reconnecting to a Secure
+  Bluetooth transfer that stopped before erase, with a valid app still present.
+  For USB, opening Advanced options checks the selected DFU port automatically.
+- **Details** shows the installed profile, storage support, SoftDevice and
+  last update outcome. Exact profile matches narrow recovery choices. Shared
+  hardware still needs confirmation. Power loss can clear the report.
 - **Start current firmware** leaves an idle DFU session if the installed
   app is valid. Saved slots are offered only when available. The radio
   checks the chosen image before starting it. See the
@@ -49,7 +52,11 @@ previous image.
 
 After three consecutive application watchdog or CPU lockup resets with
 the retained counter intact, the loader enters recovery. Pending trial
-rollback takes priority. On nRF52840, a low supply warning blocks new
+rollback takes priority. Compatible MeshCore apps acknowledge a healthy
+startup after ten seconds of operation and completion of any trial. A later
+crash starts a fresh count. Older applications still run without the marker.
+
+On nRF52840, a low supply warning blocks new
 erases. LED patterns distinguish verification, stalled transfers and
 repeated resets on supported boards.
 
@@ -58,7 +65,7 @@ application formats and the 40 KiB bootloader area stay the same.
 
 ## Qualification
 
-- A Mercerwood RAK3401 Auto running the candidate reconnected at 1, 4,095
+- A Mercerwood RAK3401 Auto running the earlier 2.4.16 candidate reconnected at 1, 4,095
   and 4,096 received bytes with matching checksums. A 4,095-byte stall
   disconnected after 60.1 seconds despite status polling. The radio refused
   startup during the partial transfer. Resetting before the first data
@@ -76,6 +83,9 @@ application formats and the 40 KiB bootloader area stay the same.
   profiles and 24 signed-only templates. The standard HEX, ZIP and UF2
   bootloader bytes matched. The LoRa packaging rehearsal used a temporary
   test key. Production signing and publishing are separate steps.
+- Host tests cover the added pre-erase cancellation, health marker, profile
+  matching and warm-reset outcome reporting. These additions have not been
+  retested on the physical RAK3401.
 - The Bluetooth bench used Linux. iPhone and Bluefy behavior, actual
   supply drops and physical slot switching were not tested on this radio.
   Host tests and emulation cover additional boards and failure cases.

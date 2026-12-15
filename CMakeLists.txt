@@ -190,17 +190,18 @@ endif ()
 if (DFU_ACCEPT_SIGNED_FORMAT)
   target_compile_definitions(bootloader PRIVATE DFU_ACCEPT_SIGNED_FORMAT=1)
 endif ()
+# USB recovery reports use the same profile ID as Secure DFU on every build.
+execute_process(COMMAND ${Python_EXECUTABLE}
+  ${CMAKE_CURRENT_LIST_DIR}/tools/secure_dfu_target.py ${BOARD} --hw-version
+  RESULT_VARIABLE SECURE_DFU_TARGET_RESULT OUTPUT_VARIABLE SECURE_DFU_HW_VERSION
+  OUTPUT_STRIP_TRAILING_WHITESPACE)
+if (NOT SECURE_DFU_TARGET_RESULT EQUAL 0)
+  message(FATAL_ERROR "Cannot derive Secure DFU target identity")
+endif ()
+target_compile_definitions(bootloader PRIVATE SECURE_DFU_HW_VERSION=${SECURE_DFU_HW_VERSION})
 if (OTAFIX_DUAL_BLE)
-  execute_process(COMMAND ${Python_EXECUTABLE}
-    ${CMAKE_CURRENT_LIST_DIR}/tools/secure_dfu_target.py ${BOARD} --hw-version
-    RESULT_VARIABLE SECURE_DFU_TARGET_RESULT OUTPUT_VARIABLE SECURE_DFU_HW_VERSION
-    OUTPUT_STRIP_TRAILING_WHITESPACE)
-  if (NOT SECURE_DFU_TARGET_RESULT EQUAL 0)
-    message(FATAL_ERROR "Cannot derive Secure DFU target identity")
-  endif ()
   target_sources(bootloader PRIVATE src/secure_dfu.c src/secure_dfu_ble.c)
-  target_compile_definitions(bootloader PRIVATE DUAL_BLE_DFU=1 HCI_DFU_RECEIVE_ONLY=1
-    SECURE_DFU_HW_VERSION=${SECURE_DFU_HW_VERSION})
+  target_compile_definitions(bootloader PRIVATE DUAL_BLE_DFU=1 HCI_DFU_RECEIVE_ONLY=1)
 elseif (NOT SIGNED_FW AND NOT DFU_COMPACT_UI AND
         BOARD MATCHES "^(heltec_mesh_tower_v2_sdcard|wiscore_rak4631_auto)$")
   # These Legacy builds with populated USB information files use serial solely for receiving DFU

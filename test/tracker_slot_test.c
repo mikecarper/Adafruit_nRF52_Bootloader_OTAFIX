@@ -249,10 +249,15 @@ static void prepare_trial(void) {
   seal();
 }
 
+static void expect_result(uint8_t outcome, uint8_t reason) {
+  assert((dfu_result_read(&dfu_result) & 0xffff) == (uint32_t)((DFU_DIAG_MOTA << 12) | (outcome << 8) | reason));
+}
+
 static void check_automatic_trial(void) {
   prepare_trial();
   assert(ota_rollback_pending() && ota_delta_check_and_apply() && bank == 1);
   assert(record()->phase == MOTA_ROLLBACK_TRIAL && !memcmp(flash + APP_BASE, image, sizeof(image)));
+  expect_result(DFU_TRIAL, 0);
   assert(!ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_RUNNING);
   assert(rollback_phase(page, MOTA_ROLLBACK_DONE));  // Candidate passed startup.
   assert(!ota_rollback_pending() && !ota_delta_check_and_apply());
@@ -263,11 +268,13 @@ static void check_automatic_trial(void) {
   assert(ota_delta_check_and_apply() && !ota_delta_check_and_apply());
   assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
   assert(region_hash_valid(APP_BASE, record()->previous_size, record()->previous_hash, false, UINT32_MAX));
+  expect_result(DFU_ROLLED_BACK, 1);
   prepare_trial();
   interrupt_at = APP_BASE + PAGE;
   assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_INSTALLING && bank == 0xff);
   interrupt_at = 0;
   assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
+  expect_result(DFU_ROLLED_BACK, 2);
   prepare_trial();
   flash[APP_BASE + 256] ^= 1;
   assert(!ota_delta_check_and_apply() && !erased && record()->phase == MOTA_ROLLBACK_FAILED);
@@ -282,6 +289,7 @@ static void check_automatic_trial(void) {
   uint32_t before = erased;
   assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
   assert(erased == before && !memcmp(flash + APP_BASE, image, sizeof(image)) && gpreg == DFU_MAGIC_OTA_RESET);
+  expect_result(DFU_REJECTED, 0xAD);
   capacity = sizeof(nor);
   gpreg = 0;
   assert(!ota_rollback_pending());

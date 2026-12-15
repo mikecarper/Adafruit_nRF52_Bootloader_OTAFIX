@@ -6,6 +6,7 @@
 #include "dfu_recovery.h"
 dfu_diagnostic_t dfu_previous = {.transport = DFU_DIAG_SECURE, .received = 0xc0db};
 dfu_ui_state_t board_dfu_last_error(void) { return DFU_UI_LINK_LOST; }
+void bootloader_dfu_profile(uint8_t *out) { out[0] = 1; out[4] = 0xdb; }
 void bootloader_dfu_info(uint8_t *out) { out[0] = 1; out[1] = DFU_SERIAL; }
 #include <string.h>
 
@@ -108,6 +109,11 @@ int main(void) {
   assert(output_size >= 30 && output[1] == 0x50 && output[2] == 0x8d && output[3] == 1 && output[4] == 0x22);
   assert(output[5] == 1 && output[6] == DFU_SERIAL && output[17] == 1 && output[18] == DFU_UI_LINK_LOST);
   assert(output[output_size - 1] == 0xc0 && !controls && !delivered);
+  output_size = 0;
+  const uint8_t profile[] = SERIAL_DFU_PROFILE_QUERY;
+  feed(profile, 4);
+  assert(output_size == 19 && output[1] == 0x51 && output[2] == 0xcd && output[4] == 0xe2);
+  assert(output[5] == 1 && output[9] == 0xdb && output[10] == 0xdd && !controls && !delivered);
   output_size = 0;
   feed(query, 3);
   feed(query, 5);

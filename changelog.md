@@ -4,6 +4,12 @@
 
 See the [release notes and test results](docs/release-2.4.16.md).
 
+- Cancel a disconnected Secure Bluetooth transfer before erase and restart
+  the existing app. Recognize healthy MeshCore startups and report the last
+  outcome, including rollback reasons, across warm resets.
+- Report the installed DFU profile, SoftDevice and storage options over
+  USB and Secure Bluetooth for automatic recovery matching.
+
 - Recover stalled Bluetooth updates, preserve the last error across USB
   handoff and report available startup targets and image capacity.
 - Allow compatible standard bootloaders to receive a board-specific

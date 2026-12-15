@@ -25,7 +25,7 @@ typedef enum {
 
 // Requests D0 and D1 never acquire a transfer. D1 returns the last
 // interruption separately from the currently active transport counters.
-enum { DFU_DIAG_NONE, DFU_DIAG_BLE, DFU_DIAG_SECURE, DFU_DIAG_LEGACY, DFU_DIAG_USB };
+enum { DFU_DIAG_NONE, DFU_DIAG_BLE, DFU_DIAG_SECURE, DFU_DIAG_LEGACY, DFU_DIAG_USB, DFU_DIAG_MOTA };
 typedef struct {
   uint32_t received;
   uint32_t total;

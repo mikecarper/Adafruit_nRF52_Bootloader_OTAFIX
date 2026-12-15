@@ -700,18 +700,19 @@ update; neither a name nor a shared USB VID/PID alone identifies an exact board.
 
 While the radio advertises in DFU mode, open **Advanced options & troubleshooting**
 in a compatible web flasher, expand **Bluetooth DFU recovery & diagnostics**, and choose
-**Read diagnostics**. Select the radio's DFU name. On a supported build the
-report includes the reason, transport, last stage, and received and expected
-byte counts when available. Received bytes can include data buffered in RAM.
-Use the normal DFU resume check to determine what can be resumed.
+**Check Bluetooth radio**. Select the radio's DFU name. If a Secure Bluetooth
+update stopped before the first erase, **Cancel update & restart** discards
+the unfinished transfer and starts the existing app. To resume instead,
+reconnect with the same package.
 
-If Bluetooth is unavailable, select the DFU port over USB. Open **Advanced
-options & troubleshooting > Start firmware from USB DFU > Read USB diagnostics**.
-The last error can survive a recovery reset or a handoff from Bluetooth to USB.
-Power loss or a fresh boot can clear it. Reading the report leaves the transfer untouched.
+For USB, select the DFU port and open **Advanced options & troubleshooting**.
+The flasher checks the loader automatically. Open **Start firmware from USB DFU**
+to see the result. In either workflow, **Details** shows the installed profile,
+storage configuration, SoftDevice, last update and any available error or byte
+counts. Received bytes may still be in RAM. Reading the report preserves the transfer.
 
-On a compatible idle radio, select **Start current firmware** to leave DFU.
-A saved slot button requests a verified copy from that slot. Keep the radio
+On an idle radio, select **Start current firmware** to leave DFU.
+Under **Saved firmware & details**, a slot button requests a verified copy. Keep the radio
 powered until the application returns. The acknowledgement confirms receipt
 of the request. Reconnect to check which firmware started. A missing or
 changed card, an unsaved running image or a failed integrity check can prevent
@@ -721,8 +722,11 @@ a slot change. Bluetooth controls require the OTAFIX Secure DFU service.
 
 - Three consecutive watchdog or CPU lockup resets following an application
   handoff enter USB recovery with Bluetooth fallback. A pending trial rollback
-  takes priority. This counter uses retained RAM. An application that clears
-  it, a pin reset, a normal software restart or power loss resets the count.
+  takes priority. Compatible MeshCore apps mark startup healthy after ten
+  seconds of normal operation and any required trial confirmation. Their next
+  watchdog reset starts a fresh count. Older apps can still boot. An app that
+  clears the retained word, a pin reset, a normal restart or power loss resets
+  the count.
 - After a power cut during a journaled slot copy, leave the original storage
   in place. The loader rechecks the source, skips matching pages, rewrites
   incomplete pages and checks the full result. An interrupted trial install
@@ -758,6 +762,34 @@ before notification completion cancels the pending action.
 USB query `2C 0D 00 C7` and its response use SLIP framing. Response header
 `50 8D 01 22` precedes the D2 and D1 payloads, in that order. The original
 four-byte startup capability probe remains available.
+
+Starting in 2.4.16, Secure Bluetooth query `D4` replies with `60 D4 01`.
+USB query `2D 0D 00 C6` replies with `51 CD 00 E2` using SLIP. Both headers
+precede the same 12-byte little-endian report.
+
+| Offset | Meaning |
+| --- | --- |
+| 0 | Schema 1 |
+| 1 | Storage flags, low to high, for internal, QSPI, SD, adaptive store, tracker slots, dual boot, dual bank and RAM staging |
+| 2–3 | Installed S140 SoftDevice firmware ID |
+| 4–7 | Secure DFU hardware ID of the installed build |
+| 8–10 | Last outcome, reason and transport, one byte each |
+| 11 | Bit 0 allows Bluetooth cancellation. Bit 1 identifies a temporary recovery loader. |
+
+Storage flags describe compiled support. They cannot establish which storage
+is populated or distinguish carriers that share a build. Confirm the physical
+board before writing. A missing result is zero. The [result codes](src/dfu_result.h)
+distinguish transfer completion, startup confirmation and rollback. Rollback
+reasons 1, 2 and 3 mean unconfirmed startup, interrupted installation and
+failure to start the trial. The result and its inverse live in retained RAM.
+At application handoff, 12 bytes starting at `0x20006084` carry the startup
+marker and result. Power loss or another app reusing that area can clear them.
+
+After reconnecting over Secure Bluetooth, read `D4` again. If bit 0 is set,
+`D5 01 00 A5` requests cancellation with a write response. The loader
+checks again after the acceptance notification drains. A disconnect before
+that point preserves the resumable session. Once flash preparation starts,
+the loader refuses cancellation.
 
 ## Building from source (Docker)
 

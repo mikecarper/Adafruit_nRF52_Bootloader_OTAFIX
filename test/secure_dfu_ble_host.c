@@ -15,6 +15,15 @@
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + TEST_BLE_FLASH_BYTES; }
 #define DUAL_BLE_DFU 1
 #include "../src/secure_dfu_ble.c"
+volatile dfu_result_t dfu_result;
+static bool cancel_permitted;
+void test_ble_cancel_permitted(bool value) { cancel_permitted = value; }
+bool bootloader_dfu_can_cancel(void) { return cancel_permitted; }
+void bootloader_dfu_profile(uint8_t *out) {
+  memset(out, 0, 12);
+  out[0] = 1;
+  out[8] = (dfu_result_read(&dfu_result) >> 8) & 15;
+}
 static unsigned target_started;
 unsigned test_ble_target(void) { return target_started; }
 bool bootloader_dfu_can_start(uint8_t target) { return target != 1 && !secure_dfu_ble_has_session(); }
@@ -236,6 +245,8 @@ void test_ble_reset(void) {
   target_started = 0;
   accepted_packets = 0;
   diagnostic = DFU_UI_IDLE;
+  cancel_permitted = true;
+  dfu_result = (dfu_result_t){0};
   dfu_current = dfu_previous = (dfu_diagnostic_t){0};
   staging_room = false;
   clear_receipts();

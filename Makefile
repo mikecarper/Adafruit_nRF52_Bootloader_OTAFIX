@@ -397,15 +397,16 @@ CFLAGS += -DOTAFIX_PACKED_CODE=1
 endif
 endif
 
-ifeq ($(OTAFIX_DUAL_BLE),1)
-ifeq ($(DEBUG)$(SIGNED_FW)$(FORCE_UF2),111)
-$(error Signed BLE DFU with UF2 requires the standard flash layout)
-endif
 SECURE_DFU_HW_VERSION := $(shell $(PYTHON) tools/secure_dfu_target.py $(BOARD) --hw-version)
 ifeq ($(strip $(SECURE_DFU_HW_VERSION)),)
 $(error Cannot derive Secure DFU target identity)
 endif
-CFLAGS += -DDUAL_BLE_DFU=1 -DHCI_DFU_RECEIVE_ONLY=1 -DSECURE_DFU_HW_VERSION=$(SECURE_DFU_HW_VERSION)
+CFLAGS += -DSECURE_DFU_HW_VERSION=$(SECURE_DFU_HW_VERSION)
+ifeq ($(OTAFIX_DUAL_BLE),1)
+ifeq ($(DEBUG)$(SIGNED_FW)$(FORCE_UF2),111)
+$(error Signed BLE DFU with UF2 requires the standard flash layout)
+endif
+CFLAGS += -DDUAL_BLE_DFU=1 -DHCI_DFU_RECEIVE_ONLY=1
 C_SRC += src/secure_dfu.c src/secure_dfu_ble.c
 else ifneq ($(filter heltec_mesh_tower_v2_sdcard wiscore_rak4631_auto,$(BOARD)),)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)

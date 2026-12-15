@@ -86,6 +86,7 @@ static int write_block(uint32_t lba, uint8_t *data, void *state) {
             (msc, "bool uf2_write_pending(void)"),
             (msc, "int32_t tud_msc_read10_cb ("),
             (msc, "int32_t tud_msc_write10_cb ("),
+            (boot, "static bool dfu_storage_idle(void)"),
             (boot, "static bool bootloader_dfu_control_idle(void)"),
             (boot, "static void bootloader_dfu_leave(void)"),
             (boot, "void bootloader_dfu_exit_if_idle(void)"),
@@ -196,9 +197,11 @@ typedef struct {
 typedef struct { unsigned numBlocks, numWritten, updateKind; bool aborted; } WriteState;
 static WriteState _wr_state;
 static bool _first_write = true, _app_completion_pending, _app_completion_after_eject;
-enum { DFU_UI_FAILED };
+#include "dfu_result.h"
+volatile dfu_result_t dfu_result;
+static bool is_ota(void) { return false; }
 static unsigned failures;
-static void board_dfu_status(unsigned status) { assert(status == DFU_UI_FAILED); ++failures; }
+void board_dfu_status(dfu_ui_state_t status) { assert(status == DFU_UI_FAILED); ++failures; }
 static bool accept_copy;
 static jmp_buf mbr_reset;
 static unsigned copies, resets, discards, led;
@@ -228,6 +231,7 @@ int main(void) {
   _wr_state = (WriteState){1, 1, UF2_UPDATE_KIND_BOOTLOADER, false};
   tud_msc_write10_complete_cb(0);
   assert(failures == 1);
+  assert(((dfu_result_read(&dfu_result) >> 8) & 15) == DFU_REJECTED);
   assert(copies == 1 && discards == 1 && resets == 0 && led == STATE_USB_MOUNTED);
   tud_msc_write10_complete_cb(0); // A later metadata write cannot replay the failed image.
   assert(copies == 1);
@@ -239,6 +243,7 @@ int main(void) {
     assert(!"successful MBR copy must reset");
   }
   assert(copies == 2 && discards == 1 && resets == 0);
+  assert(((dfu_result_read(&dfu_result) >> 8) & 15) == DFU_COPY_REQUESTED);
 
   current[0] = staged[0];
   tud_msc_write10_complete_cb(0);
@@ -247,7 +252,7 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / f"msc-copy{EXE_SUFFIX}"
-            subprocess.run([CC, "-std=c11", "-O2", "-Wall", "-Wextra",
+            subprocess.run([CC, "-I", str(ROOT / "src"), "-std=c11", "-O2", "-Wall", "-Wextra",
                             "-Werror", "-Wno-unused-parameter", "-x", "c", "-", "-o", str(binary)],
                            input=harness, text=True, check=True)
             subprocess.run([str(binary)], check=True)
@@ -315,7 +320,9 @@ int main(void) {
 #include <stdint.h>
 #include <string.h>
 #include BOARD_HEADER
-#include "dfu_status.h"
+#include "dfu_result.h"
+volatile dfu_result_t dfu_result;
+bool is_ota(void) { return false; }
 void board_dfu_status(dfu_ui_state_t state) { assert(state == DFU_UI_FAILED); }
 #include "usb/uf2/uf2_transfer_state.h"
 typedef struct { uint8_t updateKind; bool aborted, appValidated; unsigned numWritten, numBlocks; } WriteState;

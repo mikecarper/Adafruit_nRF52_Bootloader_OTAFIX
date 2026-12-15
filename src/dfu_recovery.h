@@ -3,7 +3,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
-#include "dfu_status.h"
+#include "dfu_result.h"
 
 // Both reports fit one ATT notification at the minimum MTU.
 enum {
@@ -13,6 +13,8 @@ enum {
 enum { DFU_IDLE = 1, DFU_BOOT_LOOP = 2, DFU_LOW_POWER = 4 };
 extern bool dfu_boot_loop;
 void bootloader_dfu_info(uint8_t *out);
+void bootloader_dfu_profile(uint8_t *out);
+bool bootloader_dfu_can_cancel(void);
 bool bootloader_dfu_can_start(uint8_t target);
 void bootloader_dfu_start_target(uint8_t target);
 void board_dfu_keep_error(void);
@@ -32,7 +34,6 @@ static inline void dfu_diagnostic_payload(uint8_t *out) {
 
 // Only an application handoff arms the next attempt. A bootloader reset,
 // pin reset, normal restart or missing retention starts a fresh sequence.
-#define DFU_APP_ATTEMPT 0xb81cf340u
 static inline unsigned dfu_app_failures(uint32_t attempt, bool fault) {
   return fault && attempt - DFU_APP_ATTEMPT < 3 ? attempt - DFU_APP_ATTEMPT + 1 : 0;
 }
