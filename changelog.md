@@ -1,5 +1,19 @@
 # Adafruit nRF52 Bootloader Changelog
 
+## OTAFIX 2.4.16 candidate
+
+See the [release notes and test results](docs/release-2.4.16.md).
+
+- Recover stalled Bluetooth updates, preserve the last error across USB
+  handoff and report available startup targets and image capacity.
+- Allow compatible standard bootloaders to receive a board-specific
+  bootloader update over Secure Bluetooth DFU.
+- Start a valid app or an available saved slot from idle Bluetooth DFU.
+  Enter recovery after repeated application watchdog or lockup resets.
+- Resume interrupted external copies, block new erases after a supply
+  warning on nRF52840 and show verification and recovery on supported LEDs.
+- Pack bootloader code with Thumb-aware Upkr in the existing flash layout.
+
 ## OTAFIX 2.4.15
 
 See the [release notes](docs/release-2.4.15.md).

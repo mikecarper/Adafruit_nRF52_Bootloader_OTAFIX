@@ -16,6 +16,13 @@ interrupted. The lock covers wired firmware updates through OTAFIX while the
 policy is present. Bluetooth DFU and physical debug access retain their
 existing authorization requirements.
 
+## OTAFIX 2.4.16 candidate
+
+The [candidate notes](docs/release-2.4.16.md) cover Bluetooth recovery,
+USB diagnostics, starting a saved application and the first bootloader
+upgrade from an older version. The published downloads below remain
+on 2.4.15 until the candidate is released.
+
 ## OTAFIX 2.4.15
 
 The [2.4.15 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15)

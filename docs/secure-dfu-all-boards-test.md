@@ -2,6 +2,9 @@
 
 Current release: [OTAFIX 2.4.15](release-2.4.15.md). [Download 2.4.15](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15).
 
+See the [2.4.16 candidate notes](release-2.4.16.md) for Bluetooth
+bootloader upgrade prerequisites and recovery after a lost connection.
+
 Standard single-bank nRF52840 builds from this source advertise
 both Nordic Secure DFU (`FE59`) and Legacy DFU
 (`00001530-1212-efde-1523-785feabcd123`). Enter Bluetooth DFU once and
