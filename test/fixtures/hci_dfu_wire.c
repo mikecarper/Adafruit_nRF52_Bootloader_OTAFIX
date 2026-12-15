@@ -3,6 +3,10 @@
 #include "hci_slip.h"
 #include "hci_transport.h"
 #include "serial_dfu_control.h"
+#include "dfu_recovery.h"
+dfu_diagnostic_t dfu_previous = {.transport = DFU_DIAG_SECURE, .received = 0xc0db};
+dfu_ui_state_t board_dfu_last_error(void) { return DFU_UI_LINK_LOST; }
+void bootloader_dfu_info(uint8_t *out) { out[0] = 1; out[1] = DFU_SERIAL; }
 #include <string.h>
 
 static uint8_t input[64], output[64];
@@ -99,6 +103,12 @@ int main(void) {
   feed(query, 4);
   assert(output_size == sizeof(reply) && memcmp(output, reply, sizeof(reply)) == 0);
   output_size = 0;
+  const uint8_t info[] = SERIAL_DFU_INFO_QUERY;
+  feed(info, 4);
+  assert(output_size >= 30 && output[1] == 0x50 && output[2] == 0x8d && output[3] == 1 && output[4] == 0x22);
+  assert(output[5] == 1 && output[6] == DFU_SERIAL && output[17] == 1 && output[18] == DFU_UI_LINK_LOST);
+  assert(output[output_size - 1] == 0xc0 && !controls && !delivered);
+  output_size = 0;
   feed(query, 3);
   feed(query, 5);
   for (unsigned i = 0; i < 4; ++i) {
@@ -109,6 +119,7 @@ int main(void) {
   // A different selector with a valid checksum must not reply with boot controls.
   feed((const uint8_t[]){0x2a, 13, 0, 0xc9}, 4);
   uf2_active = true;
+  feed(info, 4);
   feed(query, 4);
   uf2_active = false;
   assert(!output_size && !controls && !delivered);

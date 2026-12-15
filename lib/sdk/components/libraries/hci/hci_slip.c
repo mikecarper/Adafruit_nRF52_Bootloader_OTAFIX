@@ -480,6 +480,11 @@ uint32_t hci_slip_close()
 }
 
 
+bool hci_slip_ready(void)
+{
+    return m_current_state == SLIP_READY;
+}
+
 uint32_t hci_slip_write(const uint8_t * p_buffer, uint32_t length)
 {
     if (p_buffer == NULL)

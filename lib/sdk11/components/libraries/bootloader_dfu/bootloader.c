@@ -40,6 +40,8 @@
 #include "dfu_timeout.h"
 #include "usb/dfu_write_owner.h"
 #include "dfu_entry.h"
+#include "dfu_recovery.h"
+#include "dfu_power.h"
 #include "ota_delta.h"
 #include "ota_layout.h"
 #include "serial_dfu_control.h"
@@ -164,12 +166,72 @@ void bootloader_dfu_request_current(void) {
 static uint8_t m_requested_slot;
 uint8_t bootloader_dfu_requested_slot(void) { return m_requested_slot; }
 bool bootloader_dfu_request_slot(uint8_t slot) {
-  if (slot > 1 || !bootloader_dfu_control_idle() || !ota_slot_available(slot)) return false;
+  if (slot > 1 || dfu_power_low() || !bootloader_dfu_control_idle() || !ota_slot_available(slot)) return false;
   m_requested_slot = slot + 1u;
   bootloader_dfu_leave();
   return true;
 }
 #endif
+
+static bool dfu_target_available(uint8_t target) {
+  if (target == 0) return bootloader_app_is_valid();
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  return target <= 2 && !dfu_power_low() && ota_slot_available(target - 1u);
+#else
+  return false;
+#endif
+}
+
+bool bootloader_dfu_can_start(uint8_t target) {
+  return bootloader_dfu_control_idle() && dfu_target_available(target);
+}
+
+void bootloader_dfu_start_target(uint8_t target) {
+  // The acknowledged target must still pass the full checks at dispatch.
+  if (!target) bootloader_dfu_request_current();
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  else if (target <= 2) bootloader_dfu_request_slot(target - 1u);
+#endif
+}
+
+void bootloader_dfu_info(uint8_t *out) {
+  uint8_t flags = DFU_LEGACY_BLE | DFU_SERIAL;
+#ifdef DUAL_BLE_DFU
+  flags |= DFU_SECURE_BLE;
+#endif
+#if defined(CFG_TUD_MSC) && CFG_TUD_MSC
+  flags |= DFU_UF2;
+#endif
+#ifdef SIGNED_FW
+  flags |= DFU_SIGNED;
+#endif
+  bool const idle = bootloader_dfu_control_idle();
+  uint32_t capacity = 0;
+  if (idle) {
+    for (uint8_t i = 0; i < 3; ++i)
+      if (dfu_target_available(i)) flags |= 1u << i;
+    uint32_t const base = DFU_BANK_0_REGION_START;
+    uint32_t const limit = bootloader_app_write_limit(base);
+#ifdef DUALBANK_FW
+    if (limit > DFU_BANK_1_REGION_START) capacity = limit - DFU_BANK_1_REGION_START;
+    if (capacity > DFU_IMAGE_MAX_SIZE_BANKED) capacity = DFU_IMAGE_MAX_SIZE_BANKED;
+#else
+    if (limit > base) capacity = limit - base;
+#endif
+  }
+#ifdef MOTA_BOOTLOADER_VERSION
+  const uint32_t version = MOTA_BOOTLOADER_VERSION;
+#else
+  const uint32_t version = 0;
+#endif
+  out[0] = 1;
+  out[1] = flags;
+  out[2] = (idle ? DFU_IDLE : 0) | (dfu_boot_loop ? DFU_BOOT_LOOP : 0) |
+           (dfu_power_low() ? DFU_LOW_POWER : 0);
+  out[3] = 0;
+  memcpy(out + 4, &capacity, 4);
+  memcpy(out + 8, &version, 4);
+}
 
 void bootloader_dfu_exit_if_idle(void) {
   if (!bootloader_dfu_control_idle()) return;

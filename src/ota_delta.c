@@ -2,6 +2,7 @@
 // See ota_delta.h for the contract. Compiles for the device (nrfx/SDK) and for a host test harness
 // (OTA_DELTA_HOST_TEST: the test TU provides the otah_* flash/settings/gpregret stubs + crc16).
 #include "ota_delta.h"
+#include "dfu_power.h"
 #include "dfu_entry.h"
 #include "ota_layout.h"
 #include "ota_bl_info.h"
@@ -1265,7 +1266,11 @@ __attribute__((noinline, noclone)) static uint32_t copy_staged_full_image(
       return 0xBB;
     }
     memset(g_cache + n, 0xFF, PAGE - n);
-    if (!flash_page_write_verified(destination + off, (const uint32_t *)g_cache)) {
+    // A sealed COPYING journal can outlive a power cut. After validating
+    // the source again, skip only complete matching pages, including padding.
+    // Never skip a page of overlapping internal bootloader compaction.
+    if (destination == APP_BASE && flash_page_matches(destination + off, (const uint32_t *)g_cache)) continue;
+    if (dfu_power_low() || !flash_page_write_verified(destination + off, (const uint32_t *)g_cache)) {
       return 0xBF;
     }
   }
@@ -2496,6 +2501,7 @@ static bool start_trial_watchdog(void) {
 #endif
 
 bool ota_delta_check_and_apply(void) {
+  if (dfu_power_low()) return false;
 #if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_DUAL_BOOT_ENABLED)
 #if defined(MOTA_ROLLBACK_ENABLED)
   if (*(const volatile char *)rollback_capability != 'M') return false;

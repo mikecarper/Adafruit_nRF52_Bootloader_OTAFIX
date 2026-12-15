@@ -106,7 +106,11 @@ static bool switch_slot(uint32_t medium, uint32_t offset, const uint8_t* src,
     // Simulate a reset after arming, bank invalidation and a partial copy.
     r.phase = MOTA_SLOT_COPYING;
     g_bank0 = BANK_INVALID_APP_V;
+    if (len < PAGE * 2) return false;
     memcpy(FLASH + APP_BASE, src, len / 2);
+    // A retry must not erase the already verified first page.
+    g_fault_write_address = APP_BASE;
+    g_fault_write_attempts = 0;
   }
   uint8_t* external = medium == GPREGRET2_OTA_STAGE_SD ? SD_CARD + offset * 512u : QSPI_FLASH + offset;
   if (fault == 6) external[64] ^= 1; // Different card or flash contents after the power cut.
@@ -122,6 +126,10 @@ static bool switch_slot(uint32_t medium, uint32_t offset, const uint8_t* src,
     external[64] ^= 1; // Reinsert original media and power cycle.
     cold_boot();
     reset = ota_delta_check_and_apply();
+  }
+  if (fault == 3 || fault == 6) {
+    g_fault_write_address = UINT32_MAX;
+    if (g_fault_write_attempts) return false;
   }
   const uint32_t phase = rollback_record_at(page)->phase;
   if (fault && fault != 3 && fault != 6) {

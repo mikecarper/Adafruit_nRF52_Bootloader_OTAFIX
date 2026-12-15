@@ -689,17 +689,47 @@ update; neither a name nor a shared USB VID/PID alone identifies an exact board.
 
 ---
 
-## Read the last Bluetooth update failure
+## Recover a radio in DFU mode
 
 While the radio advertises in DFU mode, open **Advanced options & troubleshooting**
-in a compatible web flasher, expand **Bluetooth update diagnostics**, and choose
+in a compatible web flasher, expand **Bluetooth DFU recovery & diagnostics**, and choose
 **Read diagnostics**. Select the radio's DFU name. On a supported build the
 report includes the reason, transport, last stage, and received and expected
 byte counts when available. Received bytes can include data buffered in RAM.
 Use the normal DFU resume check to determine what can be resumed.
 
-This is one volatile record. It can survive a bootloader retry reset. Power
-loss or a fresh boot can clear it. Reading it leaves the transfer untouched.
+If Bluetooth is unavailable, select the DFU port over USB. Open **Advanced
+options & troubleshooting > Start firmware from USB DFU > Read USB diagnostics**.
+The last error can survive a recovery reset or a handoff from Bluetooth to USB.
+Power loss or a fresh boot can clear it. Reading the report leaves the transfer untouched.
+
+On a compatible idle radio, select **Start current firmware** to leave DFU.
+A saved slot button requests a verified copy from that slot. Keep the radio
+powered until the application returns. The acknowledgement confirms receipt
+of the request. Reconnect to check which firmware started. A missing or
+changed card, an unsaved running image or a failed integrity check can prevent
+a slot change. Bluetooth controls require the OTAFIX Secure DFU service.
+
+### Automatic recovery
+
+- Three consecutive watchdog or CPU lockup resets following an application
+  handoff enter USB recovery with Bluetooth fallback. A pending trial rollback
+  takes priority. This counter uses retained RAM. An application that clears
+  it, a pin reset, a normal software restart or power loss resets the count.
+- After a power cut during a journaled slot copy, leave the original storage
+  in place. The loader rechecks the source, skips matching pages, rewrites
+  incomplete pages and checks the full result. An interrupted trial install
+  restores the verified previous image. An in-place upload held only in RAM
+  needs a new transfer after power loss.
+- On nRF52840, a supply warning at 1.8 V blocks new erases. Connect stable
+  power and restart. This measures the MCU supply. A regulated battery can
+  still run out without warning.
+- On boards with a primary status LED, one short pulse per second means BLE
+  discovery. A slow fade means connected. Rapid pulses track writes, and a
+  steady two flashes per second indicates verification. Groups of two, three
+  or four identify timeout, failed transfer or repeated app resets respectively.
+
+### Recovery protocol
 
 On the Secure DFU control point, enable notifications and write the single
 byte `D0` to read the existing status. Write `D1` for the detailed record.
@@ -708,6 +738,19 @@ transport and stage (one byte each), followed by two little-endian uint32
 counters for received and expected bytes. The codes are in
 [`src/dfu_status.h`](src/dfu_status.h). Older bootloaders may only support
 `D0`. These queries do not select a transfer protocol or extend its timeout.
+
+The 12-byte payload of a successful `D2` reply starts with schema 1,
+feature flags, state flags and a reserved zero. The last eight bytes contain
+the application size limit and packed OTAFIX version as little-endian uint32
+values. See [dfu_recovery.h](src/dfu_recovery.h) for flags. The size is an
+upper bound. Board, storage, signing and image checks still apply.
+`D3 01 TT A5` is a write with response for the installed application (00),
+slot A (01) or slot B (02). A busy receiver refuses the request. A disconnect
+before notification completion cancels the pending action.
+
+USB query `2C 0D 00 C7` and its response use SLIP framing. Response header
+`50 8D 01 22` precedes the D2 and D1 payloads, in that order. The original
+four-byte startup capability probe remains available.
 
 ## Building from source (Docker)
 

@@ -68,6 +68,8 @@
 #include "pstorage.h"
 
 #include "dfu_entry.h"
+#include "dfu_recovery.h"
+#include "dfu_power.h"
 #include "system_reset.h"
 #include "ota_delta.h"   // MeshCore .mota delta-apply (single-slot, in-place)
 
@@ -231,6 +233,22 @@ static void mbr_init_sd(void) {
   APP_ERROR_CHECK(sd_mbr_command(&com));
 }
 
+#ifdef NRF52840_XXAA
+static bool power_warning, power_via_sd;
+
+static void monitor_supply(void) {
+  NRF_POWER->POFCON = POWER_POFCON_POF_Msk | (POWER_POFCON_THRESHOLD_V18 << POWER_POFCON_THRESHOLD_Pos);
+  NRFX_DELAY_US(100);
+  power_via_sd = false;
+}
+
+bool dfu_power_low(void) {
+  // While the SoftDevice owns POWER, consume its event in proc_soc instead.
+  if (!power_via_sd && NRF_POWER->EVENTS_POFWARN) power_warning = true;
+  return power_warning;
+}
+#endif
+
 // Disable the SoftDevice if it is enabled.
 static void disable_softdevice(void) {
   if (!is_sd_existed()) {
@@ -240,6 +258,9 @@ static void disable_softdevice(void) {
   sd_softdevice_is_enabled(&sd_enabled);
   if (sd_enabled == 1) {
     sd_softdevice_disable();
+#ifdef NRF52840_XXAA
+    monitor_supply();
+#endif
   }
 }
 
@@ -257,6 +278,9 @@ static void serial_dfu_retry(uint8_t requested_entry) {
 //--------------------------------------------------------------------+
 //
 //--------------------------------------------------------------------+
+bool dfu_boot_loop;
+static volatile uint32_t app_attempt __attribute__((section(".noinit")));
+
 int main(void) {
   // bootloader_util_app_start() protects MBR and settings with ACL/BPROT;
   // bootloader code and MBR parameters remain writable. Adafruit BLEDfu enters with a
@@ -269,6 +293,15 @@ int main(void) {
     NRF_POWER->GPREGRET = reset_entry;
     otafix_system_reset();
   }
+
+#ifdef NRF52840_XXAA
+  monitor_supply();
+#endif
+  uint32_t const reason = NRF_POWER->RESETREAS;
+  uint32_t const faults = POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk;
+  unsigned const failures = dfu_app_failures(app_attempt, !requested_entry && (reason & faults) && !(reason & ~faults));
+  app_attempt = 0;
+  dfu_boot_loop = failures >= 3;
 
   // Populate Boot Address and MBR Param into MBR if not already
   // MBR_BOOTLOADER_ADDR/MBR_PARAM_PAGE_ADDR are used if available, else UICR registers are used
@@ -289,7 +322,7 @@ int main(void) {
     ble_watchdog_release(0);
     led_state(STATE_WRITING_STARTED);
 
-    if (bootloader_dfu_sd_update_continue() == NRF_SUCCESS &&
+    if (!dfu_power_low() && bootloader_dfu_sd_update_continue() == NRF_SUCCESS &&
         bootloader_dfu_sd_update_finalize() == NRF_SUCCESS) {
       led_state(STATE_WRITING_FINISHED);
       // Boot the replacement with clean peripherals and no stale entry hint.
@@ -306,7 +339,7 @@ int main(void) {
     // Consume before accessing media. A reset cannot replay a stale request.
     NRF_POWER->GPREGRET = 0;
     *dbl_reset_mem = 0;
-    uint8_t selection = copy_needs_recovery ? OTA_SLOT_REJECTED :
+    uint8_t selection = (copy_needs_recovery || dfu_power_low()) ? OTA_SLOT_REJECTED :
         ota_slot_select(requested_entry - DFU_MAGIC_SLOT_A, bootloader_app_is_valid());
     if (selection == OTA_SLOT_CURRENT || (selection == OTA_SLOT_ARMED &&
         ota_delta_check_and_apply() && NRF_POWER->GPREGRET2 == 0xACu)) {
@@ -321,6 +354,9 @@ int main(void) {
 
   // Check all inputs and enter DFU if needed
   // Return when DFU process is complete (or not entered at all)
+#if defined(MOTA_HAS_RESTORE_RECORD)
+  if (dfu_power_low() && ota_rollback_pending()) copy_needs_recovery = true;
+#endif
   check_dfu_mode();
 
   // Check if we must reenter the bootloader after reset, instead of
@@ -403,6 +439,11 @@ int main(void) {
 
     // start application
     PRINTF("Starting app...\r\n");
+#ifdef NRF52840_XXAA
+    NRF_POWER->POFCON = 0;
+    NRF_POWER->EVENTS_POFWARN = 0;
+#endif
+    app_attempt = DFU_APP_ATTEMPT + (dfu_boot_loop ? 0 : failures);
     bootloader_app_start();
   }
 
@@ -564,6 +605,8 @@ static void check_dfu_mode(void) {
 #else
   bool const rollback_first = false;
 #endif
+  // An already armed trial rollback always gets first chance to recover.
+  if (!rollback_first && dfu_boot_loop) dfu_start = true;
   if (!rollback_first && !just_start_app && app_single_tap) {
     dfu_start = 1;
   }
@@ -618,7 +661,7 @@ static void check_dfu_mode(void) {
   // With no application and no explicitly requested transport, briefly offer
   // USB first. If an active host does not enumerate us, fall back to BLE OTA.
   // Double reset overrides the default transport, never an explicit request.
-  const bool reset_probe = double_reset && !explicit_ble && !serial_only_dfu && !uf2_dfu;
+  const bool reset_probe = (double_reset || dfu_boot_loop) && !explicit_ble && !serial_only_dfu && !uf2_dfu;
   if (reset_probe) _ota_dfu = false;
   bool probe_usb = reset_probe || ble_usb || (!valid_app && !_ota_dfu && !serial_only_dfu && !uf2_dfu);
 
@@ -733,6 +776,7 @@ void dfu_poll_usb_hotplug(void) {
   // The cable is retained across link loss. A connected phone still owns
   // the transport until its 60-second reconnect window has elapsed.
   if (!usb_wait_inserted() || !dfu_transport_ble_release_for_usb()) return;
+  board_dfu_keep_error();
   // Start the normal bounded USB probe from a clean reset. Only a configured
   // host keeps USB recovery active. Power alone falls back to BLE.
   disable_softdevice();
@@ -759,6 +803,11 @@ static uint32_t ble_stack_init(void) {
   #else
     APP_ERROR_CHECK(sd_softdevice_enable(&clock_cfg, app_error_fault_handler));
   #endif
+#ifdef NRF52840_XXAA
+  power_via_sd = true;
+  APP_ERROR_CHECK(sd_power_pof_threshold_set(NRF_POWER_THRESHOLD_V18));
+  APP_ERROR_CHECK(sd_power_pof_enable(1));
+#endif
   APP_ERROR_CHECK(sd_nvic_EnableIRQ(SD_EVT_IRQn));
 
   /*------------- Configure BLE params  -------------*/
@@ -954,6 +1003,9 @@ uint32_t proc_soc(void) {
   uint32_t err = sd_evt_get(&soc_evt);
 
   if (NRF_SUCCESS == err) {
+#ifdef NRF52840_XXAA
+    if (soc_evt == NRF_EVT_POWER_FAILURE_WARNING) power_warning = true;
+#endif
     pstorage_sys_event_handler(soc_evt);
 
 #ifdef NRF_USBD

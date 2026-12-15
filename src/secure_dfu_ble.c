@@ -6,6 +6,7 @@
 #include "dfu.h"
 #include "dfu_transport.h"
 #include "dfu_status.h"
+#include "dfu_recovery.h"
 #ifdef SECURE_DFU_BOOTLOADER
 #include "usb/uf2/uf2cfg.h"
 #endif
@@ -28,6 +29,7 @@ static bool              notifications_enabled;
 static bool              connection_blocked;
 static bool              link_used;
 static uint16_t          tx_pending;
+static uint8_t           boot_request; // target + 1 until the last notification drains
 static uint32_t          last_notification_attempt;
 // A client can discover and subscribe to both services. Its first control
 // write selects the receiver, so only that service can operate the flash bank
@@ -36,7 +38,7 @@ static enum { DFU_UNCLAIMED, DFU_LEGACY, DFU_SECURE } owner;
 
 bool secure_dfu_ble_claim_legacy(void) {
   // An unclaimed read-only status response still belongs to FE59.
-  if (owner == DFU_SECURE || (owner == DFU_UNCLAIMED && queue_count)) return false;
+  if (boot_request || owner == DFU_SECURE || (owner == DFU_UNCLAIMED && queue_count)) return false;
   owner = DFU_LEGACY;
   dfu_current.transport = DFU_DIAG_LEGACY;
   notifications_enabled = true; // Legacy CCCD checked before claiming.
@@ -168,6 +170,7 @@ bool secure_dfu_ble_waiting_for_receipt(void) {
 }
 
 static void clear_receipts(void) {
+  boot_request = 0;
   queue_head = queue_count = 0;
   final_response_sent      = false;
   notifications_enabled    = false;
@@ -292,7 +295,11 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       if (event->evt.gatts_evt.params.hvn_tx_complete.count <= tx_pending) {
         tx_pending -= event->evt.gatts_evt.params.hvn_tx_complete.count;
       }
-      if (final_response_sent && queue_count == 0 && tx_pending == 0) {
+      if (boot_request && !queue_count && !tx_pending) {
+        uint8_t target = boot_request - 1u;
+        boot_request = 0;
+        bootloader_dfu_start_target(target);
+      } else if (final_response_sent && queue_count == 0 && tx_pending == 0) {
         final_response_sent = false;
         final_receipt_pending = false;
         APP_ERROR_CHECK(dfu_transport_ble_close());
@@ -301,7 +308,7 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       }
       break;
     case BLE_GATTS_EVT_WRITE: {
-      if (owner == DFU_LEGACY || connection_blocked || service->conn_handle == BLE_CONN_HANDLE_INVALID) {
+      if (boot_request || owner == DFU_LEGACY || connection_blocked || service->conn_handle == BLE_CONN_HANDLE_INVALID) {
         break;
       }
       const ble_gatts_evt_write_t *w = &event->evt.gatts_evt.params.write;
@@ -351,14 +358,24 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
           out[6] = MOTA_NRF52_BL_SIZE >> 8;
 #endif
         lengths[slot] = sizeof(status);
-      } else if (control && w->len == 1 && w->data[0] == 0xd1) {
-        // Always fits the minimum MTU. Both counters are little-endian u32.
-        const uint8_t detail[] = {0x60, 0xd1, 1, 1, board_dfu_last_error(),
-                                  dfu_previous.transport, dfu_previous.phase};
-        memcpy(out, detail, sizeof(detail));
-        memcpy(out + 7, &dfu_previous.received, 4);
-        memcpy(out + 11, &dfu_previous.total, 4);
-        lengths[slot] = 15;
+      } else if (control && w->data[0] >= 0xd1 && w->data[0] <= 0xd3) {
+        out[0] = 0x60;
+        out[1] = w->data[0];
+        out[2] = 3; // invalid parameters
+        lengths[slot] = 3;
+        if (out[1] != 0xd3 && w->len == 1) {
+          out[2] = 1;
+          if (out[1] == 0xd1) dfu_diagnostic_payload(out + 3);
+          else bootloader_dfu_info(out + 3);
+          lengths[slot] = 15;
+        } else if (out[1] == 0xd3 && w->len == 4 && w->op == BLE_GATTS_OP_WRITE_REQ &&
+                   w->data[1] == 1 && w->data[2] <= 2 && w->data[3] == 0xa5) {
+          out[2] = 8; // operation not permitted
+          if (owner == DFU_UNCLAIMED && !queue_count && bootloader_dfu_can_start(w->data[2])) {
+            boot_request = w->data[2] + 1u;
+            out[2] = 1;
+          }
+        }
       } else {
         link_used = true;
         owner = DFU_SECURE;

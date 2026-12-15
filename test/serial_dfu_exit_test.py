@@ -31,6 +31,13 @@ class SerialDfuExitTests(unittest.TestCase):
 #include "dfu_timeout.h"
 #include "serial_dfu_control.h"
 #define DUAL_BLE_DFU 1
+#include "dfu_recovery.h"
+#define MOTA_BOOTLOADER_VERSION 0x02041001u
+#define DFU_BANK_0_REGION_START 0x26000u
+static uint32_t bootloader_app_write_limit(uint32_t base) { return base + 655360; }
+bool dfu_boot_loop;
+static bool low;
+static bool dfu_power_low(void) { return low; }
 #define NRF_USBD 1
 #define CFG_TUD_MSC 1
 enum { NRF_SUCCESS, NRF_ERROR_INVALID_PARAM, NRF_ERROR_NO_MEM,
@@ -121,6 +128,9 @@ static uint32_t hci_transport_evt_handler_reg(void (*callback)(hci_transport_evt
         harness += function(boot, "void bootloader_dfu_request_current(void)")
         harness += "\nstatic uint8_t m_requested_slot;\n"
         harness += function(boot, "bool bootloader_dfu_request_slot(uint8_t slot)")
+        for signature in ("static bool dfu_target_available(", "bool bootloader_dfu_can_start(",
+                          "void bootloader_dfu_start_target(", "void bootloader_dfu_info("):
+            harness += function(boot, signature)
         harness += r'''
 static void reset(void) {
   validation_result = activation_result = NRF_ERROR_INVALID_STATE;
@@ -227,6 +237,27 @@ int main(void) {
       assert(exits == (state == 0) && consumed == 1 && !app_checks && !mutations);
     }
   }
+  reset(); foreground = true;
+  uint8_t info[12];
+  bootloader_dfu_info(info);
+  assert(info[0] == 1 && info[1] == 127 && info[2] == DFU_IDLE && info[3] == 0);
+  assert(uint32_decode(info + 4) == 655360 && uint32_decode(info + 8) == MOTA_BOOTLOADER_VERSION);
+  assert(bootloader_dfu_can_start(0) && bootloader_dfu_can_start(1) && bootloader_dfu_can_start(2));
+  assert(!bootloader_dfu_can_start(3));
+  low = dfu_boot_loop = true;
+  bootloader_dfu_info(info);
+  assert(info[1] == 121 && info[2] == 7);
+  assert(bootloader_dfu_can_start(0) && !bootloader_dfu_can_start(1));
+  bootloader_dfu_start_target(2);
+  low = false; valid_app = false;
+  assert(!bootloader_dfu_can_start(0));
+  bootloader_dfu_start_target(0);
+  secure_session = true;
+  bootloader_dfu_info(info);
+  assert(info[1] == 120 && info[2] == DFU_BOOT_LOOP && !uint32_decode(info + 4));
+  bootloader_dfu_start_target(1);
+  assert(!exits && !m_requested_slot && !mutations);
+  foreground = false;
   reset();slot_command[15]='C'; receive(slot_command,16); receive(slot_command,1);
   assert(!scheduled_count && consumed==2 && !slot_checked);
   return 0;

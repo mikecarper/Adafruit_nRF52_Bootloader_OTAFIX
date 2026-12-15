@@ -10,6 +10,7 @@
 #define SERIAL_DFU_EXIT_PAYLOAD "\x06\x00\x00\x00" "OTAFIX-EXIT1"
 
 // Unsequenced HCI type 13. A capability query never enters the DFU command queue.
+#define SERIAL_DFU_INFO_QUERY "\x2c\x0d\x00\xc7"
 #define SERIAL_DFU_CAPABILITY_QUERY "\x2b\x0d\x00\xc8"
 enum {
   SERIAL_DFU_CAN_BOOT_CURRENT = 1u,

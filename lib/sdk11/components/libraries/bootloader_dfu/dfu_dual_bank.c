@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 #include "dfu.h"
+#include "dfu_power.h"
 #include "dfu_signature.h"
 #include <dfu_types.h>
 #include "dfu_bank_internal.h"
@@ -325,6 +326,7 @@ uint32_t dfu_start_pkt_handle(dfu_update_packet_t * p_packet)
         return NRF_ERROR_INVALID_STATE;
     }
 
+    if (dfu_power_low()) return NRF_ERROR_FORBIDDEN;
     m_start_packet = *(p_packet->params.start_packet);
 
     err_code = dfu_start_packet_validate(&m_start_packet, &m_image_size);

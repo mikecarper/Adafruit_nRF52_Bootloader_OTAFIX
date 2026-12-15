@@ -136,6 +136,7 @@ uint32_t hci_slip_close(void);
  * @retval NRF_ERROR_INVALID_ADDR   If a NULL pointer is provided.
  * @retval NRF_ERROR_INVALID_STATE  Operation failure. Module is not open.
  */
+bool hci_slip_ready(void);
 uint32_t hci_slip_write(const uint8_t * p_buffer, uint32_t length);
 
 /**@brief Function for registering a receive buffer. The receive buffer will be used for storage of

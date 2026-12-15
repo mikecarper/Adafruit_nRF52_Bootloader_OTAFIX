@@ -102,6 +102,34 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(response[:3], bytes((0x60, data[0], status)))
         return response[3:]
 
+    def test_recovery_query_and_acknowledged_boot_only_while_idle(self):
+        self.assertEqual(self.control(b'\xd2'), bytes((1, 21, 1)) + bytes(9))
+        for bad in (b'\xd2\x00', b'\xd3', b'\xd3\x01\x03\xa5', b'\xd3\x01\x00\x00'):
+            self.control(bad, 3)
+        self.control(b'\xd3\x01\x01\xa5', 8)
+        self.control(b'\xd3\x01\x02\xa5', deliver=False)
+        self.assertEqual(self.lib.test_ble_target(), 0)
+        self.assertEqual(self.write(2, b'\x06\x01'), b'')
+        self.lib.test_ble_tx_complete(1)
+        self.assertEqual(self.lib.test_ble_target(), 3)
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+
+    def test_lost_boot_receipt_and_partial_upload_do_not_boot(self):
+        self.control(b'\xd3\x01\x00\xa5', deliver=False)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.control(b'\xd2')
+        self.begin()
+        self.control(b'\xd3\x01\x00\xa5', 8)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.control(b'\xd3\x01\x00\xa5', 8)
+        self.assertEqual(self.lib.test_ble_target(), 0)
+
+    def test_idle_current_app(self):
+        self.control(b'\xd3\x01\x00\xa5')
+        self.assertEqual(self.lib.test_ble_target(), 1)
+
     def select(self, kind):
         return struct.unpack('<III', self.control(bytes((6, kind))))
 

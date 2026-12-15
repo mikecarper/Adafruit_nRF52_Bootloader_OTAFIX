@@ -23,6 +23,7 @@
  */
 
 #include "boards.h"
+#include "dfu_recovery.h"
 #ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
 #endif
@@ -136,6 +137,10 @@ void board_dfu_retry(dfu_ui_state_t reason) {
   if (ui_state < DFU_UI_TIMEOUT || ui_state > DFU_UI_STALLED) dfu_previous = dfu_current;
 #endif
   retry_hint = DFU_RETRY_TAG + (ui_state >= DFU_UI_TIMEOUT && ui_state <= DFU_UI_STALLED ? ui_state : reason);
+}
+
+void board_dfu_keep_error(void) {
+  if (last_error) retry_hint = DFU_RETRY_TAG + last_error;
 }
 
 static void consume_retry_hint(void) {
@@ -880,6 +885,12 @@ void led_tick(void) {
     const unsigned phase = (millis / 128) % 16;
     const unsigned pulses = state == DFU_UI_TIMEOUT || state == DFU_UI_STALLED ? 2 : 3;
     duty_cycle = phase < pulses * 2 && phase % 2 == 0 ? 0xff : 0;
+  } else if (state == DFU_UI_VERIFY) {
+    // Verification takes priority over the last queued write pulse.
+    duty_cycle = (millis & 256u) ? 0 : 0xff;
+  } else if (state == DFU_UI_IDLE && dfu_boot_loop) {
+    unsigned const phase = (millis / 128u) % 16u;
+    duty_cycle = phase < 8 && !(phase & 1u) ? 0xff : 0;
   } else if (write_pulse_ticks) {
     // Full brightness for 60 ms, then a dark gap even on continuous writes.
     duty_cycle = write_pulse_ticks > 60 ? 0xff : 0;

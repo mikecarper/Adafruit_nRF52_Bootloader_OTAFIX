@@ -97,7 +97,8 @@ harness = r"""
 enum { STATE_WRITING_STARTED, STATE_WRITING_FINISHED };
 static struct { uint32_t GPREGRET; } power;
 #define NRF_POWER (&power)
-static bool pending, copy_needs_recovery, already_done;
+static bool pending, copy_needs_recovery, already_done, low;
+static bool dfu_power_low(void) { return low; }
 static unsigned fail_step, calls, finalizations, resets, led;
 static bool bootloader_dfu_sd_in_progress(void) { return pending; }
 static void ble_watchdog_release(uint32_t entry) { assert(pending && !calls && entry == 0); }
@@ -132,7 +133,10 @@ harness += r"""
 int main(void) {
     try_pending_copy();
     assert(!calls && !resets && !copy_needs_recovery);
-    pending = true;
+    pending = low = true;
+    try_pending_copy();
+    assert(copy_needs_recovery && !calls && !resets && !finalizations);
+    low = false;
     for (fail_step = 1; fail_step <= 5; ++fail_step) {
         calls = finalizations = 0;
         copy_needs_recovery = false;

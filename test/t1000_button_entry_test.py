@@ -40,7 +40,8 @@ static uint8_t superblocks[256];
 #define NRF_GPIO_PIN_PULLUP 3
 #define NRF_GPIO_PIN_PULLDOWN 1
 #include BOARD_HEADER
-#include "dfu_status.h"
+#include "dfu_recovery.h"
+bool dfu_boot_loop;
 static bool bootloader_dfu_app_update_complete(void) { return false; }
 void board_dfu_status(dfu_ui_state_t state) { (void)state; }
 #include "dfu_entry.h"
@@ -151,7 +152,15 @@ int main(int argc, char **argv) {
   // Only for the report below. The real RAK3401 entry path has no GPIO button.
   const unsigned BUTTON_DFU = 0, BUTTON_PULL = 0;
 #endif
-  if (argc != 17) return 2;
+  if (argc != 18) return 2;
+  unsigned faults = atoi(argv[17]);
+  uint32_t cookie = 0;
+  for (unsigned n = 0; n <= faults; ++n) {
+    unsigned failures = dfu_app_failures(cookie, true);
+    dfu_boot_loop = failures >= 3;
+    cookie = DFU_APP_ATTEMPT + failures;
+  }
+  if (dfu_app_failures(cookie, false) || dfu_app_failures(0xffffffff, true)) return 3;
   fail_start = atoi(argv[16]);
   if (atoi(argv[15])) power.USBREGSTATUS = POWER_USBREGSTATUS_VBUSDETECT_Msk;
   copy_needs_recovery = atoi(argv[13]);
@@ -209,14 +218,14 @@ int main(int argc, char **argv) {
                   single_tap=False, double_reset=False, second_held=False,
                   board="t1000_e", repress=False, valid_app=True, rollback=False,
                   pin_reset=False, locked=False, failed_copy=False, restart=False, vbus=True,
-                  fail_start=0):
+                  fail_start=0, faults=0):
         output = subprocess.check_output([str(self.binaries[board]), str(held_ms), str(magic),
                                           str(int(host)), str(int(release)),
                                           str(int(single_tap)), str(int(double_reset)),
                                           str(int(second_held)), str(int(repress)),
                                           str(int(valid_app)), str(int(rollback)),
                                           str(int(pin_reset)), str(int(locked)), str(int(failed_copy)),
-                                          str(int(restart)), str(int(vbus)), str(fail_start)])
+                                          str(int(restart)), str(int(vbus)), str(fail_start), str(faults)])
         return json.loads(output)
 
     def test_failed_copy_enters_recovery_even_with_valid_old_vectors_or_skip_hint(self):
@@ -227,6 +236,14 @@ int main(int argc, char **argv) {
                                            rollback=True, failed_copy=True)
                     self.assertGreater(state["dfu_calls"], 0)
                     self.assertTrue(state["ota"])
+
+    def test_three_failed_app_starts_offer_recovery_after_rollback_priority(self):
+        for board in ("t1000_e", "pca10056", "meshtracker_x1", "rak_recovery"):
+            for faults in (1, 2):
+                self.assertEqual(self.run_entry(board=board, faults=faults)["dfu_calls"], 0)
+            self.assertEqual(self.run_entry(board=board, faults=3, host=False)["ota"], 1)
+            self.assertEqual(self.run_entry(board=board, faults=3)["usb_calls"], 1)
+        self.assertEqual(self.run_entry(board="rak_recovery", faults=3, rollback=True)["dfu_calls"], 0)
 
     def test_electrical_contract_and_idle_boot(self):
         state = self.run_entry()

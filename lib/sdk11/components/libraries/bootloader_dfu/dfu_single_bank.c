@@ -12,6 +12,7 @@
 
 #include <stddef.h>
 #include "dfu.h"
+#include "dfu_power.h"
 #include "dfu_signature.h"
 #include <dfu_types.h>
 #include "dfu_bank_internal.h"
@@ -317,6 +318,7 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
         return NRF_ERROR_INVALID_STATE;
     }
 
+    if (dfu_power_low()) return NRF_ERROR_FORBIDDEN;
     m_start_packet = *start;
 
     err_code = dfu_start_packet_validate(&m_start_packet, &m_image_size);
@@ -482,6 +484,8 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
                     m_dfu_state = DFU_STATE_INIT_ERROR;
                     return NRF_ERROR_INVALID_DATA;
                 }
+                // The rail may have dropped while the first page was buffered.
+                if (dfu_power_low()) return NRF_ERROR_FORBIDDEN;
                 m_functions.prepare(m_image_size);
                 uint32_t started = board_millis();
                 while (m_dfu_state == DFU_STATE_PREPARING)

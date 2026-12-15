@@ -39,6 +39,8 @@ typedef struct {
 static uint8_t *dfu_page_erased;
 static uint32_t dfu_image_page_count, dfu_base_address;
 static unsigned erases, stores, callbacks;
+static bool low_power;
+bool dfu_power_low(void) { return low_power; }
 static unsigned invalidations;
 static uint32_t last_packet;
 static uint8_t *last_data;
@@ -149,6 +151,9 @@ static void check_first_page(bool use_ble, bool invalid_vectors) {
     dfu_register_callback(callback);
     dfu_start_packet_t app = {.dfu_update_mode = DFU_UPDATE_APP, .app_image_size = sizeof(image)};
     dfu_update_packet_t start = {.packet_type = START_PACKET, .params.start_packet = &app};
+    low_power = true;
+    assert(dfu_start_pkt_handle(&start) == NRF_ERROR_FORBIDDEN && !erases && !stores);
+    low_power = false;
     assert(dfu_start_pkt_handle(&start) == NRF_SUCCESS);
     const uint8_t init[] = {@LARGE_INIT@};
     assert(dfu_init_bytes_handle(init, sizeof(init)) == NRF_SUCCESS);

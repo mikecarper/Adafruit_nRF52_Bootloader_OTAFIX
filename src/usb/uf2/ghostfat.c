@@ -51,6 +51,7 @@
 #include <stdio.h>
 
 #include "bootloader.h"
+#include "dfu_power.h"
 #include "bootloader_settings.h"
 
 //--------------------------------------------------------------------+
@@ -554,6 +555,10 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
     return -1;
   }
 
+  if (dfu_power_low()) {
+    state->aborted = true;
+    return -1;
+  }
   uint8_t update_kind;
   switch (block->familyID) {
     case CFG_UF2_BOARD_APP_ID:

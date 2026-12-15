@@ -45,6 +45,7 @@
 #include "hci_mem_pool.h"
 static const uint8_t *m_rx_pending;
 #include "serial_dfu_control.h"
+#include "dfu_recovery.h"
 #include "app_timer.h"
 #include "app_error.h"
 #include <stdio.h>
@@ -559,6 +560,16 @@ void slip_event_handle(hci_slip_evt_t event)
                     {
                         const uint8_t *reply = bootloader_dfu_capability_reply();
                         if (reply != NULL) UNUSED_VARIABLE(hci_slip_write(reply, PKT_HDR_SIZE));
+                    }
+                    else if (event.packet_length == PKT_HDR_SIZE &&
+                             memcmp(event.packet, SERIAL_DFU_INFO_QUERY, PKT_HDR_SIZE) == 0 &&
+                             hci_slip_ready() && bootloader_dfu_capability_reply() != NULL)
+                    {
+                        // Keep the snapshot stable until SLIP has sent the last byte.
+                        static uint8_t info[28] = {0x50, 0x8d, 1, 0x22};
+                        bootloader_dfu_info(info + 4);
+                        dfu_diagnostic_payload(info + 16);
+                        UNUSED_VARIABLE(hci_slip_write(info, sizeof(info)));
                     }
                     // RX packet dropped: reset memory buffer to slip in order to avoid RX buffer
                     // overflow.

@@ -13,7 +13,18 @@
 #undef SD_FWID_GET
 #define SD_FWID_GET(base) 0xB6u
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + TEST_BLE_FLASH_BYTES; }
+#define DUAL_BLE_DFU 1
 #include "../src/secure_dfu_ble.c"
+static unsigned target_started;
+unsigned test_ble_target(void) { return target_started; }
+bool bootloader_dfu_can_start(uint8_t target) { return target != 1 && !secure_dfu_ble_has_session(); }
+void bootloader_dfu_start_target(uint8_t target) { target_started = target + 1u; }
+void bootloader_dfu_info(uint8_t *out) {
+  memset(out, 0, 12);
+  out[0] = 1;
+  out[1] = DFU_CURRENT | DFU_SLOT_B | DFU_SECURE_BLE;
+  out[2] = DFU_IDLE;
+}
 dfu_diagnostic_t dfu_current, dfu_previous;
 static uint8_t diagnostic;
 static bool staging_room;
@@ -222,6 +233,7 @@ static void dispatch(ble_evt_t *event) {
   }
 }
 void test_ble_reset(void) {
+  target_started = 0;
   accepted_packets = 0;
   diagnostic = DFU_UI_IDLE;
   dfu_current = dfu_previous = (dfu_diagnostic_t){0};

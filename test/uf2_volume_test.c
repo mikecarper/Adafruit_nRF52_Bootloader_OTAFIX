@@ -28,6 +28,8 @@ static bool serial_active, fault_on_program;
 static unsigned progress_calls, progress_written, progress_total;
 
 #include "dfu_status.h"
+static bool low_power;
+bool dfu_power_low(void) { return low_power; }
 static dfu_ui_state_t phase;
 void board_dfu_status(dfu_ui_state_t state) { phase = state; }
 void board_dfu_progress(uint32_t written, uint32_t total) {
@@ -256,6 +258,11 @@ static void test_volume(void) {
     .numBlocks = 1, .familyID = CFG_UF2_BOARD_APP_ID
   };
   memcpy(app.data, vectors, sizeof(vectors));
+  low_power = true;
+  assert(write_block(free_lba, (uint8_t *)&app, &state) == -1);
+  assert(state.aborted && !erases && !invalidations && !programs);
+  state = (WriteState){0};
+  low_power = false;
   UF2_Block oversized = app;
   oversized.numBlocks = (MOTA_NRF52_EXTRAFS_START - DFU_BANK_0_REGION_START) / 256u + 1;
   assert(write_block(free_lba, (uint8_t *)&oversized, &state) == -1);

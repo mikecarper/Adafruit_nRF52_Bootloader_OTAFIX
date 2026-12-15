@@ -49,7 +49,7 @@ class BleRecoveryTest(unittest.TestCase):
 enum { STATE_USB_MOUNTED, STATE_BOOTLOADER_STARTED, STATE_USB_UNMOUNTED, STATE_WRITING_STARTED,
        STATE_WRITING_FINISHED, STATE_BLE_CONNECTED, STATE_BLE_DISCONNECTED };
 static uint32_t primary_cycle_length = 300, _systick_count, rgb_color, retry_hint;
-static bool temp_color_active, partial;
+static bool temp_color_active, partial, dfu_boot_loop;
 static uint8_t write_pulse_ticks;
 static unsigned duty;
 static dfu_ui_state_t ui_state, last_error;
@@ -59,7 +59,7 @@ static bool secure_dfu_ble_link_used(void) { return link_used; }
 static bool secure_dfu_ble_has_session(void) { return partial; }
 static void led_pwm_duty_cycle(unsigned led, unsigned value) { assert(!led); duty = value; }
 '''
-        for signature in ("void board_dfu_status(", "void board_dfu_retry(", "static void consume_retry_hint(",
+        for signature in ("void board_dfu_status(", "void board_dfu_retry(", "void board_dfu_keep_error(", "static void consume_retry_hint(",
                           "void led_state(", "void led_tick("):
             harness += function(board, signature) + "\n"
         harness += r'''
@@ -75,6 +75,14 @@ static unsigned pulses(void) {
 int main(void) {
   led_state(STATE_BLE_DISCONNECTED);
   assert(pulses() == 2); // One per second
+  dfu_boot_loop = true;
+  assert(pulses() == 4);
+  dfu_boot_loop = false;
+  write_pulse_ticks = 120;
+  board_dfu_status(DFU_UI_VERIFY);
+  assert(pulses() == 4);
+  _systick_count = 192; led_tick(); assert(duty == 255);
+  write_pulse_ticks = 0;
   led_state(STATE_BLE_CONNECTED);
   _systick_count = 1500; led_tick(); assert(duty == 0x4f);
   led_state(STATE_BLE_DISCONNECTED);
@@ -105,6 +113,10 @@ int main(void) {
   }
   link_used = false;
   led_state(STATE_BLE_DISCONNECTED);
+  assert(last_error == DFU_UI_STALLED && dfu_previous.received == 228123);
+  board_dfu_keep_error();
+  ui_state = last_error = DFU_UI_IDLE;
+  consume_retry_hint();
   assert(last_error == DFU_UI_STALLED && dfu_previous.received == 228123);
   board_dfu_status(DFU_UI_SAVED);
   led_tick(); assert(duty == 255);
@@ -200,6 +212,8 @@ static unsigned sd_ble_gap_adv_stop(unsigned handle) {
 static bool usb_wait_inserted(void) {
   return inserted;
 }
+static unsigned kept;
+static void board_dfu_keep_error(void) { ++kept; }
 static void disable_softdevice(void) { ++disables; }
 static void otafix_system_reset(void) { ++resets; }
 '''
@@ -222,7 +236,7 @@ int main(void) {
   assert(!resets && stops == 1 && !disables); // Pending CONNECTED in stack.
   inserted = true; stack_connected = false;
   dfu_poll_usb_hotplug();
-  assert(resets == 1 && stops == 2 && disables == 1);
+  assert(resets == 1 && stops == 2 && disables == 1 && kept == 1);
   assert(power.GPREGRET == (DFU_MAGIC_OTA_USB | DFU_MAGIC_OTA_WDT));
   power.GPREGRET = 0xff; // A non-BLE marker with bit 2 set does not own the watchdog.
   dfu_poll_usb_hotplug();
