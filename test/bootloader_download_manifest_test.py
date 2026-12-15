@@ -71,7 +71,12 @@ class DownloadManifestTests(unittest.TestCase):
                 self.assertEqual(profile["meshcoreHardware"], [key])
                 self.assertTrue(profile["files"]["uf2"]["name"].startswith(f"update-{board}_bootloader-"))
                 self.assertTrue(profile["files"]["zip"]["name"].endswith(f"_s140_{sd}.zip"))
-        self.assertNotIn("heltec meshpocket v2", products)
+        self.assertNotIn("files", products["heltec meshpocket v2"])
+        for name in ("Heltec MeshPocket V2", "heltec_meshpocket_v2"):
+            result = lookup_product(self.mapping, name)
+            self.assertEqual(result["id"], "heltec_mesh_pocket_v2")
+            self.assertEqual(result["status"], "source-pending")
+            self.assertNotIn("files", result)
 
     def test_case_insensitive_duplicate_retail_names_are_rejected(self):
         self.mapping["profiles"][0]["productNames"] = ["LILYGO T-ECHO PLUS"]
@@ -116,7 +121,7 @@ class DownloadManifestTests(unittest.TestCase):
             self.assertTrue(result["reason"])
             self.assertNotIn("files", result)
         self.assertEqual(lookup_product(self.mapping, "Heltec_tower_v2")["status"], "retired")
-        for name in ("RAK", "Heltec MeshPocket V2", "R1 Neo Plus"):
+        for name in ("RAK", "R1 Neo Plus"):
             self.assertIsNone(lookup_product(self.mapping, name))
 
     def test_cross_section_names_and_historical_ids_cannot_be_shadowed(self):
@@ -160,7 +165,7 @@ class DownloadManifestTests(unittest.TestCase):
         self.assertTrue(wio["files"]["zip"]["name"].endswith("_s140_7.3.0.zip"))
         self.assertEqual("heltec_mesh_tower_v2_sdcard", aliases["Heltec_tower_v2_sdcard"])
         gaps = {h: p for p in manifest["unavailableProfiles"] for h in p["meshcoreHardware"]}
-        self.assertEqual(16, len(gaps))
+        self.assertEqual(17, len(gaps))
         self.assertEqual("meshtracker_x1", aliases["MeshTracker_X1"])
         self.assertEqual("internal", next(p for p in manifest["profiles"]
                                          if p["id"] == "meshtracker_x1")["storage"])
@@ -169,7 +174,7 @@ class DownloadManifestTests(unittest.TestCase):
         self.assertTrue(x1["files"]["zip"]["name"].endswith("_s140_7.3.0.zip"))
         self.assertTrue(x1["files"]["hex"]["name"].endswith("_s140_7.3.0.hex"))
         for h in ("wio_wm1110", "GAT562_Mesh_Watch13", "ThinkNode_M8", "LilyGo_T-Echo_Card",
-                  "Heltec_tower_v2", "heltec_rc52",
+                  "Heltec_tower_v2", "heltec_meshpocket_v2", "heltec_rc52",
                   "heltec_rc52_without_display", "ThinkNode_M4"):
             self.assertNotIn(h, aliases)
             self.assertTrue(gaps[h]["reason"])

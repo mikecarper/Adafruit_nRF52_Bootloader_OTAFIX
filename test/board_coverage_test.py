@@ -21,7 +21,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_all_hardware_is_honestly_classified(self):
         self.assertEqual({"releasedProfiles": 23, "releasedHardware": 41,
-                          "pendingProfiles": 10, "pendingHardware": 14,
+                          "pendingProfiles": 11, "pendingHardware": 15,
                           "blockedProfiles": 1, "blockedHardware": 1,
                           "retiredProfiles": 1, "retiredHardware": 1},
                          validate_coverage(self.mapping))

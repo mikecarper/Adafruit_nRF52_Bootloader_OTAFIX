@@ -41,6 +41,12 @@ qualification. See the [release notes](docs/release-2.4.16.md) for test coverage
 | xiao_nrf52840_ble | Seeed XIAO nRF52840 BLE and Sense | 0x2886:0x0044 | https://www.seeedstudio.com/ |
 | xiao_nrf52840_ble_sense | Seeed XIAO Sense (historical identity, use the shared BLE download) | 0x2886:0x0045 | https://www.seeedstudio.com/ |
 
+**Heltec MeshPocket V2** has a separate hardware-untested preview
+(`heltec_mesh_pocket_v2`, BLE name `MESH_PKT_V2_OTA`). Use the V2 files only.
+The two revisions share USB IDs. On V2, P0.13 is I2C data and P0.20 selects
+the USB data path. The preview uses S140 6.1.1 and internal staging.
+See [Heltec's V2 pin map](https://github.com/HelTecAutomation/Heltec_nRF52/tree/b69d5fb6cc497555047467a36e7a256aa1b6bd56/variants/HT-mesh-pocket-v2).
+
 See [combined MeshTower migration and qualification](docs/meshtower-dual-storage.md)
 before changing a Tower's storage profile. The historical internal-only target
 is source-only; current downloads use the combined SD-primary profile. Its

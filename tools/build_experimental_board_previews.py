@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOT_BASE, BOOT_SIZE = 0xF4000, 0xA000
 # ID and name are jointly checked: several real boards share a USB VID/PID.
 PROFILES = {
+    "heltec_mesh_pocket_v2": (0x239A0071, "MESH_PKT_V2_OTA", 0xB6, 0x26000, "6.1.1"),
     "heltec_mesh_solar": (0x239A0071, "SOLARINT_DFU", 0xB6, 0x26000, "6.1.1"),
     "lilygo_techo_card": (0x239A00DA, "LTECARD_DFU", 0xB6, 0x26000, "6.1.1"),
     "lilygo_t_impulse_plus": (0x239A00DA, "LTIMP_DFU", 0xB6, 0x26000, "6.1.1"),
@@ -59,7 +60,7 @@ def verify_board(board: str, tag: str, version: int, build: Path, output: Path) 
     if not (0x20000000 <= sp <= 0x20040000 and sp % 8 == 0 and reset & 1
             and start <= (reset & ~1) < start + size):
         raise ValueError(f"{board}: invalid bootloader vectors")
-    expected_storage = 0x0A if board in ("heltec_mesh_solar", "meshtracker_x1") else 0x0E
+    expected_storage = 0x0A if board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar", "meshtracker_x1") else 0x0E
     markers = [offset for offset in range(0, len(raw) - 15, 4)
                if raw[offset:offset + 8] == b"MOTABLDR"]
     if len(markers) != 1:
@@ -120,7 +121,7 @@ def main() -> int:
     for board in sorted(set(args.board or PROFILES)):
         build, published = output / "build" / board, output / "images" / board
         command = ["make", f"-j{args.jobs}", f"BOARD={board}", f"BUILD={build}", f"BIN={published}"]
-        if board == "heltec_mesh_solar":
+        if board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar"):
             command += ["MOTA_BOOTLOADER_TEST_BUILD=1", "OTAFIX_EXPERIMENTAL_PORT_PREVIEW=1"]
         subprocess.run(command + ["all", "copy-artifact"], cwd=ROOT, env=env, check=True)
         profiles[board] = verify_board(board, tag, version, build, published)
