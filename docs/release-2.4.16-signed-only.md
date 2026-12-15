@@ -20,3 +20,17 @@ for key storage and LoRa key replacement.
 
 For changes since 2.4.15 and the comparison with oltaco's release,
 see the [standard release notes](release-2.4.16.md).
+
+## Command line
+
+Download `otafix_bootloader.py` from the signed-only release. To prepare a
+T1000-E update with an existing signing key, run the following commands in
+the download folder. Use `--list` to find the profile for another board.
+
+```sh
+python3 otafix_bootloader.py --tag v0.11.0-OTAFIX2.4.16 --board t1000_e --signed-only --key owner.pem
+python3 otafix_bootloader.py --sign-application application.zip --key owner.pem
+```
+
+To derive the same key in the field, use `--password` in place of
+`--key owner.pem` in both commands. Enter the same password when prompted.
