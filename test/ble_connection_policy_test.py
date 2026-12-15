@@ -2,6 +2,7 @@
 """Guard BLE DFU latency without reviving fatal optional-procedure races."""
 
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,6 +15,16 @@ def require(condition: bool, message: str) -> None:
 
 
 source = SOURCE.read_text(encoding="utf-8")
+
+# The GAP interval and reserved event length are both in 1.25 ms units.
+# A full-interval event can leave S140 with no room to service flash.
+main = (ROOT / "src/main.c").read_text(encoding="utf-8")
+event_units = int(re.search(r"#define\s+BLEGAP_EVENT_LENGTH\s+(\d+)", main)[1])
+interval_ms = int(re.search(r"#define\s+MIN_CONN_INTERVAL\s+.*MSEC_TO_UNITS\((\d+), UNIT_1_25_MS", source)[1])
+require(interval_ms == 15 and 0 < event_units * 1.25 <= interval_ms / 2,
+        "leave at least half of a requested 15 ms interval for storage")
+require("gap_conn_cfg.event_length = BLEGAP_EVENT_LENGTH;" in main,
+        "apply the tested radio event budget to the live GAP configuration")
 
 local_start = source.index("static void set_local_connection_latency")
 slave_start = source.index("static void set_slave_latency_disabled", local_start)
@@ -42,10 +53,8 @@ require(
     "leaving DATA must restore both latency options and phase state",
 )
 require(
-    "set_slave_latency_disabled(false);" in flash
-    and "set_local_connection_latency(50);" in flash
-    and "m_ble_data_policy_active = false;" in flash,
-    "START erasure must restore slave latency before applying flash priority",
+    "restore_ble_connection_policy();" in flash and "set_local_connection_latency(50)" not in source,
+    "flash must not suppress connection events while waiting for storage",
 )
 
 option_helpers = source[local_start:fast_start]
@@ -177,7 +186,7 @@ require(
 )
 
 print(
-    "BLE connection policy OK: the central initiates optional procedures; "
+    "BLE connection policy OK: one optional interval request on slow links during DATA; "
     "DATA latency is local, fail-open, restored on every exit, and "
     "reapplied only during a live DATA phase"
 )

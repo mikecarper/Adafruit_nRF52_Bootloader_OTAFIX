@@ -121,6 +121,7 @@ static bool                 m_ble_peer_data_valid    = false;                   
 static uint32_t             link_checked_ms;
 static bool                 activate_pending;
 static uint8_t            * mp_final_packet;                                                         /**< Pointer to final data packet received. When callback for succesful packet handling is received from dfu bank handling a transfer complete response can be sent to peer. */
+static uint16_t             m_pre_data_interval;                                                     /**< Live interval until the first DATA phase on this link. */
 static bool                 m_ble_data_policy_active = false;                                        /**< True only while firmware DATA packets are expected. */
 static bool                 m_service_change_pending = false;                                        /**< Retry a bonded GATT cache invalidation until the SoftDevice accepts it. */
 static bool                 m_service_attrs_initialized = false;                                     /**< Restore attributes only once per connection, before retrying the indication. */
@@ -255,6 +256,21 @@ static void prioritize_ble_over_flash_writes(void)
   set_local_connection_latency(0);
   set_slave_latency_disabled(true);
   m_ble_data_policy_active = true;
+
+  // Some centrals ignore the preferred interval. Wait until DATA to avoid
+  // racing discovery. Consume the request even on BUSY or peer rejection.
+  uint16_t const interval = m_pre_data_interval;
+  m_pre_data_interval = 0;
+  if (interval > MIN_CONN_INTERVAL && IS_CONNECTED())
+  {
+    static const ble_gap_conn_params_t fast = {
+      .min_conn_interval = MIN_CONN_INTERVAL,
+      .max_conn_interval = MIN_CONN_INTERVAL,
+      .slave_latency     = SLAVE_LATENCY,
+      .conn_sup_timeout  = CONN_SUP_TIMEOUT,
+    };
+    (void) sd_ble_gap_conn_param_update(m_conn_handle, &fast);
+  }
 }
 
 static void restore_ble_connection_policy(void)
@@ -266,12 +282,9 @@ static void restore_ble_connection_policy(void)
 
 static void prioritize_flash_writes_over_ble(void)
 {
-  // We set the local latency to the maximum possible: That will make FLASH writes faster, as BLE comms will
-  //  be delayed (even losing RXd packets, but this is the same as a poor connection and will be handled by
-  //  the protocol itself)
-  set_slave_latency_disabled(false);
-  m_ble_data_policy_active = false;
-  set_local_connection_latency(50);
+  // Use the gaps between events for flash. Skipping 50 events here could
+  // starve the peer during erases and delay every Secure object receipt.
+  restore_ble_connection_policy();
 }
 #else
 static void prioritize_ble_over_flash_writes(void)
@@ -1014,6 +1027,7 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
         case BLE_GAP_EVT_CONNECTED:
             {
                 m_conn_handle    = p_ble_evt->evt.gap_evt.conn_handle;
+                m_pre_data_interval = p_ble_evt->evt.gap_evt.params.connected.conn_params.max_conn_interval;
                 link_checked_ms  = board_millis();
                 m_is_advertising = false;
                 // A reconnect must receive an explicit DATA control-point
@@ -1065,8 +1079,11 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
         case BLE_GAP_EVT_CONN_PARAM_UPDATE:
             // A connection-parameter update resets the SoftDevice's local
             // connection-latency option.  Reapply the DATA-phase policy only
-            // after RECEIVE_APP_DATA; doing this during START would undo the
-            // intentional flash-priority latency used for the upfront erase.
+            // after data starts. Track peer changes until the one-shot request.
+            if (m_pre_data_interval)
+            {
+                m_pre_data_interval = p_ble_evt->evt.gap_evt.params.conn_param_update.conn_params.max_conn_interval;
+            }
             if (m_ble_data_policy_active)
             {
                 prioritize_ble_over_flash_writes();

@@ -140,7 +140,9 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 // DFU_DBL_RESET magic is used to determined which mode is entered
 #define APP_ASKS_FOR_SINGLE_TAP_RESET() (*((uint32_t*)(DFU_BANK_0_REGION_START + 0x200)) == 0x87eeb07c)
 
-#define BLEGAP_EVENT_LENGTH             12
+// Reserve at most 7.5 ms of a requested 15 ms interval for the radio.
+// S140 also needs time between events to service queued flash operations.
+#define BLEGAP_EVENT_LENGTH             6
 #define BLEGATTS_HVN_QSIZE              12
 #define BLEGATTC_WRCMD_QSIZE            2
 

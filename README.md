@@ -1317,7 +1317,14 @@ To perform the OTA update you can use **nRF Device Firmware Update**
 or **nRF Connect**  
 ([Android](https://play.google.com/store/apps/details?id=no.nordicsemi.android.mcp&hl=en&gl=US) / [iOS](https://apps.apple.com/gb/app/nrf-connect-for-mobile/id1054362403)).
 
-My preference is the **nRF Device Firmware Update** app.
+On Android, enable **Keep bond** in Nordic's DFU app to retain an existing
+pairing when the firmware also preserves its bonds.
+[Android pairing report](https://github.com/meshtastic/nRF52_Bootloader/issues/124)
+
+OTAFIX 2.4.16 asks for a 15 ms Bluetooth interval once during data transfer
+when the link is slower. The phone or computer can decline. Flash writes
+have time between radio events, and the bootloader waits for pending
+writes before sending Legacy packet receipts.
 
 For **OTAFIX 2.0**, the following settings are recommended (these may change - feel free to experiment and report your findings):
 

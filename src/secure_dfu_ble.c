@@ -135,7 +135,7 @@ bool secure_dfu_begin(const secure_dfu_image_t *image) {
 bool secure_dfu_write(const uint32_t *data, uint32_t length) {
   dfu_secure_connection_policy(true);
   while (length) {
-    // pstorage's lazy-erase pending FIFO holds at most 240 bytes per packet.
+    // Keep word-aligned chunks within the lazy-erase pending FIFO.
     uint32_t            n                   = length < 240 ? length : 240;
     dfu_update_packet_t packet              = {.packet_type = DATA_PACKET};
     packet.params.data_packet.p_data_packet = (uint32_t *)data;

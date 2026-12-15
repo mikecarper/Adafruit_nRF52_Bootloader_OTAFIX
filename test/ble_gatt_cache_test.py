@@ -180,7 +180,25 @@ prefix = r'''
 static bool m_service_change_pending, m_service_attrs_initialized;
 static bool m_ble_peer_data_valid, m_is_advertising, m_ble_data_policy_active;
 static bool m_tear_down_in_progress, m_accum_active;
-static uint16_t m_conn_handle, m_accum_len;
+static uint16_t m_conn_handle, m_accum_len, m_pre_data_interval;
+#define BLE_GAP_EVT_CONN_PARAM_UPDATE 3
+#define IS_CONNECTED() (m_conn_handle != BLE_CONN_HANDLE_INVALID)
+#define MIN_CONN_INTERVAL 12
+#define SLAVE_LATENCY 0
+#define CONN_SUP_TIMEOUT 400
+typedef struct {
+    uint16_t min_conn_interval, max_conn_interval, slave_latency, conn_sup_timeout;
+} ble_gap_conn_params_t;
+static unsigned requests;
+static uint16_t peer_interval = 39;
+static uint32_t sd_ble_gap_conn_param_update(uint16_t conn, const ble_gap_conn_params_t *req) {
+    assert(conn == 42 && req->min_conn_interval == 12 && req->max_conn_interval == 12);
+    assert(req->slave_latency == 0 && req->conn_sup_timeout == 400);
+    ++requests;
+    return NRF_ERROR_BUSY;
+}
+static void set_local_connection_latency(uint16_t latency) { assert(latency == 0); }
+static void set_slave_latency_disabled(bool disabled) { assert(disabled); }
 static uint32_t link_checked_ms;
 static uint32_t board_millis(void) { return 150; }
 static uint32_t m_reported_image_size;
@@ -224,7 +242,18 @@ static void service_change_try(void)
 '''
 link_wrapper = r'''
 static void link_event(unsigned type) {
-    struct { struct { struct { uint16_t conn_handle; } gap_evt; } evt; } event = {{{42}}};
+    struct params { ble_gap_conn_params_t conn_params; };
+    struct {
+        struct {
+            struct {
+                uint16_t conn_handle;
+                struct { struct params connected, conn_param_update; } params;
+            } gap_evt;
+        } evt;
+    } event = {0};
+    event.evt.gap_evt.conn_handle = 42;
+    event.evt.gap_evt.params.connected.conn_params.max_conn_interval = peer_interval;
+    event.evt.gap_evt.params.conn_param_update.conn_params.max_conn_interval = peer_interval;
     const __typeof__(event) *p_ble_evt = &event;
     switch (type) {
 '''
@@ -281,11 +310,37 @@ int main(void) {
     m_ble_peer_data_valid = false;
     link_event(BLE_GAP_EVT_CONNECTED);
     assert(!m_service_change_pending && !m_service_attrs_initialized && indication_calls == saved_calls);
+    assert(requests == 0);
+    peer_interval = 12;
+    link_event(BLE_GAP_EVT_CONN_PARAM_UPDATE);
+    prioritize_ble_over_flash_writes();
+    assert(requests == 0); // Central sped up before DATA.
+    link_event(BLE_GAP_EVT_DISCONNECTED);
+    peer_interval = 6;
+    link_event(BLE_GAP_EVT_CONNECTED);
+    prioritize_ble_over_flash_writes();
+    assert(requests == 0); // Never slow down an already faster link.
+    for (unsigned i = 0; i < 2; ++i) {
+        link_event(BLE_GAP_EVT_DISCONNECTED);
+        peer_interval = i ? 39 : 12;
+        link_event(BLE_GAP_EVT_CONNECTED);
+        peer_interval = 24;
+        link_event(BLE_GAP_EVT_CONN_PARAM_UPDATE);
+        assert(requests == i && !m_ble_data_policy_active);
+        prioritize_ble_over_flash_writes();
+        assert(requests == i + 1 && m_ble_data_policy_active);
+        link_event(BLE_GAP_EVT_CONN_PARAM_UPDATE);
+        prioritize_ble_over_flash_writes();
+        assert(requests == i + 1); // No retry loop on BUSY or later peer changes.
+    }
     assert(recovery_restarts == 0);
     return 0;
 }
 '''
-code = prefix + service_change + link_wrapper + connected + disconnected + "\n}}\n" + main
+fast = "static void prioritize_ble_over_flash_writes(void)" + function_body(
+    source, "static void prioritize_ble_over_flash_writes(void)")
+update = on_ble_evt[conn_update_at:on_ble_evt.index("case BLE_GAP_EVT_SEC_PARAMS_REQUEST:", conn_update_at)]
+code = prefix + service_change + fast + link_wrapper + connected + disconnected + update + "\n}}\n" + main
 sdk = ROOT / "lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include"
 with tempfile.TemporaryDirectory(prefix="otafix-gatt-cache-") as directory:
     for secure in (False, True):

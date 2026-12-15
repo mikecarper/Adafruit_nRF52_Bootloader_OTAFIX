@@ -4,6 +4,8 @@
 
 See the [release notes and test results](docs/release-2.4.16.md).
 
+- Request a faster Bluetooth connection once during data transfer and
+  leave time between radio events for flash writes.
 - Cancel a disconnected Secure Bluetooth transfer before erase and restart
   the existing app. Recognize healthy MeshCore startups and report the last
   outcome, including rollback reasons, across warm resets.
