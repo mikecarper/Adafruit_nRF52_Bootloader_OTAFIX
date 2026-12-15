@@ -1,6 +1,6 @@
 # MeshTracker X1 supported internal-staging profile
 
-Current release: [OTAFIX 2.4.15](release-2.4.15.md). [Download 2.4.15](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15).
+Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16).
 
 OTAFIX 2.4.13 includes MeshTracker X1 in the normal, recovery and signed
 bootloader mOTA inventories. The profile retains the factory USB identity

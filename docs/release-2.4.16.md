@@ -1,106 +1,84 @@
 # OTAFIX 2.4.16
 
-This release candidate uses packed version `0x020410FF`.
+[Find your board](https://mikecarper.github.io/meshfirmware/) · [Standard downloads](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16) · [Signed-only templates](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/S_v0.11.0-OTAFIX2.4.16)
 
-## Updating a radio
+**Upgrading from 2.4.15 or earlier?** Use a supported USB update or a
+compatible LoRa bootloader package. The older Nordic Secure Bluetooth
+service only takes applications. Once standard 2.4.16 is installed,
+a compatible flasher can send future bootloader updates over that service.
 
-Back up your settings and keep a copy of the application for your exact board.
-For a radio on 2.4.15 or earlier, use a supported wired update or an existing
-compatible LoRa bootloader update. The older Secure Bluetooth service only
-accepts applications.
+## What changed since [2.4.15](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15)
 
-Once the standard 2.4.16 bootloader is installed, a compatible flasher can
-send future bootloader updates over Nordic Secure DFU. The radio checks
-the board, SoftDevice, layout, version, image integrity and staging space.
-Use USB if there is insufficient space. Keep the radio powered through the
-restart and check the installed version afterward.
+| | 2.4.15 | 2.4.16 |
+| --- | --- | --- |
+| Secure Bluetooth DFU | Application updates | Also accepts compatible bootloader-only updates on standard single-bank nRF52840 builds with space to stage them |
+| Bluetooth recovery | Startup watchdog and idle timeout | Also drops a stalled transfer after 60 seconds without progress. A separate 60-second window allows Bluetooth reconnection before a waiting USB host takes over |
+| Recovery controls | USB serial startup controls | Check the installed profile, available storage and last outcome over USB or Secure Bluetooth. Start a valid app or available slot over Bluetooth and cancel an interrupted Secure transfer before erase |
+| Startup failures | Bluetooth startup watchdog | Also enters recovery after three consecutive app watchdog or lockup resets. Compatible MeshCore apps clear the counter after a healthy startup |
+| Saved firmware | Uncompressed slots | Compressed A/B images on supported external flash or SD with compatible firmware. Existing uncompressed images still work |
+| Downloads | 24 standard profiles, separate XIAO builds | 23 standard profiles for 41 MeshCore hardware names. XIAO nRF52840 BLE and Sense share one download |
 
-The standard edition still accepts unsigned applications. It supports Legacy
-and Secure Bluetooth DFU, USB serial and UF2. The optional signed-only
-edition requires an owner key and omits UF2 writes. Pair its template with
-the standard package for the same board and version before installation.
+The standard edition still accepts unsigned applications and supports
+Legacy and Secure Bluetooth DFU, USB serial and UF2. The 20-second Legacy
+serial stall timeout and 12-minute idle timeout are unchanged. The loader
+now uses Thumb-aware Upkr compression within the same 40 KiB area.
 
-XIAO nRF52840 BLE and Sense share [one standard download](../README.md#seeed-xiao-nrf52840-and-sense).
-An updated Sense reports USB `2886:0044`. If an older Sense loader rejects
-the UF2, use the serial DFU ZIP for the shared profile.
+<details>
+<summary>Compare with oltaco OTAFIX 2.3 (Board Package 1.4)</summary>
 
-## Saved firmware slots
+This compares [oltaco’s project](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX)
+at its [2.3 release](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/0.9.2-OTAFIX2.3-BP1.4)
+with the standard 2.4.16 build. The projects use separate release series.
 
-With compatible MeshCore firmware, both A and B can use [compressed
-storage](../README.md#compressed-ab-storage) on supported external flash or SD.
-Keep the card installed through restart. The bootloader verifies the original
-image before replacing the application. The full image still needs to fit in
-internal flash. Existing uncompressed images remain readable.
+| Feature | oltaco 2.3 | This fork, 2.4.16 |
+| --- | --- | --- |
+| Wired updates | USB serial and UF2 on supported boards | Both, with USB recovery status and board-specific bootloader packages |
+| Bluetooth | Nordic Legacy DFU, larger packets on compatible clients and on-demand erase | Legacy plus Nordic Secure DFU for compatible browsers, including Bluefy. Secure transfers can resume after a matching offset and checksum |
+| Failed updates | Defaults to Bluetooth DFU when no valid app is present | Adds stall detection, reconnect time, USB handoff and a last-outcome report across warm resets |
+| MeshCore | Standard board-specific DFU files | Also offers signed LoRa bootloader packages, compressed saved apps and trial rollback on compatible configurations |
+
+Use the package for your exact board and installed SoftDevice. A shared
+board name alone does not establish that two packages are interchangeable.
+
+</details>
+
+## Choosing a download
+
+- **Standard** is the usual choice. Save your settings and the exact application installer first. Use the board’s bootloader UF2 for a supported in-place update. The combined serial DFU ZIP replaces the SoftDevice and requires reinstalling the application. The HEX is for SWD.
+- **LoRa** uses the signed `OTAFIX-2.4.16-bootloader-mota.zip` bundle and its [matching updater](mota_signing.md).
+- **Signed-only** requires a personal key for Nordic application updates and omits UF2 writes. [Personalize the template](release-2.4.16-signed-only.md) with the standard package for the same board and version.
+- **Recovery** has [28 profiles](recovery-allow-all.md), including five historical RAK profiles. Use a normal image for regular operation.
+
+[XIAO BLE and Sense](../README.md#seeed-xiao-nrf52840-and-sense) both use
+`xiao_nrf52840_ble`. An updated Sense reports USB `2886:0044`. If an older
+Sense rejects the UF2, use the shared serial DFU ZIP. MeshTower V2 and V2H
+continue to use `heltec_mesh_tower_v2_sdcard` for both internal and SD staging.
+
+Keep power connected through restart. Check `get bootloader.ver` in a
+compatible MeshCore app for OTAFIX 2.4.16 (packed version `0x020410FF`).
 
 ## If a transfer stops
 
-- **Bluetooth** leaves a progressing transfer alone. After 60 seconds
-  without progress, the loader drops a stalled connection. Reconnect with
-  the same package. Secure DFU can resume an object when the offset and
-  checksum match. Legacy DFU restarts the transfer.
-- **USB** can take over after a separate 60-second Bluetooth reconnect
-  window when a cable is pending and wired updates are enabled. If the
-  host cannot enumerate the radio, recovery can return to Bluetooth.
-  The overall idle timeout remains 12 minutes.
-- **Cancel update & restart** is available after reconnecting to a Secure
-  Bluetooth transfer that stopped before erase, with a valid app still present.
-  For USB, opening Advanced options checks the selected DFU port automatically.
-- **Details** shows the installed profile, storage support, SoftDevice and
-  last update outcome. Exact profile matches narrow recovery choices. Shared
-  hardware still needs confirmation. Power loss can clear the report.
-- **Start current firmware** leaves an idle DFU session if the installed
-  app is valid. Saved slots are offered only when available. The radio
-  checks the chosen image before starting it. See the
-  [recovery controls](../README.md#recover-a-radio-in-dfu-mode).
+Reconnect with the same package. Secure Bluetooth can resume when the
+offset and checksum match. Legacy Bluetooth restarts the transfer.
+The 60-second stall limit only applies while progress has stopped.
 
-## Recovery changes
+Before the first data object executes, you can cancel a disconnected
+Secure Bluetooth application update and restart a valid app. After erase
+starts, an interrupted in-place update may need a complete reinstall.
+[Recovery controls](../README.md#recover-a-radio-in-dfu-mode) show available
+startup targets and the last outcome. Power loss can clear this report.
 
-Secure Bluetooth DFU waits for the first complete data object and its
-execute command before starting an application erase. After writes start,
-an interrupted in-place update can require a full reinstall. Keep the
-radio powered. A journaled copy from external storage rechecks its source
-and skips pages that already match. Interrupted trials can use the saved
-previous image.
+For [saved slots](../README.md#compressed-ab-storage), leave the card installed
+through restart. The full application must fit in internal flash. An interrupted
+copy rechecks its source and skips matching pages. Pending trial rollback
+takes priority over repeated-reset recovery. On nRF52840, a low supply
+warning blocks new erases.
 
-After three consecutive application watchdog or CPU lockup resets with
-the retained counter intact, the loader enters recovery. Pending trial
-rollback takes priority. Compatible MeshCore apps acknowledge a healthy
-startup after ten seconds of operation and completion of any trial. A later
-crash starts a fresh count. Older applications still run without the marker.
+## Testing
 
-On nRF52840, a low supply warning blocks new
-erases. LED patterns distinguish verification, stalled transfers and
-repeated resets on supported boards.
-
-The bootloader now uses Thumb-aware Upkr compression internally. Existing
-application formats and the 40 KiB bootloader area stay the same.
-
-## Qualification
-
-- A Mercerwood RAK3401 Auto running the earlier 2.4.16 candidate reconnected at 1, 4,095
-  and 4,096 received bytes with matching checksums. A 4,095-byte stall
-  disconnected after 60.1 seconds despite status polling. The radio refused
-  startup during the partial transfer. Resetting before the first data
-  execute left the 710,296-byte application intact.
-- In a separate run the USB port returned 61.36 seconds after Bluetooth
-  disconnected. A second status read recovered the stall record. The
-  radio also accepted an idle Bluetooth start and rejected an unavailable
-  slot B.
-- Flash readback matched the original application, SoftDevice, MBR,
-  MBR parameters and UICR. All seven original application files matched.
-  Repeated bench resets triggered MeshCore regulator fallback. Restoring
-  both regulators to automatic and rebooting returned both to DC-DC with
-  zero reported crashes. MeshCore retained one new regulator settings file.
-- Before combining the XIAO downloads, local checks covered 24 standard profiles, 29 recovery
-  profiles and 24 signed-only templates. The standard HEX, ZIP and UF2
-  bootloader bytes matched. The LoRa packaging rehearsal used a temporary
-  test key. Production signing and publishing are separate steps.
-- With compressed slot support, all 40 source targets built locally and
-  passed reset emulation. The updated manifest maps 41 hardware names to
-  23 standard downloads. Some source targets are for testing or recovery only.
-- Host tests cover the added pre-erase cancellation, health marker, profile
-  matching and warm-reset outcome reporting. These additions have not been
-  retested on the physical RAK3401.
-- The Bluetooth bench used Linux. iPhone and Bluefy behavior, actual
-  supply drops and physical slot switching were not tested on this radio.
-  Host tests and emulation cover additional boards and failure cases.
+- All 40 source targets passed local build and reset emulation. Ten source ports remain outside the release pending hardware qualification.
+- Nine connected nRF52 devices ran 2.4.16 and returned to their original applications. The bench included a RAK3401, GAT562, MeshPocket, MeshTower V2, T096, MeshTracker X1, T1000-E, WisMesh Tag and Pro Micro nRF52840.
+- On the RAK3401, we interrupted a 710,296-byte Secure Bluetooth application transfer at byte 228,123. After reconnecting about 15 seconds later, the sender resumed at the same offset with a matching checksum. The app started and readback matched the original application and all eight application files.
+- Earlier RAK3401 tests covered disconnects at 1, 4,095 and 4,096 bytes. A stalled connection dropped after 60.1 seconds despite status polling. In a separate test USB returned 61.36 seconds after disconnect.
+- The Bluetooth test used Linux. It did not exercise iPhone or Bluefy, physical supply drops or every board and storage combination. Host tests and emulation cover additional recovery paths.

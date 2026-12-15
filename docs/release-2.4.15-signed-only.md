@@ -1,5 +1,7 @@
 # OTAFIX 2.4.15 Signed-only
 
+Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16). Historical versions and qualification evidence below are retained as recorded.
+
 Choose this edition if you want the bootloader to require your signature
 for every Nordic USB serial or Bluetooth application update. For USB
 drag-and-drop recovery and ordinary unsigned updates, choose the

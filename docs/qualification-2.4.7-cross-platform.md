@@ -1,6 +1,6 @@
 # OTAFIX 2.4.7 cross-platform and LoRa qualification
 
-Current release: [OTAFIX 2.4.15](release-2.4.15.md). [Download 2.4.15](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15). Historical versions and qualification evidence below are retained as recorded.
+Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16). Historical versions and qualification evidence below are retained as recorded.
 
 Qualification date: 11 September 2026. This is a development qualification,
 not a stable release or an all-board physical qualification.

@@ -1,6 +1,6 @@
 # MeshCore bootloader coverage audit
 
-Current release: [OTAFIX 2.4.15](release-2.4.15.md). [Download 2.4.15](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15).
+Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16).
 
 Release mapping checked on 2026-10-22: **55 explicit nRF52 hardware names**,
 including PCA10056 and XIAO Sense beyond the 53-name 1.17.1.7 picker audit.
@@ -23,7 +23,7 @@ application and its LoRa bootloader-update handoff are not enabled by this
 promotion.
 
 The current source inventory has 40 qualification builds, 30 production builds,
-23 normal profiles covering 41 hardware names, 29 recovery profiles, and ten
+23 normal profiles covering 41 hardware names, 28 recovery profiles, and ten
 pending source ports covering 14 hardware names.
 
 This audit verifies source compatibility and download identity. It does not
@@ -39,7 +39,7 @@ PlatformIO `board` setting does not establish bootloader compatibility.
 | WioTrackerL1, WioTrackerL1Eink, WioTrackerL1-1W | `wio_tracker_l1` | These boards share S140 7.3.0, QSPI P0.21/25/20/24/22/23, LED P1.01, button P0.08 and bootloader USB ID 2886:1667. |
 
 Starting with 2.4.16, XIAO nRF52840 BLE and Sense share the normal
-`xiao_nrf52840_ble` download. Older releases and recovery profiles still
+`xiao_nrf52840_ble` download. Earlier releases and their recovery archives
 distinguish the installed IDs `2886:0044` and `2886:0045`. SenseCAP Solar P1
 uses its own profile even though it shares a USB ID.
 

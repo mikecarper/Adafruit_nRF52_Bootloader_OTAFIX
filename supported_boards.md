@@ -1,11 +1,11 @@
 # Supported Boards
 
-The [OTAFIX 2.4.15 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.15)
-provides 24 normal profiles, including MeshTracker X1 and the shared Wio
+The [OTAFIX 2.4.16 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16)
+provides 23 normal profiles, including MeshTracker X1 and the shared Wio
 Tracker L1 profile. Use the [download manifest](docs/bootloader-download-manifest.md)
-for exact files and checksums. The recovery archive contains 29 profiles.
+for exact files and checksums. The recovery archive contains 28 profiles.
 Ten source ports, including Heltec RC52 and ThinkNode M4, await hardware
-qualification. See the [release notes](docs/release-2.4.15.md) for test coverage.
+qualification. See the [release notes](docs/release-2.4.16.md) for test coverage.
 
 ## Adafruit Boards
 
@@ -38,15 +38,15 @@ qualification. See the [release notes](docs/release-2.4.15.md) for test coverage
 | wiscore_rak3401_auto | WisBlock RAK3401, compatible adaptive internal/NOR | 0x239A:0x0029 | https://docs.rakwireless.com/product-categories/wisblock/rak3401/overview/ |
 | wiscore_rak4631_auto | WisBlock RAK4631, compatible internal/NOR/RAK15002 application storage | 0x239A:0x0029 | https://docs.rakwireless.com/product-categories/wisblock/rak4631/overview/ |
 | wismesh_tag | WisMesh Tag | 0x239A:0x0029 | https://store.rakwireless.com/products/wismesh-tag-meshtastic-gps-lora-tracker-ip66 |
-| xiao_nrf52840_ble | Seeed XIAO nRF52840 | 0x2886:0x0044 | https://www.seeedstudio.com/ |
-| xiao_nrf52840_ble_sense | Seeed XIAO nRF52840 | 0x2886:0x0045 | https://www.seeedstudio.com/ |
+| xiao_nrf52840_ble | Seeed XIAO nRF52840 BLE and Sense | 0x2886:0x0044 | https://www.seeedstudio.com/ |
+| xiao_nrf52840_ble_sense | Seeed XIAO Sense (historical identity, use the shared BLE download) | 0x2886:0x0045 | https://www.seeedstudio.com/ |
 
 See [combined MeshTower migration and qualification](docs/meshtower-dual-storage.md)
 before changing a Tower's storage profile. The historical internal-only target
 is source-only; current downloads use the combined SD-primary profile. Its
 shared identity does not authorize cross-profile LoRa installation.
 
-The five historical dedicated RAK profiles remain in the 2.4.15 recovery
+The five historical dedicated RAK profiles remain in the 2.4.16 recovery
 archive for installed-identity migration. They are not competing normal
 downloads. The historical internal-only Tower is excluded from that archive.
 See [recovery instructions](docs/recovery-allow-all.md).
@@ -83,5 +83,5 @@ from both build systems and fails on an unsafe target, noncanonical name, or col
 | wiscore_rak4631_board (including carrier aliases) | 0x239A0029 | 4631_DFU | 0x2D0DF000 |
 | wismesh_tag | 0x239A0029 | RTAG_DFU | 0xC72E9C9C |
 
-XIAO BLE/Sense retain their legacy QSPI identities and raw board-ID targets; they are intentionally not
-part of this derived internal inventory.
+The shared XIAO BLE and Sense build uses QSPI storage and a raw board-ID target.
+This table covers internal staging only.
