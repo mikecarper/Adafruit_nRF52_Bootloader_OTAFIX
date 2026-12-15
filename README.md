@@ -771,9 +771,9 @@ precede the same 12-byte little-endian report.
 | --- | --- |
 | 0 | Schema 1 |
 | 1 | Storage flags, low to high, for internal, QSPI, SD, adaptive store, tracker slots, dual boot, dual bank and RAM staging |
-| 2–3 | Installed S140 SoftDevice firmware ID |
-| 4–7 | Secure DFU hardware ID of the installed build |
-| 8–10 | Last outcome, reason and transport, one byte each |
+| 2-3 | Installed S140 SoftDevice firmware ID |
+| 4-7 | Secure DFU hardware ID of the installed build |
+| 8-10 | Last outcome, reason and transport, one byte each |
 | 11 | Bit 0 allows Bluetooth cancellation. Bit 1 identifies a temporary recovery loader. |
 
 Storage flags describe compiled support. They cannot establish which storage
