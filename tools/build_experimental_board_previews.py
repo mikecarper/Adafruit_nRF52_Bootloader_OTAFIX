@@ -16,6 +16,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 from intelhex import IntelHex
@@ -27,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOT_BASE, BOOT_SIZE = 0xF4000, 0xA000
 # ID and name are jointly checked: several real boards share a USB VID/PID.
 PROFILES = {
+    "heltec_mesh_pocket_v2": (0x239A0071, "MESH_PKT_V2_OTA", 0xB6, 0x26000, "6.1.1"),
     "heltec_mesh_solar": (0x239A0071, "SOLARINT_DFU", 0xB6, 0x26000, "6.1.1"),
     "lilygo_techo_card": (0x239A00DA, "LTECARD_DFU", 0xB6, 0x26000, "6.1.1"),
     "lilygo_t_impulse_plus": (0x239A00DA, "LTIMP_DFU", 0xB6, 0x26000, "6.1.1"),
@@ -41,6 +43,39 @@ def exact_preview_tag() -> tuple[str, int]:
         ["git", "describe", "--exact-match", "--dirty", "--tags"],
         cwd=ROOT, text=True, stderr=subprocess.DEVNULL).strip()
     return tag, derive(tag, preview_only=True)
+
+
+def verify_preview_label(tag: str, raw: bytes, executable: Path) -> None:
+    """Read the UF2 text from verified RAM code on packed builds."""
+    label = b"UF2 Bootloader " + tag.encode("ascii") + b"\r\n"
+    if label in raw:
+        return
+    from elftools.elf.elffile import ELFFile
+    from pack_boot_code import encode_thumb_calls
+
+    with executable.open("rb") as stream:
+        elf = ELFFile(stream)
+        packed = elf.get_section_by_name(".packed_image")
+        if packed is None:
+            raise ValueError("missing preview label in uncompressed bootloader")
+        start = packed["sh_addr"] - BOOT_BASE
+        end = start + packed["sh_size"]
+        if start < 0 or end > len(raw) or raw[start:end] != packed.data():
+            raise ValueError("packed preview differs from executable")
+        code = elf.get_section_by_name(".ram_code").data()
+        filtered = elf.get_section_by_name(".symtab").get_symbol_by_name("packed_boot_restore_thumb_calls")
+
+    checksum, length = struct.unpack_from("<IH", raw, start)
+    if not length or start + 6 + length > end or binascii.crc32(code) != checksum:
+        raise ValueError("invalid packed preview length or checksum")
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)
+        (path / "packed").write_bytes(raw[start + 6:start + 6 + length])
+        subprocess.run(["upkr", "--nrf52", "-u", "packed", "decoded"], cwd=path, check=True)
+        if (path / "decoded").read_bytes() != (encode_thumb_calls(code) if filtered else code):
+            raise ValueError("packed preview does not expand to the linked code")
+    if label not in code:
+        raise ValueError("missing preview label in packed bootloader")
 
 
 def verify_board(board: str, tag: str, version: int, build: Path, output: Path) -> dict:
@@ -59,7 +94,7 @@ def verify_board(board: str, tag: str, version: int, build: Path, output: Path) 
     if not (0x20000000 <= sp <= 0x20040000 and sp % 8 == 0 and reset & 1
             and start <= (reset & ~1) < start + size):
         raise ValueError(f"{board}: invalid bootloader vectors")
-    expected_storage = 0x0A if board in ("heltec_mesh_solar", "meshtracker_x1") else 0x0E
+    expected_storage = 0x0A if board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar", "meshtracker_x1") else 0x0E
     markers = [offset for offset in range(0, len(raw) - 15, 4)
                if raw[offset:offset + 8] == b"MOTABLDR"]
     if len(markers) != 1:
@@ -67,8 +102,7 @@ def verify_board(board: str, tag: str, version: int, build: Path, output: Path) 
     abi, codecs, storage, r0, r1, r2 = struct.unpack_from("<HHBBBB", raw, markers[0] + 8)
     if abi < 1 or not codecs & 4 or storage != expected_storage or (r0, r1, r2) != (0, 0, 0):
         raise ValueError(f"{board}: unexpected OTA storage capability")
-    if b"UF2 Bootloader " + tag.encode("ascii") + b"\r\n" not in raw:
-        raise ValueError(f"{board}: bootloader is not labelled with its preview version")
+    verify_preview_label(tag, raw, build / (prefix + ".out"))
     zip_path = output / f"{prefix}_s140_{sd}.zip"
     with zipfile.ZipFile(zip_path) as archive:
         manifest = json.loads(archive.read("manifest.json"))["manifest"]["softdevice_bootloader"]
@@ -120,7 +154,7 @@ def main() -> int:
     for board in sorted(set(args.board or PROFILES)):
         build, published = output / "build" / board, output / "images" / board
         command = ["make", f"-j{args.jobs}", f"BOARD={board}", f"BUILD={build}", f"BIN={published}"]
-        if board == "heltec_mesh_solar":
+        if board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar"):
             command += ["MOTA_BOOTLOADER_TEST_BUILD=1", "OTAFIX_EXPERIMENTAL_PORT_PREVIEW=1"]
         subprocess.run(command + ["all", "copy-artifact"], cwd=ROOT, env=env, check=True)
         profiles[board] = verify_board(board, tag, version, build, published)

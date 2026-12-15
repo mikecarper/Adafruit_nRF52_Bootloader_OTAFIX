@@ -22,9 +22,9 @@ This adds bootloader/package support. A matching released internal-staging X1
 application and its LoRa bootloader-update handoff are not enabled by this
 promotion.
 
-The current source inventory has 40 qualification builds, 30 production builds,
-23 normal profiles covering 41 hardware names, 28 recovery profiles, and ten
-pending source ports covering 14 hardware names.
+The current source inventory has 41 qualification builds, 30 production builds,
+23 normal profiles covering 41 hardware names, 28 recovery profiles, and eleven
+pending source ports covering 15 hardware names.
 
 This audit verifies source compatibility and download identity. It does not
 claim that every carrier was physically tested. Sharing an nRF52840 or a
@@ -93,6 +93,7 @@ that marker only after the checks below pass. They remain excluded from
 | `nano_g2_ultra` | Designer schematic confirms a distinct flash layout, one user button and no ordinary LEDs. Factory HEX uses 4251:8695, unlike the generic application HWIDs. | No PWM LEDs; button P1.06; QSPI P0.08/P1.07/P0.06/26/P1.04/02; unique `NANOG2_DFU`. Preserve factory `nRF52840-BQ-rev1` identity. |
 | `meshtiny` | Manufacturer specifies IS25LP080D and explicitly moves three flash pins away from encoder/buzzer pins. GAT562's flash and second button mappings cannot be reused. | LEDs P1.03/04 active high; side/down buttons P0.09/04; QSPI P0.03/22/27/29/21/02; factory 239A:0029 and `Meshtiny-MT001-Board`; unique `MT001_DFU`. |
 | `thinknode_m8` | V0.3-tested source confirms M1's button is M8's display enable and M1's LED is M8's GPS PPS. | Compile-only draft: no PWM LEDs, button P0.12 active low, QSPI P1.14/15/12/13/P0.07/05; unique `TNM8_DFU`. Factory USB identity is unknown; invalid 0000:0000 fixtures prevent a valid bootloader update identity. |
+| `heltec_mesh_pocket_v2` | [Heltec V2 BSP](https://github.com/HelTecAutomation/Heltec_nRF52/tree/b69d5fb6cc497555047467a36e7a256aa1b6bd56/variants/HT-mesh-pocket-v2) assigns P0.13 to I2C and P0.20 to USB data. | Confirm USB, BLE DFU, power-bank handoff and internal staging on a V2 before promotion. |
 | `heltec_mesh_solar` | Conflicting LED/flash BSP definitions cannot be copied safely; author-confirmed watchdog revision needs servicing throughout DFU. | Internal-staging S140 6.1.1 qualification candidate with no LED/QSPI/rail outputs, confirmed button P1.10 and DONE P0.09/1 ms pulse/60-second feed. Preserve factory HT-n5262 239A:0071 with unique `SOLARINT_DFU`; explicit test-mode/version guards. |
 | `heltec_rc52` | Heltec documents the P1.10 active-low button, native USB UF2 entry by double reset and optional T108 display header. | One compile-only `RC52_DFU` internal-staging image checks for the NV3001B ID on display SDA. A matching panel shows USB or BLE DFU, and an absent panel leaves the display rail and backlight off. Stock USB identity, panel readback and physical DFU qualification are pending. [Heltec pin map](https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h) |
 | `thinknode_m4` | The M4 has a bespoke PCB, an active-low P0.04 button, and S140 6.1.1 app layout. Elecrow's published application UF2 starts at `0x26000`. | Compile-only `TNM4_DFU` with internal staging, a zero USB fixture, and no external-flash or rail outputs. External staging needs verified routing for the 2 MB chip. |

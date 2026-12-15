@@ -20,7 +20,7 @@ class PendingBoardTests(unittest.TestCase):
     def test_pending_ports_have_no_released_download(self):
         expected = {"gat562_mesh_watch13", "lilygo_techo_card", "lilygo_t_impulse_plus",
                     "muzi_base", "meshtiny", "nano_g2_ultra", "thinknode_m8",
-                    "heltec_mesh_solar",
+                    "heltec_mesh_pocket_v2", "heltec_mesh_solar",
                     "heltec_rc52", "thinknode_m4"}
         self.assertEqual(expected, PENDING_BOARDS)
         self.assertFalse(expected.intersection(QUALIFIED_BOARDS))
@@ -34,7 +34,7 @@ class PendingBoardTests(unittest.TestCase):
             directory = ROOT / "src/boards" / board
             cmake = (directory / "board.cmake").read_text()
             make = (directory / "board.mk").read_text()
-            backend = "INTERNAL" if board in {"heltec_mesh_solar", "heltec_rc52", "thinknode_m4"} else "QSPI"
+            backend = "INTERNAL" if board in {"heltec_mesh_pocket_v2", "heltec_mesh_solar", "heltec_rc52", "thinknode_m4"} else "QSPI"
             self.assertIn(f"set(MOTA_{backend}_BOOTLOADER_UPDATE ON)", cmake)
             self.assertIn(f"-DMOTA_{backend}_BOOTLOADER_UPDATE=1", make)
             # NFC must survive both build systems on the Card.
@@ -54,6 +54,32 @@ _Static_assert(BUTTON_DFU == 27 && BUTTON_DFU_OTA == 11, "Keep stock K3/K4 entry
         subprocess.run(["cc", "-std=c11", "-Werror", "-fsyntax-only", "-x", "c", "-",
                         "-I", str(ROOT / "src/boards/minewsemi_mx25le01")],
                        input=pins, text=True, check=True)
+
+    def test_meshpocket_v2_routes_usb_without_driving_i2c(self):
+        board = ROOT / "src/boards/heltec_mesh_pocket_v2"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory / "uf2").mkdir()
+            (directory / "uf2/configkeys.h").write_text("#define CFG_MAGIC0 0\n#define CFG_MAGIC1 1\n")
+            (directory / "boards.h").write_text("""
+#include <stdint.h>
+#include <assert.h>
+#define PINNUM(port, pin) ((port) * 32 + (pin))
+#define OTAFIX_POCKET_V2_QUALIFICATION_ONLY 1
+#include "board.h"
+_Static_assert(LEDS_NUMBER == 0 && NEOPIXELS_NUMBER == 0, "P0.13 is SDA");
+_Static_assert(BUTTON_DFU == 42 && BUTTON_DFU_OTA == 42, "P1.10 DFU");
+_Static_assert(USB_DESC_VID == 0x239A && USB_DESC_UF2_PID == 0x0071, "Heltec DFU");
+static int step;
+void nrf_gpio_pin_set(int pin) { assert(pin == 20 && step == 0); step++; }
+void nrf_gpio_cfg_output(int pin) { assert(pin == 20 && step == 1); step++; }
+void board_init2(void);
+int main(void) { board_init2(); assert(step == 2); }
+""", encoding="ascii")
+            binary = directory / "check"
+            subprocess.run(["cc", "-std=c11", "-Werror", "-I", str(directory), "-I", str(board),
+                            str(board / "pinconfig.c"), "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
 
     def test_compiled_pin_contracts(self):
         expected = {
@@ -143,7 +169,7 @@ int main(void) {
                     recovery_release.build(artifacts, root / "output", "v0.11.0-OTAFIX2.4.13")
 
     def test_internal_candidates_require_qualification_build_and_version(self):
-        for board in ("heltec_mesh_solar", "heltec_rc52", "thinknode_m4"):
+        for board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar", "heltec_rc52", "thinknode_m4"):
             for options, reason in (([], "explicit qualification build"),
                                     (["MOTA_BOOTLOADER_TEST_BUILD=1"], "explicit test version")):
                 with self.subTest(board=board, options=options):
