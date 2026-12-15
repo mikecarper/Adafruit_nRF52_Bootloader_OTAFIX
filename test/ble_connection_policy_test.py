@@ -105,7 +105,6 @@ start = source.index("case BLE_DFU_START:", sys_reset)
 init = source.index("case BLE_DFU_RECEIVE_INIT_DATA:", start)
 for name, body in (
     ("VALIDATE", source[validate:activate]),
-    ("ACTIVATE", source[activate:sys_reset]),
     ("SYS_RESET", source[sys_reset:start]),
     ("START", source[start:init]),
 ):
@@ -113,6 +112,9 @@ for name, body in (
         "restore_ble_connection_policy();" in body,
         f"{name} must leave the DATA policy",
     )
+
+require("dfu_transport_ble_close();" in source[activate:sys_reset],
+        "ACTIVATE must use transport close to restore policy and start disconnect")
 
 callback_start = source.index("static void dfu_cb_handler")
 error_notify = source.index("static void dfu_error_notify", callback_start)

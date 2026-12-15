@@ -25,6 +25,7 @@ class LegacyBleRecoveryTest(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #include "nrf_error.h"
+#include "ble_err.h"
 #include "dfu_signature.h"
 #define APP_ERROR_CHECK(code) assert((code) == NRF_SUCCESS)
 #define BLE_GAP_EVT_DISCONNECTED 2
@@ -59,7 +60,7 @@ static bool m_pkt_rcpt_notif_enabled;
 static void *mp_final_packet;
 static ble_dfu_t m_dfu;
 static unsigned advertising, resets, responses, consumed, disconnects, starts;
-static uint32_t start_result;
+static uint32_t start_result, disconnect_result;
 static uint8_t owned_buffer[32];
 static bool flash_owns_buffer;
 #define IS_CONNECTED() (m_conn_handle != BLE_CONN_HANDLE_INVALID)
@@ -81,7 +82,7 @@ static uint32_t ble_dfu_response_send(ble_dfu_t *dfu, unsigned procedure, unsign
 }
 static uint32_t sd_ble_gap_disconnect(uint16_t conn, unsigned reason) {
   assert(conn == m_conn_handle && reason == BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-  ++disconnects; return NRF_SUCCESS;
+  ++disconnects; return disconnect_result;
 }
 static uint32_t hci_mem_pool_rx_consume(uint8_t *data) {
   assert(data == owned_buffer && flash_owns_buffer);
@@ -95,6 +96,7 @@ static __attribute__((unused)) void bootloader_dfu_restart(void) {
 }
 '''
         harness += function(source, "static void start_data_process(") + "\n"
+        harness += function(source, "static void disconnect_peer(") + "\n"
         harness += function(source, "static void dfu_cb_handler(") + "\n"
         harness += "static void disconnected(void) { switch (BLE_GAP_EVT_DISCONNECTED) {\n"
         harness += disconnect + "}}\n"
@@ -150,6 +152,12 @@ int main(void) {
   disconnected(); assert(resets == 0 && advertising == 0);
   dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
   assert(consumed == 1 && responses == 0);
+  /* The handle may still be cached although the SoftDevice lost the peer. */
+  reset_case(); disconnect_result = BLE_ERROR_INVALID_CONN_HANDLE;
+  dfu_cb_handler(DATA_PACKET, NRF_ERROR_INTERNAL, owned_buffer);
+  disconnect_result = NRF_ERROR_INVALID_STATE;
+  dfu_cb_handler(DATA_PACKET, NRF_ERROR_INTERNAL, owned_buffer);
+  assert(disconnects == 2);
   /* A failed late DATA callback must never try to disconnect an invalid handle. */
   reset_case(); start_packet(12, NRF_SUCCESS); disconnected();
   dfu_cb_handler(DATA_PACKET, NRF_ERROR_INTERNAL, owned_buffer);

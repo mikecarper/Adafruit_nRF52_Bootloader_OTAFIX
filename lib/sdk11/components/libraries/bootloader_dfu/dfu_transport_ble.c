@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include "dfu_transport.h"
 #include "dfu_timeout.h"
+#include "pstorage_platform.h"
 #include "dfu.h"
 #include "dfu_signature.h"
 #include <dfu_types.h>
@@ -118,6 +119,7 @@ static bool                 m_is_advertising         = false;                   
 static dfu_ble_peer_data_t  m_ble_peer_data;                                                         /**< BLE Peer data exchanged from application on buttonless update mode. */
 static bool                 m_ble_peer_data_valid    = false;                                        /**< True if BLE Peer data has been exchanged from application. */
 static uint32_t             link_checked_ms;
+static bool                 activate_pending;
 static uint8_t            * mp_final_packet;                                                         /**< Pointer to final data packet received. When callback for succesful packet handling is received from dfu bank handling a transfer complete response can be sent to peer. */
 static bool                 m_ble_data_policy_active = false;                                        /**< True only while firmware DATA packets are expected. */
 static bool                 m_service_change_pending = false;                                        /**< Retry a bonded GATT cache invalidation until the SoftDevice accepts it. */
@@ -287,6 +289,16 @@ static void prioritize_flash_writes_over_ble(void)
   m_ble_data_policy_active = false;
 }
 #endif
+// A late flash callback or GATT timeout can race the queued disconnect.
+static void disconnect_peer(void)
+{
+    uint32_t err = sd_ble_gap_disconnect(m_conn_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+    if (err != BLE_ERROR_INVALID_CONN_HANDLE && err != NRF_ERROR_INVALID_STATE)
+    {
+        APP_ERROR_CHECK(err);
+    }
+}
+
 /**@brief     Function for handling the callback events from the dfu module.
  *            Callbacks are expected when \ref dfu_data_pkt_handle has been executed.
  *
@@ -311,9 +323,7 @@ static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t * p_data)
                 // Disconnect from peer.
                 if (IS_CONNECTED())
                 {
-                    err_code = sd_ble_gap_disconnect(m_conn_handle,
-                                                     BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-                    APP_ERROR_CHECK(err_code);
+                    disconnect_peer();
                 }
             }
             else
@@ -725,6 +735,7 @@ static void on_dfu_evt(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
     uint32_t           err_code;
     ble_dfu_resp_val_t resp_val;
 
+    if (m_tear_down_in_progress) return;
     switch (p_evt->ble_dfu_evt_type)
     {
         case BLE_DFU_VALIDATE:
@@ -739,17 +750,11 @@ static void on_dfu_evt(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
             break;
 
         case BLE_DFU_ACTIVATE_N_RESET:
-            restore_ble_connection_policy();
-            err_code = dfu_transport_ble_close();
-            APP_ERROR_CHECK(err_code);
-
-            // With the S110 Flash API it is safe to initiate the activate before connection is
-            // fully closed.
-            err_code = dfu_image_activate();
-            if (err_code != NRF_SUCCESS)
-            {
-                dfu_reset();
-            }
+            // S140 can starve the settings-page erase on a live link.
+            // Teardown owns this disconnect. Skip the Legacy restart path.
+            dfu_transport_ble_close();
+            link_checked_ms = board_millis();
+            activate_pending = true;
             break;
 
         case BLE_DFU_SYS_RESET:
@@ -1085,17 +1090,7 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
         case BLE_GATTS_EVT_TIMEOUT:
             if (p_ble_evt->evt.gatts_evt.params.timeout.src == BLE_GATT_TIMEOUT_SRC_PROTOCOL)
             {
-                err_code = sd_ble_gap_disconnect(m_conn_handle,
-                                                 BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-#ifdef DUAL_BLE_DFU
-                // The queued timeout may follow an already terminated link.
-                // Preserve the resumable session until DISCONNECTED is handled.
-                if (err_code == BLE_ERROR_INVALID_CONN_HANDLE || err_code == NRF_ERROR_INVALID_STATE)
-                {
-                    err_code = NRF_SUCCESS;
-                }
-#endif
-                APP_ERROR_CHECK(err_code);
+                disconnect_peer();
             }
             break;
 
@@ -1233,11 +1228,29 @@ static void on_ble_evt(ble_evt_t * p_ble_evt)
     on_ble_evt(p_ble_evt);
 }
 
+void dfu_transport_ble_poll(void)
+{
+    // DISCONNECTED clears the handle. Bound a lost event to one supervision
+    // timeout plus margin. The bank still requires a successful VALIDATE.
+    if (activate_pending && (!IS_CONNECTED() || board_millis() - link_checked_ms >= 5000u))
+    {
+        activate_pending = false;
+        if (dfu_image_activate() != NRF_SUCCESS) dfu_reset();
+    }
+    if (IS_CONNECTED() && !m_tear_down_in_progress)
+    {
+        // A Legacy receipt paces the next burst. Drain actual writes first.
+        // The protected first page and partial words may still be in RAM.
+        if (pstorage_write_pending()) return;
 #ifdef DUAL_BLE_DFU
-void dfu_transport_ble_poll(void) {
-    if (IS_CONNECTED() && !m_tear_down_in_progress) secure_dfu_ble_poll(&m_secure_dfu);
+        secure_dfu_ble_poll(secure_dfu_ble_legacy_active() ? &m_dfu : &m_secure_dfu);
+#else
+        APP_ERROR_CHECK(ble_dfu_poll(&m_dfu));
+#endif
+    }
 }
 
+#ifdef DUAL_BLE_DFU
 void dfu_secure_connection_policy(bool writing) {
     if (writing) prioritize_flash_writes_over_ble();
     else prioritize_ble_over_flash_writes();
@@ -1281,7 +1294,9 @@ static void gap_params_init(void)
 __attribute__((unused))
 static void service_error_handler(uint32_t nrf_error)
 {
-    APP_ERROR_HANDLER(nrf_error);
+    // Authorization or CCCD access may race link teardown too.
+    if (nrf_error != BLE_ERROR_INVALID_CONN_HANDLE && nrf_error != NRF_ERROR_INVALID_STATE)
+        APP_ERROR_HANDLER(nrf_error);
 }
 
 
@@ -1386,6 +1401,7 @@ uint32_t dfu_transport_ble_update_start(void)
     mp_final_packet = NULL;
 
     m_tear_down_in_progress = false;
+    activate_pending = false;
     m_pkt_type              = PKT_TYPE_INVALID;
     m_ble_data_policy_active = false;
     m_service_change_pending = false;
@@ -1430,21 +1446,12 @@ uint32_t dfu_transport_ble_update_start(void)
 
 uint32_t dfu_transport_ble_close()
 {
-    uint32_t err_code;
-
     restore_ble_connection_policy();
     m_tear_down_in_progress = true;
 
     if (IS_CONNECTED())
     {
-        // Disconnect from peer.
-        err_code = sd_ble_gap_disconnect(m_conn_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-        // The peer may already be gone while its disconnect event is queued.
-        // Closing an already closed link must allow image activation to finish.
-        if (err_code != BLE_ERROR_INVALID_CONN_HANDLE && err_code != NRF_ERROR_INVALID_STATE)
-        {
-            APP_ERROR_CHECK(err_code);
-        }
+        disconnect_peer();
     }
     else
     {

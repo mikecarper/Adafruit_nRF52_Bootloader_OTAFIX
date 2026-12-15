@@ -411,32 +411,9 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 static int tinf_inflate_block_data(struct tinf_data *d, struct tinf_tree *lt,
                                    struct tinf_tree *dt)
 {
-	/* Extra bits and base tables for length codes */
-	static const unsigned char length_bits[30] = {
-		0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
-		1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
-		4, 4, 4, 4, 5, 5, 5, 5, 0, 127
-	};
-
-	static const unsigned short length_base[30] = {
-		 3,  4,  5,   6,   7,   8,   9,  10,  11,  13,
-		15, 17, 19,  23,  27,  31,  35,  43,  51,  59,
-		67, 83, 99, 115, 131, 163, 195, 227, 258,   0
-	};
-
-	/* Extra bits and base tables for distance codes */
-	static const unsigned char dist_bits[30] = {
-		0, 0,  0,  0,  1,  1,  2,  2,  3,  3,
-		4, 4,  5,  5,  6,  6,  7,  7,  8,  8,
-		9, 9, 10, 10, 11, 11, 12, 12, 13, 13
-	};
-
-	static const unsigned short dist_base[30] = {
-		   1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
-		  33,   49,   65,   97,  129,  193,  257,   385,   513,   769,
-		1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
-	};
-
+	/* OTAFIX: compute RFC 1951 section 3.2.5 bases in place. These
+	 * tables otherwise occupy 180 bytes of uncompressed startup flash.
+	 * The caller validates the symbols before the shifts below. */
 	for (;;) {
 		int sym = tinf_decode_symbol(d, lt);
 
@@ -467,9 +444,15 @@ static int tinf_inflate_block_data(struct tinf_data *d, struct tinf_tree *lt,
 
 			sym -= 257;
 
-			/* Possibly get more bits from length code */
-			length = tinf_getbits_base(d, length_bits[sym],
-			                           length_base[sym]);
+			/* Four lengths per extra-bit group, except symbol 285. */
+			if (sym < 8) {
+				length = sym + 3;
+			} else if (sym == 28) {
+				length = 258;
+			} else {
+				int bits = (sym >> 2) - 1;
+				length = 3 + ((4 + (sym & 3)) << bits) + tinf_getbits(d, bits);
+			}
 
 			dist = tinf_decode_symbol(d, dt);
 
@@ -478,9 +461,13 @@ static int tinf_inflate_block_data(struct tinf_data *d, struct tinf_tree *lt,
 				return TINF_DATA_ERROR;
 			}
 
-			/* Possibly get more bits from distance code */
-			offs = tinf_getbits_base(d, dist_bits[dist],
-			                         dist_base[dist]);
+			/* Two distances per extra-bit group. */
+			if (dist < 4) {
+				offs = dist + 1;
+			} else {
+				int bits = (dist >> 1) - 1;
+				offs = 1 + ((2 + (dist & 1)) << bits) + tinf_getbits(d, bits);
+			}
 
 			if (offs > d->dest - d->dest_start) {
 				return TINF_DATA_ERROR;

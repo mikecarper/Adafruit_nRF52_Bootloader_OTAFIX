@@ -386,8 +386,8 @@ static void pstorage_process(void) {
 }
 #ifdef DUAL_BLE_DFU
 static bool secure_dfu_ble_waiting_for_receipt(void) { return false; }
-static void dfu_transport_ble_poll(void) { if (!gesture) { assert(storage == 1); ++polls; } }
 #endif
+static void dfu_transport_ble_poll(void) { if (!gesture) { assert(storage == 1); ++polls; } }
 #ifdef NRF_USBD
 #define POWER_USBREGSTATUS_VBUSDETECT_Msk 1u
 static struct { uint32_t USBREGSTATUS; } power = {1};
@@ -437,11 +437,7 @@ int main(void) {
       wait_for_events();
       assert(scheduled == (active ? 2u : 1u));
       assert(storage == (active ? 1u : 0u));
-#ifdef DUAL_BLE_DFU
       assert(polls == (active ? 1u : 0u));
-#else
-      assert(polls == 0);
-#endif
       assert(reloads == (watchdog ? scheduled * 8u : 0u));
 #ifdef NRF_USBD
       assert(usb_tasks == scheduled && usb_flushes == scheduled);

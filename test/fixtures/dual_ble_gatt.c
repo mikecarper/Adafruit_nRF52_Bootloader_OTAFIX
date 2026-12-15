@@ -134,6 +134,12 @@ int main(void) {
     write_value(lp, packet, 1, false); write_value(sp, packet, 1, false);
     assert(!legacy_packets && !receipts && !secure_dfu_ble_has_session());
     write_value(lc, count, 1, true);
+    assert(!reply_len && !receipts); // Nothing before the storage drain.
+    ble_evt_t tx = {0};
+    tx.header.evt_id = BLE_GATTS_EVT_HVN_TX_COMPLETE;
+    ble_evt_dispatch(&tx);
+    assert(!receipts); // The Secure service cannot send a Legacy reply.
+    secure_dfu_ble_poll(&m_dfu);
     assert(auth_status == BLE_GATT_STATUS_SUCCESS && legacy_control == 1 && notification_handle == lc);
     assert(reply_len == 7 && reply[0] == 0x10 && reply[1] == 0x07 && reply[2] == 1);
     write_value(sc, create, sizeof(create), false);

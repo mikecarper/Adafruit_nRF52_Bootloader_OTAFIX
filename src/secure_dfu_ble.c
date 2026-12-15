@@ -34,13 +34,26 @@ static uint32_t          last_notification_attempt;
 static enum { DFU_UNCLAIMED, DFU_LEGACY, DFU_SECURE } owner;
 
 bool secure_dfu_ble_claim_legacy(void) {
-  if (owner == DFU_SECURE) return false;
+  // An unclaimed read-only status response still belongs to FE59.
+  if (owner == DFU_SECURE || (owner == DFU_UNCLAIMED && queue_count)) return false;
   owner = DFU_LEGACY;
+  notifications_enabled = true; // Legacy CCCD checked before claiming.
   return true;
 }
 
 bool secure_dfu_ble_legacy_active(void) {
   return owner == DFU_LEGACY;
+}
+
+// Only one receiver owns the link. Reuse its bounded TX queue and retries.
+// Replies are filled synchronously, then drained from the foreground after
+// flash has caught up. No BLE callback can flush them on the other handle.
+uint8_t *secure_dfu_ble_legacy_reply(uint8_t length) {
+  if (queue_count == 8) return NULL;
+  uint8_t slot = (queue_head + queue_count++) % 8;
+  lengths[slot] = length;
+  final_notifications[slot] = false;
+  return notifications[slot];
 }
 
 bool secure_dfu_ble_has_session(void) {
@@ -164,12 +177,10 @@ static void flush_notifications(ble_dfu_t *service) {
     params.type                   = BLE_GATT_HVX_NOTIFICATION;
     params.p_len                  = &len;
     params.p_data                 = notifications[queue_head];
-    last_notification_attempt     = app_timer_cnt_get();
-    uint32_t err                  = sd_ble_gatts_hvx(service->conn_handle, &params);
-    if (err == NRF_ERROR_RESOURCES || err == NRF_ERROR_BUSY) {
-      return;
-    }
-    if (err == NRF_ERROR_INVALID_STATE || err == BLE_ERROR_GATTS_SYS_ATTR_MISSING) {
+    uint32_t err = sd_ble_gatts_hvx(service->conn_handle, &params);
+    if (err == NRF_ERROR_RESOURCES || err == NRF_ERROR_BUSY ||
+        err == NRF_ERROR_INVALID_STATE || err == BLE_ERROR_GATTS_SYS_ATTR_MISSING) {
+      last_notification_attempt = app_timer_cnt_get();
       return;
     }
     if (err == BLE_ERROR_INVALID_CONN_HANDLE || err == NRF_ERROR_TIMEOUT) {
@@ -181,6 +192,7 @@ static void flush_notifications(ble_dfu_t *service) {
       return;
     }
     APP_ERROR_CHECK(err);
+    last_notification_attempt = 0;
     ++tx_pending;
     if (final_notifications[queue_head]) {
       final_response_sent = true;
@@ -195,7 +207,8 @@ void secure_dfu_ble_poll(ble_dfu_t *service) {
   // never from flash_wait. A blocked first receipt has no HVN_TX_COMPLETE to
   // wake it, so retry from the existing main loop at most every 100 ms.
   if (!connection_blocked && queue_count && notifications_enabled && service->conn_handle != BLE_CONN_HANDLE_INVALID &&
-      app_timer_cnt_diff_compute(app_timer_cnt_get(), last_notification_attempt) >= APP_TIMER_TICKS(100)) {
+      (!last_notification_attempt ||
+       app_timer_cnt_diff_compute(app_timer_cnt_get(), last_notification_attempt) >= APP_TIMER_TICKS(100))) {
     flush_notifications(service);
   }
 }
@@ -266,7 +279,7 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       // Session metadata, CRCs, and the partial object remain in RAM.
       break;
     case BLE_GATTS_EVT_HVN_TX_COMPLETE:
-      if (connection_blocked) {
+      if (owner == DFU_LEGACY || connection_blocked) {
         break;
       }
       if (event->evt.gatts_evt.params.hvn_tx_complete.count <= tx_pending) {
@@ -281,7 +294,7 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       }
       break;
     case BLE_GATTS_EVT_WRITE: {
-      if (connection_blocked || service->conn_handle == BLE_CONN_HANDLE_INVALID) {
+      if (owner == DFU_LEGACY || connection_blocked || service->conn_handle == BLE_CONN_HANDLE_INVALID) {
         break;
       }
       const ble_gatts_evt_write_t *w = &event->evt.gatts_evt.params.write;
@@ -300,7 +313,7 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       if (w->offset != 0 || (w->op != BLE_GATTS_OP_WRITE_REQ && w->op != BLE_GATTS_OP_WRITE_CMD)) {
         break;
       }
-      if (owner == DFU_LEGACY || !w->len || (!control && owner != DFU_SECURE)) {
+      if (!w->len || (!control && owner != DFU_SECURE)) {
         break;
       }
       if (queue_count == 8) {

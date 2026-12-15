@@ -48,7 +48,8 @@ class BleDfuSharedTests(unittest.TestCase):
         control_write = "__attribute__((noinline)) static uint32_t on_ctrl_pt_write("
         signatures = ("static uint32_t dfu_characteristic_add(", "static uint32_t dfu_pkt_char_add(",
                       "static uint32_t dfu_rev_char_add(", "static uint32_t dfu_ctrl_pt_add(",
-                      "uint32_t ble_dfu_init(", "static uint32_t dfu_notification_send(",
+                      "uint32_t ble_dfu_init(", "uint32_t ble_dfu_poll(", "static void on_disconnect(",
+                      "static uint32_t dfu_notification_send(",
                       "uint32_t ble_dfu_bytes_rcvd_report(", "uint32_t ble_dfu_pkts_rcpt_notify(",
                       "uint32_t ble_dfu_response_send(", "static bool is_cccd_configured(",
                       control_write)
@@ -117,6 +118,9 @@ static inline uint8_t uint32_encode(uint32_t value, uint8_t *out) {
 
     def test_notification_bytes_and_wide_value_casts_are_unchanged(self):
         self.run_scenario(2)
+
+    def test_lost_link_discards_backlog_and_never_replays_to_next_peer(self):
+        self.run_scenario(8)
 
     def test_resource_retries_rebuild_packet_and_inout_length(self):
         self.run_scenario(3)

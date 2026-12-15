@@ -16,6 +16,7 @@
 #include "ble_srv_common.h"
 #include <stddef.h>
 #include "sdk_common.h"
+#include "boards.h"
 #ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
 #endif
@@ -43,7 +44,21 @@ enum
 };
 
 static bool     m_is_dfu_service_initialized = false;                           /**< Variable to check if the DFU service was initialized by the application.*/
+#ifndef DUAL_BLE_DFU
 static uint8_t  m_notif_buffer[MAX_NOTIF_BUFFER_LEN];                           /**< Buffer used for sending notifications to peer. */
+
+// Legacy control responses and packet receipts share the same ordered pipe.
+// Store values, never pointers into a caller's packet or the SoftDevice.
+typedef struct {
+    uint32_t count;
+    uint16_t response;
+    uint8_t length;
+} legacy_reply_t;
+static legacy_reply_t replies[8];
+static uint8_t head, queued;
+static uint32_t retry_at;
+static bool blocked;
+#endif
 
 // Preserve the three existing attributes and their call order, sharing only
 // construction of their identical zeroed metadata. Do not clone this helper
@@ -335,7 +350,12 @@ static void on_write(ble_dfu_t * p_dfu, ble_evt_t * p_ble_evt)
  */
 static void on_disconnect(ble_dfu_t * p_dfu, ble_evt_t * p_ble_evt)
 {
+    (void)p_ble_evt;
     p_dfu->conn_handle = BLE_CONN_HANDLE_INVALID;
+#ifndef DUAL_BLE_DFU
+    queued = 0;
+    blocked = false;
+#endif
 }
 
 
@@ -428,51 +448,65 @@ void ble_dfu_on_ble_evt(ble_dfu_t * p_dfu, ble_evt_t * p_ble_evt)
 }
 
 
-// The three public notifications differ only in their fixed wire length and
-// two response bytes. Keep state checks and each resource retry identical,
-// rebuilding both the packet and the SoftDevice's in/out length every time.
+#ifndef DUAL_BLE_DFU
+// Submit one notification at a time, after the foreground has drained flash.
+// A busy TX queue must yield to disconnect, storage and timeout processing.
+uint32_t ble_dfu_poll(ble_dfu_t * p_dfu)
+{
+    if (!queued || (blocked && board_millis() - retry_at < 20u)) return NRF_SUCCESS;
+    legacy_reply_t const *reply = &replies[head];
+    uint16_t length = reply->length;
+    m_notif_buffer[0] = length == 5u ? OP_CODE_PKT_RCPT_NOTIF : OP_CODE_RESPONSE;
+    m_notif_buffer[1] = (uint8_t)reply->response;
+    m_notif_buffer[2] = (uint8_t)(reply->response >> 8);
+    if (length != 3u) uint32_encode(reply->count, &m_notif_buffer[length - sizeof(uint32_t)]);
+
+    ble_gatts_hvx_params_t params = {0};
+    params.handle = p_dfu->dfu_ctrl_pt_handles.value_handle;
+    params.type = BLE_GATT_HVX_NOTIFICATION;
+    params.p_len = &length;
+    params.p_data = m_notif_buffer;
+    uint32_t err = sd_ble_gatts_hvx(p_dfu->conn_handle, &params);
+    blocked = err == NRF_ERROR_RESOURCES || err == NRF_ERROR_BUSY || err == NRF_ERROR_INVALID_STATE;
+    if (blocked)
+    {
+        retry_at = board_millis();
+        return NRF_SUCCESS;
+    }
+    if (err == BLE_ERROR_INVALID_CONN_HANDLE || err == NRF_ERROR_TIMEOUT)
+    {
+        // The disconnect event can be behind the last storage callback.
+        queued = 0;
+        return NRF_SUCCESS;
+    }
+    head = (head + 1u) % 8u;
+    --queued;
+    return err;
+}
+
+#endif
+
 __attribute__((noinline, noclone))
 static uint32_t dfu_notification_send(ble_dfu_t * p_dfu, uint16_t length,
                                        uint16_t response, uint32_t count)
 {
-    if (p_dfu == NULL)
-    {
-        return NRF_ERROR_NULL;
-    }
-
-    if ((p_dfu->conn_handle == BLE_CONN_HANDLE_INVALID) || !m_is_dfu_service_initialized)
-    {
+    if (p_dfu == NULL) return NRF_ERROR_NULL;
+    if (p_dfu->conn_handle == BLE_CONN_HANDLE_INVALID || !m_is_dfu_service_initialized)
         return NRF_ERROR_INVALID_STATE;
-    }
-
-    uint32_t err_code;
-	do {
-
-        ble_gatts_hvx_params_t hvx_params;
-        uint16_t               index = length;
-
-        m_notif_buffer[0] = length == 5u ? OP_CODE_PKT_RCPT_NOTIF : OP_CODE_RESPONSE;
-        m_notif_buffer[1] = (uint8_t)response;
-        m_notif_buffer[2] = (uint8_t)(response >> 8);
-        if (length != 3u) {
-            // Receipt: opcode + u32. Size report: response header + u32.
-            uint32_encode(count, &m_notif_buffer[length - sizeof(uint32_t)]);
-        }
-
-        memset(&hvx_params, 0, sizeof(hvx_params));
-
-        hvx_params.handle = p_dfu->dfu_ctrl_pt_handles.value_handle;
-        hvx_params.type   = BLE_GATT_HVX_NOTIFICATION;
-        hvx_params.offset = 0;
-        hvx_params.p_len  = &index;
-        hvx_params.p_data = m_notif_buffer;
-
-        err_code = sd_ble_gatts_hvx(p_dfu->conn_handle, &hvx_params);
-    } while (err_code == NRF_ERROR_RESOURCES);
-
-    return err_code;
+#ifdef DUAL_BLE_DFU
+    uint8_t *out = secure_dfu_ble_legacy_reply(length);
+    if (!out) return NRF_ERROR_NO_MEM;
+    out[0] = length == 5u ? OP_CODE_PKT_RCPT_NOTIF : OP_CODE_RESPONSE;
+    out[1] = (uint8_t)response;
+    out[2] = (uint8_t)(response >> 8);
+    if (length != 3u) uint32_encode(count, &out[length - sizeof(uint32_t)]);
+#else
+    if (queued == 8u) return NRF_ERROR_NO_MEM;
+    replies[(head + queued) % 8u] = (legacy_reply_t){count, response, length};
+    ++queued;
+#endif
+    return NRF_SUCCESS;
 }
-
 
 uint32_t ble_dfu_bytes_rcvd_report(ble_dfu_t * p_dfu, uint32_t num_of_firmware_bytes_rcvd)
 {

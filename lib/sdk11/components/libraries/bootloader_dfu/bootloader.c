@@ -364,11 +364,8 @@ static void wait_for_events(void)
 #ifdef NRF_USBD
     if (m_update_status == BOOTLOADER_UPDATING) dfu_poll_usb_hotplug();
 #endif
-#ifdef DUAL_BLE_DFU
-    // Retry blocked receipts only after scheduler/transport work, and never
-    // after the DFU timeout or completion exit above.
+    // Pump receipts and deferred activation after BLE and storage events.
     dfu_transport_ble_poll();
-#endif
   }
 }
 

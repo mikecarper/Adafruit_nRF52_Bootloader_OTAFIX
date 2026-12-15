@@ -369,7 +369,9 @@ class SecureDfuBleSourceGuard(unittest.TestCase):
         # Source guard, not a simulated SoftDevice: the protocol state-machine
         # tests above separately exercise repeated COMMAND/DATA execution.
         source = ' '.join((ROOT / 'src/secure_dfu_ble.c').read_text().split())
-        marker = source.split('final_notifications[slot] =', 1)[1].split(';', 1)[0]
+        legacy, secure = source.split('void secure_dfu_ble_event(', 1)
+        self.assertIn('final_notifications[slot] = false;', legacy)
+        marker = secure.split('final_notifications[slot] =', 1)[1].split(';', 1)[0]
         for required in ('control', 'w->len == 1', 'w->data[0] == 4',
                          'session.selected == 2', 'session.completed',
                          'lengths[slot] == 3', 'notifications[slot][2] == 1'):

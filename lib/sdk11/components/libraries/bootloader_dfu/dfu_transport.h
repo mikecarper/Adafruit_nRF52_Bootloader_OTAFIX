@@ -42,9 +42,7 @@ bool dfu_transport_ble_release_for_usb(void);
 void dfu_transport_ble_maintain(uint32_t now);
 uint32_t dfu_transport_ble_close();
 
-#ifdef DUAL_BLE_DFU
 void dfu_transport_ble_poll(void);
-#endif
 
 #endif // DFU_TRANSPORT_H__
 

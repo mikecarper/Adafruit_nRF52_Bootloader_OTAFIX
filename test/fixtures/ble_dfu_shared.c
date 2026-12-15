@@ -8,6 +8,9 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define VERIFY_SUCCESS(code) do { if ((code) != NRF_SUCCESS) return (code); } while (0)
 
+static uint32_t now;
+static uint32_t board_millis(void) { return now; }
+
 @PRODUCTION@
 
 static ble_dfu_t *active_dfu;
@@ -219,7 +222,19 @@ int main(int argc, char **argv) {
         } else {
           hvx_calls = 0; resources = scenario == 3 ? 2 : 0;
           final_result = iteration % 2 ? NRF_SUCCESS : 0x90;
-          assert(send(kind, &dfu, count, proc, result) == final_result);
+          assert(send(kind, &dfu, count, proc, result) == NRF_SUCCESS);
+          assert(!hvx_calls && queued == 1);
+          if (scenario == 3) {
+            now = UINT32_MAX - 10;
+            for (unsigned attempt = 1; attempt <= 2; ++attempt) {
+              assert(ble_dfu_poll(&dfu) == NRF_SUCCESS);
+              assert(hvx_calls == attempt && queued == 1);
+              now += 19;
+              assert(ble_dfu_poll(&dfu) == NRF_SUCCESS && hvx_calls == attempt);
+              ++now;
+            }
+          }
+          assert(ble_dfu_poll(&dfu) == final_result && !queued);
           assert(hvx_calls == (scenario == 3 ? 3u : 1u));
         }
       }
@@ -249,6 +264,7 @@ int main(int argc, char **argv) {
           if (opcode <= 2 && opcode != 0 && len < 2) expect(0, 0, opcode, BLE_DFU_RESP_VAL_OPER_FAILED);
           else expect(0, 0, opcode, BLE_DFU_RESP_VAL_NOT_SUPPORTED);
           assert(on_ctrl_pt_write(&dfu, active_write) == authorize_result);
+          assert(ble_dfu_poll(&dfu) == NRF_SUCCESS);
           assert(authorize_calls == 1);
           if (scenario == 6) {
             assert(control_events == 0 && hvx_calls == 0);
@@ -284,6 +300,23 @@ int main(int argc, char **argv) {
     assert(on_ctrl_pt_write(&dfu, active_write) == NRF_SUCCESS);
     assert(authorize_calls == 1 && !control_events && !hvx_calls);
     assert(strcmp(trace, "GA") == 0);
+  } else if (scenario == 8) {
+    m_is_dfu_service_initialized = true;
+    dfu.conn_handle = 17; dfu.dfu_ctrl_pt_handles.value_handle = 99;
+    const uint32_t errors[] = {NRF_ERROR_BUSY, NRF_ERROR_INVALID_STATE,
+                               BLE_ERROR_INVALID_CONN_HANDLE, NRF_ERROR_TIMEOUT};
+    for (unsigned i = 0; i < 4; i++) {
+      final_result = errors[i];
+      expect(1, 128, 0, 0);
+      assert(ble_dfu_pkts_rcpt_notify(&dfu, 128) == NRF_SUCCESS);
+      assert(ble_dfu_pkts_rcpt_notify(&dfu, 256) == NRF_SUCCESS);
+      assert(ble_dfu_poll(&dfu) == NRF_SUCCESS);
+      assert(queued == (i < 2 ? 2u : 0u));
+      on_disconnect(&dfu, NULL);
+      dfu.conn_handle = 18;
+      now += 100;
+      assert(!queued && ble_dfu_poll(&dfu) == NRF_SUCCESS && hvx_calls == i + 1);
+    }
   } else abort();
   return 0;
 }

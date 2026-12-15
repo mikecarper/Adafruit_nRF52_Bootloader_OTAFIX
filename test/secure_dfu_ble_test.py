@@ -532,12 +532,15 @@ class SecureDfuDisconnectTest(unittest.TestCase):
         poll = poll[:poll.index('void dfu_secure_connection_policy')]
         self.assertIn('IS_CONNECTED()', poll)
         self.assertIn('!m_tear_down_in_progress', poll)
-        self.assertIn('secure_dfu_ble_poll(&m_secure_dfu)', poll)
+        self.assertIn('secure_dfu_ble_poll(secure_dfu_ble_legacy_active() ? &m_dfu : &m_secure_dfu)', poll)
 
     def test_close_tolerates_already_disconnected_peer_in_both_profiles(self):
         # Execute the shared transport's actual close function and timeout case;
         # the full BLE harness above mocks this backend boundary.
         source = (ROOT / 'lib/sdk11/components/libraries/bootloader_dfu/dfu_transport_ble.c').read_text()
+        from ble_recovery_test import function
+        peer = function(source, 'static void disconnect_peer(')
+        poll = function(source, 'void dfu_transport_ble_poll(void)')
         close = source[source.index('uint32_t dfu_transport_ble_close()'):]
         close = close[:close.index('\n#ifdef CFG_DEBUG')]
         timeout = source[source.index('        case BLE_GATTS_EVT_TIMEOUT:'):]
@@ -555,15 +558,25 @@ class SecureDfuDisconnectTest(unittest.TestCase):
 #define BLE_DFU_ACTIVATE_N_RESET 2
 #define BLE_GATTS_EVT_TIMEOUT 1
 #define BLE_GATT_TIMEOUT_SRC_PROTOCOL 0
-#define IS_CONNECTED() 1
+#define IS_CONNECTED() (m_conn_handle != 0xffffu)
 #define APP_ERROR_CHECK(error) do { \
     uint32_t code = (error); \
     if (code != NRF_SUCCESS) { fault = code; longjmp(fault_reset, 1); } \
 } while (0)
 static jmp_buf fault_reset;
 static uint16_t m_conn_handle;
-static bool m_tear_down_in_progress;
-static uint32_t injected, fault, activations;
+static bool m_tear_down_in_progress, activate_pending, flash_busy;
+static uint32_t injected, fault, activations, now, link_checked_ms, sends;
+static uint32_t board_millis(void) { return now; }
+static bool pstorage_write_pending(void) { return flash_busy; }
+static unsigned m_dfu;
+#ifdef DUAL_BLE_DFU
+static unsigned m_secure_dfu;
+static bool secure_dfu_ble_legacy_active(void) { return true; }
+static void secure_dfu_ble_poll(unsigned *service) { assert(service == &m_dfu); ++sends; }
+#else
+static unsigned ble_dfu_poll(unsigned *service) { assert(service == &m_dfu); ++sends; return 0; }
+#endif
 static uint32_t dfu_image_activate(void) {
   assert(m_tear_down_in_progress); ++activations; return NRF_SUCCESS;
 }
@@ -578,37 +591,58 @@ static uint32_t sd_ble_gap_disconnect(uint16_t handle, uint8_t reason) {
 static void handle_timeout(void) {
   struct { struct { struct { struct { struct { uint8_t src; } timeout; } params; }
            gatts_evt; } evt; } event = {0}, *p_ble_evt = &event;
-  uint32_t err_code;
   switch (BLE_GATTS_EVT_TIMEOUT) {
 '''
         activate_wrapper = r'''
 static void handle_activate(void) {
-  uint32_t err_code;
   switch (BLE_DFU_ACTIVATE_N_RESET) {
 '''
         main = r'''
 int main(void) {
   const uint32_t errors[] = {NRF_SUCCESS, BLE_ERROR_INVALID_CONN_HANDLE,
                             NRF_ERROR_INVALID_STATE, NRF_ERROR_INVALID_PARAM};
+  m_conn_handle = 42;
+  flash_busy = true;
+  dfu_transport_ble_poll();
+  assert(sends == 0);
+  flash_busy = false;
+  dfu_transport_ble_poll();
+  assert(sends == 1);
   for (unsigned i = 0; i < 4; ++i) {
     injected = errors[i];
     const bool link_closed = injected == BLE_ERROR_INVALID_CONN_HANDLE || injected == NRF_ERROR_INVALID_STATE;
-    fault = activations = 0;
-    if (setjmp(fault_reset) == 0) handle_activate();
-    assert(m_tear_down_in_progress && fault == (link_closed ? NRF_SUCCESS : injected));
-    assert(activations == (unsigned)(link_closed || injected == NRF_SUCCESS));
+    const uint32_t expected = link_closed ? NRF_SUCCESS : injected;
+    for (unsigned lost_event = 0; lost_event < 2; ++lost_event) {
+      m_conn_handle = 42;
+      now = UINT32_MAX - 100u;
+      m_tear_down_in_progress = false;
+      fault = activations = 0;
+      if (setjmp(fault_reset) == 0) handle_activate();
+      assert(m_tear_down_in_progress && fault == expected);
+      dfu_transport_ble_poll();
+      assert(!activations);
+      if (lost_event) {
+        now += 4999;
+        dfu_transport_ble_poll();
+        assert(!activations);
+        ++now;
+      } else {
+        m_conn_handle = 0xffffu;
+      }
+      dfu_transport_ble_poll();
+      m_conn_handle = 0xffffu;
+      dfu_transport_ble_poll();
+      assert(activations == (unsigned)(expected == NRF_SUCCESS));
+      assert(sends == 1 && !activate_pending);
+    }
     fault = 0;
     if (setjmp(fault_reset) == 0) handle_timeout();
-#ifdef DUAL_BLE_DFU
-    assert(fault == (link_closed ? NRF_SUCCESS : injected));
-#else
-    assert(fault == injected);
-#endif
+    assert(fault == expected);
   }
   return 0;
 }
 '''
-        code = (prefix + close + timeout_wrapper + timeout + '\n}}\n' +
+        code = (prefix + peer + close + poll + timeout_wrapper + timeout + '\n}}\n' +
                 activate_wrapper + activate + '\n}}\n' + main)
         sdk = ROOT / 'lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include'
         with tempfile.TemporaryDirectory(prefix='otafix-disconnect-') as directory:

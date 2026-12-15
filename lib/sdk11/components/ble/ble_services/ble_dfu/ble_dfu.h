@@ -169,6 +169,11 @@ typedef struct
  */
 void ble_dfu_on_ble_evt(ble_dfu_t * p_dfu, ble_evt_t * p_ble_evt);
 
+#ifndef DUAL_BLE_DFU
+/** Send at most one queued Legacy response from the foreground. */
+uint32_t ble_dfu_poll(ble_dfu_t * p_dfu);
+#endif
+
 /**@brief      Function for initializing the DFU service.
  *
  * @param[out] p_dfu        Device Firmware Update service structure. This structure will have to be
