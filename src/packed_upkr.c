@@ -1,0 +1,95 @@
+// Byte-mode Upkr 0.2.3, -p 2. Format and probability model from
+// https://github.com/exoticorn/upkr (Unlicense). All code here runs before
+// the SRAM image exists. Keep the packed_boot_ prefix for the linker script.
+#include "packed_upkr.h"
+#include "watchdog.h"
+
+#include <string.h>
+
+typedef struct {
+  const uint8_t *next;
+  const uint8_t *end;
+  uint32_t       state;
+  uint8_t        probs[512 + 1 + 64 + 64];
+  bool           failed;
+} upkr_stream_t;
+
+static unsigned packed_boot_bit(upkr_stream_t *s, unsigned context) {
+  uint32_t state = s->state;
+  while (state < 4096) {
+    if (s->next == s->end) {
+      s->failed = true;
+      return 0;
+    }
+    state = (state << 8) | *s->next++;
+  }
+  unsigned p = s->probs[context];
+  unsigned low = state & 255;
+  if (low < p) {
+    s->state = p * (state >> 8) + low;
+    s->probs[context] = p + ((264 - p) >> 4);
+    return 1;
+  }
+  s->state = (256 - p) * (state >> 8) + low - p;
+  s->probs[context] = p - ((p + 8) >> 4);
+  return 0;
+}
+
+// Interleaved gamma code. The program is at most 64 KiB, so neither a
+// length nor a distance plus one can require more than 17 bits.
+static unsigned packed_boot_number(upkr_stream_t *s, unsigned context) {
+  unsigned value = 0;
+  for (unsigned bit = 0; bit <= 16; ++bit, context += 2) {
+    if (!packed_boot_bit(s, context)) return value | (1u << bit);
+    value |= packed_boot_bit(s, context + 1) << bit;
+  }
+  s->failed = true;
+  return 0;
+}
+
+bool packed_boot_upkr(uint8_t *output, unsigned size, const uint8_t *input, unsigned stored) {
+  upkr_stream_t s;
+  s.next = input;
+  s.end = input + stored;
+  s.state = 0;
+  s.failed = false;
+  memset(s.probs, 128, sizeof(s.probs));
+
+  unsigned pos = 0, distance = 0, last_feed = 0;
+  bool previous_match = false;
+  while (!s.failed) {
+    unsigned base = (pos & 1u) << 8;
+    if (packed_boot_bit(&s, base)) {
+      if (previous_match || packed_boot_bit(&s, 512)) {
+        distance = packed_boot_number(&s, 513) - 1;
+        if (!distance) {
+          // The end marker must consume the entire stream and restore the
+          // encoder's initial rANS state. The caller also checks the CRC.
+          return !s.failed && pos == size && s.next == s.end && s.state == 4096;
+        }
+      }
+      unsigned length = packed_boot_number(&s, 577);
+      if (s.failed || !distance || distance > pos || length > size - pos) return false;
+      while (length--) {
+        output[pos] = output[pos - distance];
+        ++pos;
+        if (pos - last_feed >= 4096) {
+          otafix_watchdog_feed();
+          last_feed = pos;
+        }
+      }
+      previous_match = true;
+    } else {
+      if (pos == size) return false;
+      unsigned value = 1;
+      while (value < 256) value = (value << 1) | packed_boot_bit(&s, base + value);
+      output[pos++] = (uint8_t)value;
+      if (pos - last_feed >= 4096) {
+        otafix_watchdog_feed();
+        last_feed = pos;
+      }
+      previous_match = false;
+    }
+  }
+  return false;
+}

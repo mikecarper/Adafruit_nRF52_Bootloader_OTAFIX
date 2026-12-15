@@ -84,6 +84,7 @@ jobs:
 
     - name: Install Tools
       run: |
+        cargo install upkr --version 0.2.3 --locked
         pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools -r tools/requirements-packed.txt
 
     - name: Build normal Secure BLE, Legacy BLE and USB bootloaders
@@ -122,8 +123,7 @@ jobs:
         grep -Fxq 'SIGNED_FW:BOOL=OFF' cmake-build-${{ matrix.board }}/CMakeCache.txt
         cmake --build cmake-build-${{ matrix.board }}
 
-    - name: Verify startup with USB interrupts packed into RAM
-      if: ${{ contains(fromJSON('["wiscore_rak4631_auto","wiscore_rak4631_w25q16","wiscore_rak4631_board_rak15001_slot_c","xiao_nrf52840_ble","xiao_nrf52840_ble_sense","lilygo_t_impulse_plus"]'), matrix.board) }}
+    - name: Verify packed startup on every board
       env:
         BOARD: ${{ matrix.board }}
       run: |
@@ -187,6 +187,7 @@ jobs:
 
       - name: Install Tools
         run: |
+          cargo install upkr --version 0.2.3 --locked
           pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools unicorn==2.1.4 -r tools/requirements-packed.txt
 
       - name: Run host tests

@@ -391,7 +391,7 @@ ifneq ($(strip $(PACKED_VARIANT) $(filter 1 lilygo_techo_lite muzi_base,$(OTAFIX
 ifneq ($(DEBUG),1)
 OTAFIX_PACKED_CODE := 1
 LD_FILE = linker/nrf52840_packed.ld
-C_SRC += src/packed_boot.c src/boards/rak_oled.c lib/tinf/tinflate.c
+C_SRC += src/packed_boot.c src/packed_upkr.c src/boards/rak_oled.c lib/tinf/tinflate.c
 IPATH += lib/tinf
 CFLAGS += -DOTAFIX_PACKED_CODE=1
 endif
@@ -953,7 +953,7 @@ linkermap: $(BUILD)/$(OUT_NAME).out
 
 # Create objects from C SRC files
 ifeq ($(OTAFIX_PACKED_CODE),1)
-$(OBJECT_BUILD)/src/packed_boot.o: private CFLAGS += -mno-unaligned-access
+$(OBJECT_BUILD)/src/packed_boot.o $(OBJECT_BUILD)/src/packed_upkr.o: private CFLAGS += -mno-unaligned-access
 $(OBJECT_BUILD)/lib/tinf/tinflate.o: private CFLAGS += -Wno-sign-compare -DNDEBUG -fno-lto -mno-unaligned-access
 $(BUILD)/$(OUT_NAME).out: tools/pack_boot_code.py tools/requirements-packed.txt
 .DELETE_ON_ERROR:

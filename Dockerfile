@@ -4,7 +4,11 @@
 # Initialize submodules and mount the checkout at /src; see README.md.
 # Trixie's native sanitizer runtime avoids Bookworm's GCC 12 ASan startup
 # failures on newer host kernels. This does not select the firmware compiler.
+FROM rust:1.90-trixie AS packer
+RUN cargo install upkr --version 0.2.3 --locked
+
 FROM debian:trixie-slim
+COPY --from=packer /usr/local/cargo/bin/upkr /usr/local/bin/upkr
 ARG ARM_GNU_RELEASE=14.2.rel1
 ARG ARM_GNU_INSTALL_BOTH=1
 COPY tools/requirements-packed.txt /tmp/requirements-packed.txt

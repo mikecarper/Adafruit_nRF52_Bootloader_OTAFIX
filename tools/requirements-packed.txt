@@ -1,2 +1,2 @@
 pyelftools==0.33
-zopfli==0.4.3
+# Also install the host encoder with cargo install upkr --version 0.2.3 --locked

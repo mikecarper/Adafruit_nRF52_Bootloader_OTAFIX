@@ -691,6 +691,11 @@ update; neither a name nor a shared USB VID/PID alone identifies an exact board.
 
 ## Building from source (Docker)
 
+The Docker image includes [Upkr](https://github.com/exoticorn/upkr) 0.2.3.
+For a native build, install it with `cargo install upkr --version 0.2.3 --locked`
+and keep the Cargo bin directory on PATH. Upkr compresses only the bootloader's
+own RAM code. Application ZIP, UF2, and tracker snapshot formats stay unchanged.
+
 The Docker environment installs Arm GNU Toolchains **14.2.Rel1 and 15.3.Rel1**,
 with pinned archive checksums for Linux x86_64 and AArch64. It includes Make and
 CMake, Node.js for CF2 inspection, and the Python DFU/signing dependencies.
@@ -800,6 +805,7 @@ Python's `cryptography` package and an unencrypted NIST P-256 private key that
 matches `SIGNED_FW_QX`/`SIGNED_FW_QY`:
 
 ```bash
+cargo install upkr --version 0.2.3 --locked
 python3 -m pip install adafruit-nrfutil intelhex cryptography -r tools/requirements-packed.txt
 make BOARD=heltec_t096 SIGNED_FW=1 \
   SIGNED_FW_QX='<32 comma-separated bytes>' \

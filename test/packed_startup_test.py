@@ -7,8 +7,8 @@ expected addresses and bytes, including the original, non-loadable RAM code.
 import argparse
 from pathlib import Path
 import struct
+import sys
 import unittest
-import zlib
 from binascii import crc_hqx
 
 try:
@@ -26,6 +26,10 @@ except ImportError as error:
     if __name__ == "__main__":
         raise SystemExit("Packed startup tests require pyelftools and unicorn 2.x") from error
     raise unittest.SkipTest("optional Cortex-M4 emulator is unavailable") from error
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import pack_boot_code
 
 
 FLASH = 0xF4000
@@ -105,7 +109,7 @@ class PackedStartup(unittest.TestCase):
         for first, end in self.reserved_ram:
             cpu.hook_add(UC_HOOK_MEM_WRITE, reset_or_retained_write, begin=first, end=end - 1)
         cpu.hook_add(UC_HOOK_MEM_WRITE, reset_or_retained_write, begin=AIRCR, end=AIRCR)
-        cpu.emu_start(self.vectors[1], 0, timeout=10_000_000, count=20_000_000)
+        cpu.emu_start(self.vectors[1], 0, timeout=10_000_000, count=35_000_000)
         return events
 
     def test_reset_expands_the_program(self):
@@ -280,17 +284,16 @@ class PackedStartup(unittest.TestCase):
                 check_text(text)
 
     def test_inherited_watchdog_serviced_while_unpacking(self):
-        # A large final stored block exercises DEFLATE's byte-copy loop. Its
-        # deliberately short output makes the reset path stop after inflation.
+        # A long overlapping match must service the watchdog even while
+        # copying. Its deliberately short output must stop before main.
         stored = b'x' * 10000
-        payload = b'\x01' + struct.pack('<HH', len(stored), 0xffff ^ len(stored)) + stored
-        header = struct.pack('<IH', zlib.crc32(stored), len(payload))
+        payload = pack_boot_code.pack(stored)
         offset = self.symbols["__packed_start"] - FLASH
         stored_image = bytearray(self.image)
-        stored_image[offset:offset + len(header) + len(payload)] = header + payload
+        stored_image[offset:offset + len(payload)] = payload
         for label, image, size, expected in [
             ('packed firmware', self.image, len(self.code), 'main'),
-            ('stored block', stored_image, len(stored), 'system-reset'),
+            ('long match', stored_image, len(stored), 'system-reset'),
         ]:
             with self.subTest(label=label):
                 self.check_watchdog(image, size, expected)
@@ -317,7 +320,7 @@ class PackedStartup(unittest.TestCase):
                                    for at in offsets for addr in (wdt + 0x600, wdt + 0x61C)])
         self.assertEqual(offsets[0], 0)
         self.assertEqual(progress[0], size)
-        self.assertTrue(all(0 <= b - a <= 4096 + 257 for a, b in zip(offsets, [*offsets[1:], size])))
+        self.assertTrue(all(0 <= b - a <= 4096 for a, b in zip(offsets, [*offsets[1:], size])))
 
     def test_corrupt_payload_never_executes(self):
         offset = self.symbols["__packed_start"] - FLASH

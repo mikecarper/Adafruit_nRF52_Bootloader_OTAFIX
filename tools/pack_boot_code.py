@@ -1,6 +1,7 @@
 """Pack the nRF52840 bootloader ELF before HEX/BIN manifest and UF2 packaging."""
 import argparse
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -8,10 +9,9 @@ import zlib
 
 try:
     from elftools.elf.elffile import ELFFile
-    from zopfli.zlib import compress
 except ImportError as exc:
-    raise SystemExit("Packed bootloader builds require pyelftools and Zopfli. "
-                     "Install them with python -m pip install -r tools/requirements-packed.txt") from exc
+    raise SystemExit("Packed bootloader builds require pyelftools. "
+                     "Install it with python -m pip install -r tools/requirements-packed.txt") from exc
 
 
 def encode_thumb_calls(raw):
@@ -32,12 +32,20 @@ def encode_thumb_calls(raw):
 
 
 def pack(raw, *, thumb_calls=False):
-    # Zopfli returns an RFC 1950 stream. Only its DEFLATE payload goes to
-    # tinf, so strip the two-byte header and four-byte Adler-32 trailer.
     filtered = encode_thumb_calls(raw) if thumb_calls else raw
-    compressed = compress(filtered, numiterations=1000)[2:-4]
-    if not 0 < len(compressed) <= 0xffff or zlib.decompress(compressed, wbits=-15) != filtered:
-        raise ValueError("invalid raw DEFLATE stream for packed bootloader")
+    upkr = shutil.which("upkr")
+    if not upkr:
+        raise SystemExit("Install the host packer with cargo install upkr --version 0.2.3 --locked")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "code").write_bytes(filtered)
+        for args in (["-9", "code", "packed"], ["-u", "packed", "decoded"]):
+            result = subprocess.run([upkr, "-p", "2", *args], cwd=root, capture_output=True)
+            if result.returncode:
+                raise RuntimeError(f"Upkr {args[0]} failed: {result.stderr.decode(errors='replace')}")
+        compressed = (root / "packed").read_bytes()
+        if not 0 < len(compressed) <= 0xffff or (root / "decoded").read_bytes() != filtered:
+            raise ValueError("invalid Upkr stream for packed bootloader")
     return struct.pack("<IH", zlib.crc32(raw), len(compressed)) + compressed
 
 

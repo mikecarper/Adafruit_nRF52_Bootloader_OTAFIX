@@ -32,7 +32,8 @@ same names. When a verification key is configured, a bad signature rejects
 the entire signed package. Set `SIGNED_FW` on to require a signature for DFU ZIPs.
 
 Install the packed-build dependencies with
-`python -m pip install -r tools/requirements-packed.txt`. Tagged builds enable
+`python -m pip install -r tools/requirements-packed.txt` and
+`cargo install upkr --version 0.2.3 --locked`. Tagged builds enable
 both Bluetooth services by default. For a Legacy-only build, set
 `DUAL_BLE_DFU=OFF` in CMake or `DUAL_BLE_DFU=0` in Make. The historical
 recovery and dual-bank profiles use Legacy BLE. The `SECURE_DFU_TEST`
@@ -84,7 +85,7 @@ turns off panel power when it gets no valid reply. [T114 panel specification](ht
 The T-Echo Lite detects the optional SSD1681 e-paper panel and refreshes
 the DFU label in the background. Its release builds, including keyed,
 dual-bank, and recovery profiles, pack the bootloader code with a Thumb
-call filter and DEFLATE to fit the display in flash.
+call filter and Upkr to fit the display in flash.
 For the T-Echo Lite build that accepts unsigned updates and also verifies
 an optional public key, the compact drive keeps `CURRENT.UF2`, leaves
 `INFO_UF2.TXT` empty and omits `INDEX.HTM`. The standard build without a
@@ -141,6 +142,45 @@ drive or scanning its directory does not extend this interval. A valid
 application starts after the reboot. A board without a valid application
 starts Bluetooth recovery. Reconnect USB to switch back while Bluetooth is idle.
 
+## Packed startup tests for 2.4.16 qualification
+
+On December 14, 2026 the Mercerwood Pi ran three decoders on the RAK3401
+using SWD and RAM only. All decoded the same 50,364 bytes of Thumb-filtered
+RAK3401 Auto code. Five runs per decoder produced CRC-32 `ecdf0840` each time.
+The CPU cycle counter at 64 MHz measured decoding with code and input in RAM.
+The timings exclude CRC verification, hardware setup and application startup.
+
+| Encoder | Compressed bytes | Decode time |
+| --- | ---: | ---: |
+| Zopfli DEFLATE, 1,000 iterations | 37,018 | 269.4 ms |
+| Raw LZMA1 | 34,154 | 273.9 ms |
+| [Upkr](https://github.com/exoticorn/upkr) 0.2.3, `-9 -p 2` | 35,008 | 391.8 ms |
+
+Upkr took 122.4 ms longer than DEFLATE. LZMA produced the smallest stream,
+but its reference decoder alone took 3,832 bytes. Upkr left the most space
+for bootloader features after counting the decoder. The radio restarted
+with its original application and OTAFIX 2.4.15. Physical cold boot and
+Bluetooth transfers with the new bootloader remain to be tested.
+
+CMake qualification builds saved 1,441 to 3,086 bytes across all 40 standard
+profiles. The figures below include the decoder and the packed record.
+The executable limit is 40,784 bytes. The packaged bootloader stays 40 KiB.
+
+| Board | DEFLATE used | Upkr used | Upkr free |
+| --- | ---: | ---: | ---: |
+| RAK3401 | 38,589 | 36,015 | 4,769 |
+| RAK3401 Auto | 40,612 | 37,780 | 3,004 |
+| RAK4631 Auto | 40,674 | 37,896 | 2,888 |
+| Heltec T096 | 38,684 | 36,153 | 4,631 |
+| Heltec T114 | 40,493 | 37,865 | 2,919 |
+| T1000-E | 40,223 | 38,782 | 2,002 |
+| MeshTracker X1 | 40,528 | 38,889 | 1,895 |
+
+All 40 profiles passed the applicable Cortex-M4 startup checks in
+`test/packed_startup_test.py`. The T096, T114 and T-Echo Lite each also
+passed with an optional key, signed-only, dual-bank, signed dual-bank
+and recovery builds. Existing tracker snapshots still use DEFLATE.
+
 ## Bluetooth recovery changes for 2.4.16 qualification
 
 The following changes are in source builds. Installing a new application
@@ -150,6 +190,12 @@ alone leaves the existing bootloader in place.
   connection. A slow upload can run much longer while packets arrive. Pending
   flash writes and final settings commits take precedence. Secure DFU can
   resume on the same powered session. Restart a Legacy transfer from byte zero.
+- Legacy DFU sends packet receipts when queued flash writes finish. It can
+  acknowledge bytes buffered in RAM before the first page is full. Busy
+  notifications retry in the main loop so the idle timer keeps running.
+- After validation and a Legacy activation request, the bootloader asks the
+  phone to disconnect before activating. If the disconnect event is lost,
+  activation proceeds after five seconds. Secure DFU keeps its final reply.
 - After disconnect, the separate 60-second USB handoff window gives the
   phone first chance to reconnect. The 12-minute inactivity timer still
   governs leaving DFU. No timer can start an invalid application.
@@ -255,11 +301,11 @@ image, and remove that temporary signer after verification.
 ### RAK4631 Auto with signed Bluetooth updates and USB drag-and-drop
 
 Use Arm GNU 15.3.Rel1 and install the pinned packer dependencies with
-`python -m pip install -r tools/requirements-packed.txt`. Make and CMake both
-use Zopfli with 1,000 iterations over the complete RAM program. The packed
-flash record contains its CRC-32, a 16-bit compressed length, and one raw
-DEFLATE stream. Supply the public coordinates of the key used to sign the test
-application ZIP. The board keeps its `4631_DFU` identity, signed Legacy USB
+`python -m pip install -r tools/requirements-packed.txt` and
+`cargo install upkr --version 0.2.3 --locked`. Make and CMake both use
+Upkr at level 9 with two parity contexts. The packed record contains the
+original CRC-32, a 16-bit compressed length, and one Upkr stream.
+Supply the public coordinates of the key used to sign the test application ZIP. The board keeps its `4631_DFU` identity, signed Legacy USB
 serial DFU, and the internal, SPI NOR and RAK15002 microSD staging paths.
 Bluetooth clients can select either DFU service on the same board.
 
@@ -273,14 +319,14 @@ cmake --build _build-rak-packed
 
 Make accepts the same board, coordinates and test version with each boolean
 set to `1`. The combined BLE profile stores compressed executable code in
-bootloader flash. The signed RAK4631 Auto build with the OLED expands into
+bootloader flash. The historical signed RAK4631 Auto build with the OLED expanded into
 43,696 bytes of working RAM at `0x20018000`. The reset routine checks the
 expanded CRC and restores the interrupt mask before entering the bootloader. The flash
 vectors, stackless fault handler, application-callable peer-data service, and
 board capability records remain available in flash. The separate 64 KiB
 retained staging area starts at `0x20030000`.
 
-| Qualification build | Executable flash used | Space left in 40,784 bytes |
+| Historical DEFLATE qualification build | Executable flash used | Space left in 40,784 bytes |
 | --- | ---: | ---: |
 | Previous Secure-only BLE build with OLED, Windows CMake | 38,079 bytes | 2,705 bytes free |
 | Both BLE services with OLED and USB recovery, Windows CMake | 40,154 bytes | 630 bytes free |
@@ -316,10 +362,10 @@ The qualification used a temporary signing key. Emulated ARM checks also
 exercised signature acceptance and rejection, application UF2 writes, and
 staging the full bootloader UF2. Physical RAK4631 USB and BLE transfers,
 cold boot and external storage operation remain to be tested on this build.
-The tinf 1.2.1 decoder includes local changes to require the declared input
-length and service the inherited watchdog during inflation. It reloads enabled
-watchdog channels after each 4 KiB of output, finishing any current DEFLATE match
-first. The bootloader also reloads the watchdog while checking the expanded CRC.
+The startup decoder checks input and output bounds, back-references, the
+end marker and the final rANS state. It feeds the inherited watchdog every
+4 KiB, including during long matches. Startup checks the expanded CRC before
+executing RAM code. The T1000-E and X1 keep tinf for existing DEFLATE snapshots.
 [tinf source and license](https://github.com/jibsen/tinf/tree/9929246b87f0946b124cfa2a89894b8943b0b072)
 
 ### Battery-only BLE update on RAK4631 Auto

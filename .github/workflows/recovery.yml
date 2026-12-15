@@ -121,6 +121,9 @@ jobs:
           release: ${{ steps.compiler.outputs.release }}
       - name: Install packaging tools
         run: |
+          if [[ -f src/packed_upkr.c ]]; then
+            cargo install upkr --version 0.2.3 --locked
+          fi
           pip3 install adafruit-nrfutil intelhex setuptools
           if [[ -f tools/requirements-packed.txt ]]; then
             pip3 install -r tools/requirements-packed.txt

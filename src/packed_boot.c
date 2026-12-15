@@ -3,7 +3,7 @@
 #define OTAFIX_CRC32_IMPLEMENTATION
 #include "crc32.h"
 #include "watchdog.h"
-#include "tinf.h"
+#include "packed_upkr.h"
 #include "nrf.h"
 #include "board.h"
 
@@ -31,7 +31,6 @@ static __attribute__((noinline, used)) void packed_boot_restore_thumb_calls(uint
 void packed_boot_init(void) {
   const uint8_t *input = __packed_start;
   const unsigned int size = (uintptr_t)__ram_code_end - (uintptr_t)__ram_code_start;
-  unsigned int decoded = size;
   uint32_t expected_crc;
   uint16_t stored;
   otafix_watchdog_feed();
@@ -41,7 +40,7 @@ void packed_boot_init(void) {
   __builtin_memcpy(&stored, input, sizeof(stored));
   input += sizeof(stored);
   if (!stored || stored > (uintptr_t)__packed_limit - (uintptr_t)input ||
-      tinf_uncompress(__ram_code_start, &decoded, input, stored) != TINF_OK || decoded != size)
+      !packed_boot_upkr(__ram_code_start, size, input, stored))
     goto invalid;
 
 #ifdef OTAFIX_PACK_THUMB_CALLS
