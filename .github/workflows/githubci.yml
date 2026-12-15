@@ -10,7 +10,7 @@ on:
   pull_request:
   merge_group:
   push:
-    branches: [ master, feature/ota-delta-apply ]
+    branches: [ feature/ota-delta-apply ]
   release:
     types:
       - created

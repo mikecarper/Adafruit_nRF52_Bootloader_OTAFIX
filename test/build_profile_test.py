@@ -339,7 +339,7 @@ class BuildProfileTest(unittest.TestCase):
     def test_ci_uses_the_documented_corrected_qualification_lineage(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertRegex(workflow, r"(?m)^  merge_group:\s*$")
-        self.assertIn("branches: [ master, feature/ota-delta-apply ]", workflow)
+        self.assertIn("branches: [ feature/ota-delta-apply ]", workflow)
         self.assertRegex(
             workflow,
             rf"OTAFIX_QUALIFICATION_VERSION:\s*['\"]{QUALIFICATION_VERSION}['\"]",
