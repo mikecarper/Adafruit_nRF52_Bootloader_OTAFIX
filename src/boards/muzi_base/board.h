@@ -26,7 +26,6 @@
 // Source-verified port; hardware qualification is pending.
 // See docs/meshcore-hardware-coverage.md for the pin and identity evidence.
 #define UICR_REGOUT0_VALUE UICR_REGOUT0_VOUT_3V3
-#define OTAFIX_PACK_THUMB_CALLS 1
 
 #define LEDS_NUMBER 2
 #define LED_PRIMARY_PIN PINNUM(1, 4)

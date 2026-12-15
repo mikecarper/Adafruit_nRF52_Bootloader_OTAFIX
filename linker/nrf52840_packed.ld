@@ -11,7 +11,7 @@ SECTIONS {
     *(.text.otafix_reset .text.*Handler .text.*Handler.*)
     *(.text.dfu_ble_peer_data_set* .text.crc16_compute*)
     *(.text.packed_boot_* .text.otafix_watchdog_feed* .text.otafix_crc32_update*)
-    *(.text.tinf_* .text.read_le16 .text.mem* .text.__aeabi*)
+    *(.text.mem* .text.__aeabi*)
     *libg_nano.a:*(.text*)
     *libc_nano.a:*(.text*)
     *libgcc.a:*(.text*)
@@ -20,10 +20,13 @@ SECTIONS {
 
   .ram_code : {
     __ram_code_start = .;
+    /* The tracker snapshot inflater runs only after Upkr has expanded and
+     * verified this code, so it can be packed with the other functions. */
     *(.text.*)
     /* Display glyphs and status labels are only used after unpacking. */
     *(.rodata.font8* .rodata.dfu_wait_labels* .rodata.dfu_status_labels*)
-    /* GhostFAT metadata is copied out only after USB initialization. */
+    /* USB tables and GhostFAT metadata are used only after startup. */
+    *(.rodata._usbd_driver* .rodata.string_desc_arr*)
     *(.rodata.BootBlock* .rodata.compactFiles* .rodata.infoUf2File* .rodata.indexFile*)
     . = ALIGN(4);
     __ram_code_end = .;

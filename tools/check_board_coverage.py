@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from build_bootloader_mota_release import (
-    LEGACY_RAK_PROFILES, PENDING_BOARDS, QUALIFIED_BOARDS, RETIRED_NORMAL_PROFILES,
+    LEGACY_RAK_PROFILES, MERGED_XIAO_PROFILE, PENDING_BOARDS, QUALIFIED_BOARDS, RETIRED_NORMAL_PROFILES,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -155,7 +155,10 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
         counts[category + "Hardware"] += len(item["meshcoreHardware"])
     if pending != PENDING_BOARDS:
         raise ValueError("qualification mapping must cover every pending source port exactly once")
-    if retired != RETIRED_NORMAL_PROFILES:
+    xiao = next(item for item in available if item["id"] == "xiao_nrf52840_ble")
+    if not {"Xiao_nrf52", "Xiao_nrf52_Sense"}.issubset(xiao["meshcoreHardware"]):
+        raise ValueError("one XIAO image must cover both standard and Sense boards")
+    if retired != RETIRED_NORMAL_PROFILES - {MERGED_XIAO_PROFILE}:
         raise ValueError("qualification mapping must cover every retired normal profile exactly once")
     return counts
 

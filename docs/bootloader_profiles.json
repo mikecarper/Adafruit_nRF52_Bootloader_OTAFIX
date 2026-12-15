@@ -24,8 +24,7 @@
     {"id": "wiscore_rak3401_auto", "label": "RAK3401 - adaptive internal / W25Q16 / RAK15001", "productNames": ["RAK3401", "RAK WisBlock RAK3401"], "meshcoreHardware": ["RAK_3401"]},
     {"id": "wiscore_rak4631_auto", "label": "RAK4631 - adaptive internal / W25Q16 / RAK15001", "productNames": ["RAK4631", "RAK WisBlock RAK4631", "Muzi Works R1 Neo", "R1 Neo"], "meshcoreHardware": ["RAK_4631", "R1Neo"]},
     {"id": "wismesh_tag", "label": "RAK WisMesh Tag", "meshcoreHardware": ["RAK_WisMesh_Tag"]},
-    {"id": "xiao_nrf52840_ble", "label": "Seeed XIAO nRF52840 BLE", "meshcoreHardware": ["Xiao_nrf52", "ikoka_handheld_nrf_e22_30dbm", "ikoka_handheld_nrf_e22_30dbm_096", "ikoka_nano_nrf_22dbm", "ikoka_nano_nrf_30dbm", "ikoka_nano_nrf_33dbm", "ikoka_stick_nrf_22dbm", "ikoka_stick_nrf_30dbm", "ikoka_stick_nrf_33dbm", "solarxiao_30S", "solarxiao_33S"]},
-    {"id": "xiao_nrf52840_ble_sense", "label": "Seeed XIAO nRF52840 BLE Sense", "meshcoreHardware": ["Xiao_nrf52_Sense"]}
+    {"id": "xiao_nrf52840_ble", "label": "Seeed XIAO nRF52840 BLE / Sense", "meshcoreHardware": ["Xiao_nrf52", "Xiao_nrf52_Sense", "ikoka_handheld_nrf_e22_30dbm", "ikoka_handheld_nrf_e22_30dbm_096", "ikoka_nano_nrf_22dbm", "ikoka_nano_nrf_30dbm", "ikoka_nano_nrf_33dbm", "ikoka_stick_nrf_22dbm", "ikoka_stick_nrf_30dbm", "ikoka_stick_nrf_33dbm", "solarxiao_30S", "solarxiao_33S"]}
   ],
   "unavailableProfiles": [
     {

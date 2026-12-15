@@ -23,7 +23,7 @@ application and its LoRa bootloader-update handoff are not enabled by this
 promotion.
 
 The current source inventory has 40 qualification builds, 30 production builds,
-24 normal profiles covering 41 hardware names, 29 recovery profiles, and ten
+23 normal profiles covering 41 hardware names, 29 recovery profiles, and ten
 pending source ports covering 14 hardware names.
 
 This audit verifies source compatibility and download identity. It does not
@@ -38,9 +38,10 @@ PlatformIO `board` setting does not establish bootloader compatibility.
 | SolarXiao 30S / 33S | `xiao_nrf52840_ble` | Both inherit `Xiao_nrf52`; their differences are radio limits and RTC scanning. |
 | WioTrackerL1, WioTrackerL1Eink, WioTrackerL1-1W | `wio_tracker_l1` | These boards share S140 7.3.0, QSPI P0.21/25/20/24/22/23, LED P1.01, button P0.08 and bootloader USB ID 2886:1667. |
 
-The ordinary XIAO identity is used for these carriers. A physical XIAO Sense
-module uses the separate Sense bootloader; do not substitute it based only
-on the application recipe, which can share the same Arduino pin map.
+Starting with 2.4.16, XIAO nRF52840 BLE and Sense share the normal
+`xiao_nrf52840_ble` download. Older releases and recovery profiles still
+distinguish the installed IDs `2886:0044` and `2886:0045`. SenseCAP Solar P1
+uses its own profile even though it shares a USB ID.
 
 Sources: [Ikoka designer](https://github.com/ndoo/ikoka-stick-meshtastic-device),
 [Seeed L1 installation guide](https://wiki.seeedstudio.com/get_started_with_meshtastic_wio_tracker_l1/),
@@ -192,7 +193,7 @@ The WM1110 Dev Kit still needs a UART recovery path on nRF52840.
 | --- | --- | --- |
 | Wio WM1110 | Exact Dev Kit installation is confirmed J-Link/SWD; CH340C UART0 is TX P0.08/RX P0.06. The official blank SES application spans address zero, not an identified Adafruit bootloader layout. Bootloader/SoftDevice identity, UART recovery and NFC configuration remain unresolved; native-USB UF2 reachability is unproven. Tracker 1110/XIAO are not aliases. |
 
-## Complete released mapping
+## Normal download mapping for 2.4.16
 
 | OTAFIX profile | Explicit MeshCore hardware names |
 | --- | --- |
@@ -218,8 +219,7 @@ The WM1110 Dev Kit still needs a UART recovery path on nRF52840.
 | `wiscore_rak3401_auto` | `RAK_3401` |
 | `wiscore_rak4631_auto` | `RAK_4631`, `R1Neo` |
 | `wismesh_tag` | `RAK_WisMesh_Tag` |
-| `xiao_nrf52840_ble` | `Xiao_nrf52`, `ikoka_handheld_nrf_e22_30dbm`, `ikoka_handheld_nrf_e22_30dbm_096`, `ikoka_nano_nrf_22dbm`, `ikoka_nano_nrf_30dbm`, `ikoka_nano_nrf_33dbm`, `ikoka_stick_nrf_22dbm`, `ikoka_stick_nrf_30dbm`, `ikoka_stick_nrf_33dbm`, `solarxiao_30S`, `solarxiao_33S` |
-| `xiao_nrf52840_ble_sense` | `Xiao_nrf52_Sense` |
+| `xiao_nrf52840_ble` | `Xiao_nrf52`, `Xiao_nrf52_Sense`, `ikoka_handheld_nrf_e22_30dbm`, `ikoka_handheld_nrf_e22_30dbm_096`, `ikoka_nano_nrf_22dbm`, `ikoka_nano_nrf_30dbm`, `ikoka_nano_nrf_33dbm`, `ikoka_stick_nrf_22dbm`, `ikoka_stick_nrf_30dbm`, `ikoka_stick_nrf_33dbm`, `solarxiao_30S`, `solarxiao_33S` |
 
 ## Complete unavailable mapping
 

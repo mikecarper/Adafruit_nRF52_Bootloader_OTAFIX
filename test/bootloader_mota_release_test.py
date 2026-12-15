@@ -64,7 +64,7 @@ class QualifiedReleaseInventoryTest(unittest.TestCase):
     def test_inventory_covers_every_release_board(self) -> None:
         boards = {path.name for path in release.source_directories(ROOT / "src" / "boards")}
         self.assertEqual(set(release.QUALIFIED_BOARDS), boards - release.LEGACY_RAK_PROFILES - release.RETIRED_NORMAL_PROFILES - release.PENDING_BOARDS)
-        self.assertEqual(len(release.QUALIFIED_BOARDS), len(boards) - 6 - len(release.PENDING_BOARDS))
+        self.assertEqual(len(release.QUALIFIED_BOARDS), len(boards) - len(release.LEGACY_RAK_PROFILES | release.RETIRED_NORMAL_PROFILES | release.PENDING_BOARDS))
         self.assertEqual({name for name in release.QUALIFIED_BOARDS if name.startswith("wiscore_rak")},
                          {"wiscore_rak3401_auto", "wiscore_rak4631_auto"})
 

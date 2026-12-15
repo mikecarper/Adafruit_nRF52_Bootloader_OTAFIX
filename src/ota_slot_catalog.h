@@ -42,6 +42,12 @@ static const uint8_t *slot_lfs_dir(uint32_t a, uint32_t b) {
   return chosen;
 }
 
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+static bool slot_stored_length_valid(uint32_t stored, uint32_t size) {
+  return size <= 0x100000u && stored >= 3u && stored <= size + 2u * ((size + 2047u) / 2048u);
+}
+#endif
+
 static bool ota_slot_catalog_read(ota_slot_catalog_t *out) {
   const uint8_t *p = slot_lfs_dir(0, 1);
   if (!p || rd_u32(p + 4) != 52 || rd_u32(p + 16) != 0x0800142eu ||
@@ -74,14 +80,29 @@ static bool ota_slot_catalog_read(ota_slot_catalog_t *out) {
     if (remaining == 1) return false;
     pair = p + 8;
   }
-  if (!file || rd_u32(file) != 0x3153424du || rd_u32(file + 4) != APP_BASE ||
+  if (!file) return false;
+  uint32_t magic = rd_u32(file);
+  if ((magic != 0x3153424du
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+       && magic != 0x3253424du
+#endif
+      ) || rd_u32(file + 4) != APP_BASE ||
       (rd_u32(file + 8) != 0x000d4000u && rd_u32(file + 8) != 0x000ed000u) ||
       otafix_crc32_update(0, file, sizeof(*out)) != UINT32_MAX) return false;
   memcpy(out, file, sizeof(*out));
   for (unsigned i = 0; i < 2; ++i) {
     const ota_catalog_slot_t *s = &out->slots[i];
-    if (s->size && (s->size < 8 || s->size > out->ceiling - 4096 - out->base ||
-        s->media < 0x51u || s->media > 0x58u || !s->offset)) return false;
+    if (!s->size) continue;
+    if (s->size < 8 || s->size > out->ceiling - 4096 - out->base || !s->offset) return false;
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+    if (magic == 0x3253424du) {
+      const uint32_t stored = s->media >> 8;
+      if ((uint8_t)s->media < 0x51u || (uint8_t)s->media > 0x54u ||
+          (stored && !slot_stored_length_valid(stored, s->size))) return false;
+      continue;
+    }
+#endif
+    if (s->media < 0x51u || s->media > 0x58u) return false;
   }
   return true;
 }

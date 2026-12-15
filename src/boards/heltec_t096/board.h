@@ -25,8 +25,6 @@
 #ifndef _HELTEC_T096_H
 #define _HELTEC_T096_H
 
-#define OTAFIX_PACK_THUMB_CALLS 1
-
 #define _PINNUM(port, pin) ((port) * 32 + (pin))
 
 /*------------------------------------------------------------------*/

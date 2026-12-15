@@ -20,7 +20,7 @@ class CoverageTests(unittest.TestCase):
         return next(item for item in self.mapping["unavailableProfiles"] if item["id"] == board)
 
     def test_all_hardware_is_honestly_classified(self):
-        self.assertEqual({"releasedProfiles": 24, "releasedHardware": 41,
+        self.assertEqual({"releasedProfiles": 23, "releasedHardware": 41,
                           "pendingProfiles": 10, "pendingHardware": 14,
                           "blockedProfiles": 1, "blockedHardware": 1,
                           "retiredProfiles": 1, "retiredHardware": 1},

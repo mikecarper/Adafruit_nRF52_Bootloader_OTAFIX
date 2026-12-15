@@ -25,9 +25,6 @@
 #ifndef _T1000_E_H
 #define _T1000_E_H
 
-// Normalize Thumb call targets for the packed bootloader's DEFLATE stream.
-#define OTAFIX_PACK_THUMB_CALLS 1
-
 /*------------------------------------------------------------------*/
 /* LED
  *------------------------------------------------------------------*/

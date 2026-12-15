@@ -37,10 +37,10 @@ def entry(name=b"boot_slots", head=6, size=104, kind=0x11):
     return bytes((kind, 8, 0, len(name))) + words(head, size) + name
 
 
-def catalog(base=0x27000, ceiling=0xd4000, media=0x55, size=400000):
+def catalog(base=0x27000, ceiling=0xd4000, media=0x55, size=400000, magic=0x3153424d):
     def slot(i):
         return words(media, 0x500000 + i * 0x100000, size+i) + bytes([10+i]) * 32
-    return sealed(words(0x3153424d, base, ceiling) + slot(0) + slot(1))
+    return sealed(words(magic, base, ceiling) + slot(0) + slot(1))
 
 
 def write_block(disk, block, data):
@@ -66,6 +66,7 @@ class SlotCatalogTest(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #define APP_BASE 0x27000u
+#define MOTA_EXTERNAL_SLOT_DEFLATE 1
 static const uint8_t *disk;
 static const uint8_t *read_flash(uint32_t a, uint32_t n) {
     assert(a >= 0xed000 && n <= 0xf4000 && a <= 0xf4000 - n);
@@ -95,6 +96,18 @@ int read_slot(const uint8_t *image, ota_slot_catalog_t *out) {
         self.assertEqual(len(disk), COUNT * BLOCK)
         out = ctypes.create_string_buffer(104)
         return out.raw if self.lib.read_slot(bytes(disk), out) else None
+
+    def test_framed_catalog(self):
+        disk = volume()
+        encoded = (300000 << 8) | 0x51
+        expected = catalog(media=encoded, magic=0x3253424d)
+        write_block(disk, 6, expected)
+        self.assertEqual(self.read(disk), expected)
+        for invalid in (catalog(media=encoded), catalog(media=0x155, magic=0x3253424d),
+                        catalog(media=encoded+4, magic=0x3253424d),
+                        catalog(media=(401001 << 8) | 0x53, magic=0x3253424d)):
+            write_block(disk, 6, invalid)
+            self.assertIsNone(self.read(disk))
 
     def test_real_split_directory_after_atomic_rename(self):
         # Written with the firmware's Adafruit LittleFS v1.7 implementation (disk

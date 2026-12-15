@@ -9,6 +9,7 @@ from pathlib import Path
 import struct
 import sys
 import unittest
+import zlib
 from binascii import crc_hqx
 
 try:
@@ -20,7 +21,7 @@ try:
     from unicorn.arm_const import (
         UC_CPU_ARM_CORTEX_M4, UC_ARM_REG_LR, UC_ARM_REG_MSP, UC_ARM_REG_PC,
         UC_ARM_REG_PRIMASK, UC_ARM_REG_PSP, UC_ARM_REG_SP, UC_ARM_REG_XPSR,
-        UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2,
+        UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3,
     )
 except ImportError as error:
     if __name__ == "__main__":
@@ -168,12 +169,32 @@ class PackedStartup(unittest.TestCase):
                 self.assertEqual(cpu.reg_read(UC_ARM_REG_PRIMASK), inherited)
 
     def call_firmware(self, cpu, name, *args):
-        for register, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2), args):
+        for register, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
             cpu.reg_write(register, value)
         cpu.reg_write(UC_ARM_REG_LR, WORK | 1)
         cpu.emu_start(self.symbols[name] | 1, WORK, count=3_000_000, timeout=3_000_000)
         self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), WORK)
         return cpu.reg_read(UC_ARM_REG_R0)
+
+    def test_boot_slot_inflater_after_reset(self):
+        if "slot_output" not in self.symbols:
+            self.skipTest("no compressed slots on this board")
+        self.assertTrue(any(tag in self.image for tag in (b"MC2EXTZ1", b"MC2X1DZ1", b"MC2T1DZ1")))
+        cpu = self.machine(self.image)
+        self.assertEqual(self.reset(cpu), ["main"])
+        addr = self.symbols["tinf_uncompress"] & ~1
+        self.assertTrue(self.symbols["__ram_code_start"] <= addr < self.symbols["__ram_code_end"])
+        plain = bytes(range(256)) * 8
+        encoder = zlib.compressobj(wbits=-15)
+        compressed = encoder.compress(plain) + encoder.flush()
+        source, dest = self.symbols["slot_input"], self.symbols["slot_output"]
+        length = cpu.reg_read(UC_ARM_REG_SP) - 8
+        cpu.reg_write(UC_ARM_REG_SP, length)
+        cpu.mem_write(source, compressed)
+        cpu.mem_write(length, word(len(plain)))
+        self.assertEqual(self.call_firmware(cpu, "tinf_uncompress", dest, length, source, len(compressed)), 0)
+        self.assertEqual(cpu.mem_read(length, 4), word(len(plain)))
+        self.assertEqual(cpu.mem_read(dest, len(plain)), plain)
 
     def test_write_pulses_leave_a_dark_gap_under_load(self):
         if not {"board_dfu_progress", "write_pulse_ticks", "led_duty_cycles"} <= self.symbols.keys():

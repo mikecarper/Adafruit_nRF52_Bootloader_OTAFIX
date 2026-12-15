@@ -393,7 +393,7 @@ OTAFIX_PACKED_CODE := 1
 LD_FILE = linker/nrf52840_packed.ld
 C_SRC += src/packed_boot.c src/packed_upkr.c src/boards/rak_oled.c lib/tinf/tinflate.c
 IPATH += lib/tinf
-CFLAGS += -DOTAFIX_PACKED_CODE=1
+CFLAGS += -DOTAFIX_PACKED_CODE=1 -includesrc/packed_runtime_irqs.h
 endif
 endif
 
@@ -738,7 +738,7 @@ ifeq ($(filter lilygo_techo_lite muzi_base,$(BOARD)):$(OTAFIX_PACKED_CODE):$(OTA
 ifneq ($(SIGNED_FW),1)
 CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap -fno-caller-saves \
   -fno-reorder-blocks -fno-if-conversion2 -flto-partition=1to1 \
-  -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
+  -DOTAFIX_SHARED_DELAY=1
 ifeq ($(BOARD):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1)
 # Keep e-paper and CURRENT.UF2 with both the optional key and Secure self-update.
 CFLAGS += -DDFU_COMPACT_UI=1 -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps
@@ -747,7 +747,7 @@ endif
 endif
 ifeq ($(filter heltec_t096 heltec_t114,$(BOARD)):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),$(BOARD):1:1:1)
 ifneq ($(SIGNED_FW),1)
-CFLAGS += -DOTAFIX_SHARED_DELAY=1 -includesrc/packed_runtime_irqs.h
+CFLAGS += -DOTAFIX_SHARED_DELAY=1
 ifeq ($(BOARD),heltec_t114)
 CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -fno-ipa-modref -fno-builtin-memcmp -mslow-flash-data
 endif
@@ -775,15 +775,6 @@ CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
 endif
 endif
 endif
-# Pack runtime interrupts with the USB and storage services they call.
-ifneq ($(call mota_feature_flag,MOTA_QSPI_FLASH)$(filter meshtracker_x1 t1000_e,$(BOARD)),)
-ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)
-ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
-CFLAGS += -includesrc/packed_runtime_irqs.h
-endif
-endif
-endif
-
 LDFLAGS += \
 	-Wl,--sort-section=alignment \
 	$(CFLAGS) \

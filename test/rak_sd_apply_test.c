@@ -112,7 +112,7 @@ static bool switch_slot(uint32_t medium, uint32_t offset, const uint8_t* src,
     g_fault_write_address = APP_BASE;
     g_fault_write_attempts = 0;
   }
-  uint8_t* external = medium == GPREGRET2_OTA_STAGE_SD ? SD_CARD + offset * 512u : QSPI_FLASH + offset;
+  uint8_t* external = (uint8_t)medium == GPREGRET2_OTA_STAGE_SD ? SD_CARD + offset * 512u : QSPI_FLASH + offset;
   if (fault == 6) external[64] ^= 1; // Different card or flash contents after the power cut.
   if (fault == 5) r.offset = UINT32_MAX / 512u;
   r.crc32 = mota_rollback_crc(&r);
@@ -162,6 +162,39 @@ static bool test_slot_pair(uint32_t medium, uint8_t* a, uint32_t a_size,
   if (fault == 0 && !switch_slot(medium, oa, a, a_size, b, b_size, 0)) return false;
   return !memcmp(saved_a, a, a_size) && !memcmp(saved_b, b, b_size);
 }
+
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+// The raw vector block and partial tail surround an independently deflated
+// block. Offset and length checks run against physical, not decoded, bytes.
+static bool framed_slot(uint32_t media, uint8_t* live, uint32_t live_len, unsigned fault) {
+  static const uint8_t zeros[] = {0x63, 0x60, 0x18, 0x5, 0xa3, 0x60, 0x14, 0x8c, 0x82, 0x51, 0x30, 0xa, 0x46, 0xc1, 0x48, 0x3, 0x0};
+  uint8_t image[8251] = {0};
+  const uint32_t vectors[] = { 0x20020000u, APP_BASE + 0x41u };
+  memcpy(image, vectors, sizeof vectors);
+  image[sizeof(image) - 1] = 123;
+  prepare(live, live_len);
+  const bool sd = media == GPREGRET2_OTA_STAGE_SD;
+  const uint32_t offset = sd ? 128u : 0x100000u;
+  uint8_t *data = sd ? SD_CARD + offset * 512u : QSPI_FLASH + offset;
+  uint32_t stored = 0;
+  for (unsigned pos = 0; pos < sizeof image; pos += 2048) {
+    unsigned n = sizeof(image) - pos;
+    if (n > 2048) n = 2048;
+    const bool compressed = pos == 2048;
+    const uint16_t header = compressed ? sizeof zeros : n | 0x8000u;
+    memcpy(data + stored, &header, 2);
+    if (compressed) n = sizeof zeros;
+    memcpy(data + stored + 2, compressed ? zeros : image + pos, n);
+    stored += 2 + n;
+  }
+  if (fault == 4) image[4] &= 0xfe, data[6] &= 0xfe;
+  if (fault == 7) data[2052] ^= 7;
+  if (fault == 8) stored++;
+  if (fault == 9) stored--;
+  if (fault == 10) data[1] = 0;
+  return switch_slot((stored << 8) | media, offset, image, sizeof image, live, live_len, fault);
+}
+#endif
 
 static bool run_rollback(const uint8_t *base, uint32_t base_len,
                          uint8_t *next, uint32_t next_len,
@@ -364,6 +397,11 @@ int main(int argc, char **argv) {
          g_mota_rak_sd_info.stage_marker == GPREGRET2_OTA_STAGE_SD &&
          g_mota_rak_sd_info.reserved[0] == 0u && g_mota_rak_sd_info.reserved[1] == 0u;
 #ifdef MOTA_ROLLBACK_HOST_TEST
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+  } else if (scenario >= 24 && scenario <= 34) {
+    ok = framed_slot(GPREGRET2_OTA_STAGE_SD, base, base_len, scenario - 24) &&
+         framed_slot(GPREGRET2_OTA_STAGE_QSPI, base, base_len, scenario - 24);
+#endif
   } else if (scenario >= 17 && scenario < 24) {
     ok = test_slot_pair(GPREGRET2_OTA_STAGE_SD, base, base_len, expected, expected_len, scenario - 17) &&
          test_slot_pair(GPREGRET2_OTA_STAGE_QSPI, base, base_len, expected, expected_len, scenario - 17);

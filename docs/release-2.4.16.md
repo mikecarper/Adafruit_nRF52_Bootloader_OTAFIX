@@ -20,6 +20,18 @@ and Secure Bluetooth DFU, USB serial and UF2. The optional signed-only
 edition requires an owner key and omits UF2 writes. Pair its template with
 the standard package for the same board and version before installation.
 
+XIAO nRF52840 BLE and Sense share [one standard download](../README.md#seeed-xiao-nrf52840-and-sense).
+An updated Sense reports USB `2886:0044`. If an older Sense loader rejects
+the UF2, use the serial DFU ZIP for the shared profile.
+
+## Saved firmware slots
+
+With compatible MeshCore firmware, both A and B can use [compressed
+storage](../README.md#compressed-ab-storage) on supported external flash or SD.
+Keep the card installed through restart. The bootloader verifies the original
+image before replacing the application. The full image still needs to fit in
+internal flash. Existing uncompressed images remain readable.
+
 ## If a transfer stops
 
 - **Bluetooth** leaves a progressing transfer alone. After 60 seconds
@@ -79,10 +91,13 @@ application formats and the 40 KiB bootloader area stay the same.
   Repeated bench resets triggered MeshCore regulator fallback. Restoring
   both regulators to automatic and rebooting returned both to DC-DC with
   zero reported crashes. MeshCore retained one new regulator settings file.
-- Local candidate checks covered 24 standard profiles, 29 recovery
+- Before combining the XIAO downloads, local checks covered 24 standard profiles, 29 recovery
   profiles and 24 signed-only templates. The standard HEX, ZIP and UF2
   bootloader bytes matched. The LoRa packaging rehearsal used a temporary
   test key. Production signing and publishing are separate steps.
+- With compressed slot support, all 40 source targets built locally and
+  passed reset emulation. The updated manifest maps 41 hardware names to
+  23 standard downloads. Some source targets are for testing or recovery only.
 - Host tests cover the added pre-erase cancellation, health marker, profile
   matching and warm-reset outcome reporting. These additions have not been
   retested on the physical RAK3401.

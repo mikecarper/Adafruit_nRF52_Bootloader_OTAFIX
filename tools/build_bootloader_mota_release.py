@@ -24,7 +24,10 @@ LEGACY_RAK_PROFILES = frozenset((
 
 # Keep historical source targets buildable, but do not publish a second Tower
 # image now that the SD-primary profile supports both storage backends.
-RETIRED_NORMAL_PROFILES = frozenset(("heltec_mesh_tower_v2",))
+# Both deployed XIAO identities accept the standard 0044 image. Retain
+# the old 0045 source target for qualification and historical recovery.
+MERGED_XIAO_PROFILE = "xiao_nrf52840_ble_sense"
+RETIRED_NORMAL_PROFILES = frozenset(("heltec_mesh_tower_v2", MERGED_XIAO_PROFILE))
 
 # These test targets have intentionally invalid factory USB identities.
 COMPILE_ONLY_BOARDS = frozenset(("heltec_rc52", "thinknode_m4", "thinknode_m8"))

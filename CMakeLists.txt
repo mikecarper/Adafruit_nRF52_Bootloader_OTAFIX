@@ -221,6 +221,7 @@ if (OTAFIX_PACKED_CODE)
   set_source_files_properties(lib/tinf/tinflate.c PROPERTIES COMPILE_OPTIONS "-Wno-sign-compare;-DNDEBUG;-fno-lto;-mno-unaligned-access")
   target_include_directories(bootloader PRIVATE lib/tinf)
   target_compile_definitions(bootloader PRIVATE OTAFIX_PACKED_CODE=1)
+  target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
   set_property(TARGET bootloader APPEND PROPERTY LINK_DEPENDS
     ${CMAKE_CURRENT_LIST_DIR}/linker/nrf52840_packed.ld ${CMAKE_CURRENT_LIST_DIR}/tools/pack_boot_code.py
     ${CMAKE_CURRENT_LIST_DIR}/tools/requirements-packed.txt)
@@ -447,15 +448,12 @@ if (BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$" AND OTAFIX_PACKED_CODE AND O
     target_compile_definitions(bootloader PRIVATE DFU_COMPACT_UI=1)
     list(APPEND display_size_options -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps)
   endif ()
-  target_compile_options(bootloader PRIVATE ${display_size_options}
-    -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
+  target_compile_options(bootloader PRIVATE ${display_size_options})
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
   target_link_options(bootloader PRIVATE ${display_size_options})
 endif ()
 if (BOARD MATCHES "^heltec_(t096|t114)$" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
     DFU_VERIFY_SIGNATURES AND NOT SIGNED_FW)
-  # These handlers run only after the packed code is restored to RAM.
-  target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
   if (BOARD STREQUAL "heltec_t114")
     set(t114_key_options ${MOTA_COMPACT_SIZE_OPTIONS} -fno-ipa-modref -fno-builtin-memcmp -mslow-flash-data)
@@ -489,11 +487,6 @@ if (BOARD IN_LIST secure_bl_boards AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AN
   list(APPEND secure_bl_size_options -fno-builtin-memcmp -fno-ipa-modref)
   target_compile_options(bootloader PRIVATE ${secure_bl_size_options})
   target_link_options(bootloader PRIVATE ${secure_bl_size_options})
-endif ()
-if ((MOTA_QSPI_FLASH OR BOARD MATCHES "^(meshtracker_x1|t1000_e)$") AND
-    OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
-  # Pack runtime interrupts with the USB and storage services they call.
-  target_compile_options(bootloader PRIVATE -include${CMAKE_CURRENT_LIST_DIR}/src/packed_runtime_irqs.h)
 endif ()
 
 target_compile_definitions(bootloader PUBLIC

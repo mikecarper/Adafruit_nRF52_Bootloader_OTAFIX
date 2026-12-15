@@ -718,6 +718,14 @@ of the request. Reconnect to check which firmware started. A missing or
 changed card, an unsaved running image or a failed integrity check can prevent
 a slot change. Bluetooth controls require the OTAFIX Secure DFU service.
 
+### Compressed A/B storage
+
+On supported boards, the running firmware allocates external storage and records the location of each saved image. Both slots can use independently compressed 2 KiB blocks. The bootloader checks the selected image against its original SHA-256 before erasing the application. The full application must still fit in internal flash.
+
+- `MC2EXTZ1` indicates support for framed NOR and SD snapshots. The MBS2 catalog stores the compressed byte count above the low media byte. Existing raw slots remain readable.
+- `MC2LFSZ1` indicates support for the LittleFS v1 file layout used by compatible QSPI Companion builds. The firmware checks the mounted volume and allocates files. The bootloader follows the saved block chain without mounting or writing the filesystem.
+- On dedicated raw flash, the application reserves erased space and marks it for reuse. The bootloader never searches for blank sectors to claim on its own.
+
 ### Automatic recovery
 
 - Three consecutive watchdog or CPU lockup resets following an application
@@ -1368,14 +1376,13 @@ Although it's not necessary, if you find this useful please consider donating to
 
 ---
 
-## Notes on Xiao NRF52840 BLE
+## Seeed XIAO nRF52840 and Sense
 
-Many of these boards are shipped with the Sense version of the bootloader installed. If your board has the Sense version installed you must use the Sense version when updating via UF2.
+Use the **Seeed XIAO nRF52840 BLE / Sense** download for either module on OTAFIX 2.4.16.
+Both use the same pins, memory layout and SoftDevice. The shared image reports
+USB `2886:0044`, volume `XIAO-BOOT` and Bluetooth name `XIAO_DFU`. A Sense
+originally reporting `2886:0045` will use those same identifiers after updating.
 
-You can look at the INFO_UF2.TXT file on the UF2 drive to check what version is currently installed.
-
-To check:
-1. Enter UF2 DFU mode (double-press reset) 
-2. Open the `INFO_UF2.TXT` file on the mounted drive  
-
-If the file shows: "Board-ID: nRF52840-SeeedXiaoSense-v1" then you must install the ***SENSE*** variant if updating via UF2 file.
+Older loaders can require an exact board ID for UF2. If a Sense rejects the
+shared UF2, use the serial DFU ZIP with a compatible installed loader. Older
+release manifests still identify the separate Sense package.

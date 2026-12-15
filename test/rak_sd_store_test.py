@@ -52,7 +52,9 @@ class RakSdStoreTests(unittest.TestCase):
         if os.name != "nt":
             flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-fno-pie", "-no-pie"]
         fixtures = {
-            "apply": ("rak_sd_apply_test.c", BASE + SD + ["-DMOTA_ROLLBACK_HOST_TEST"]),
+            "apply": ("rak_sd_apply_test.c", BASE + SD + [
+                "-DMOTA_ROLLBACK_HOST_TEST", "-DMOTA_EXTERNAL_DEFLATE_HOST_TEST",
+                "-I", str(SRC.parent / "lib/tinf"), str(SRC.parent / "lib/tinf/tinflate.c")]),
             "internal": ("readback_test.c", BASE + SD),
             "boot-internal": ("bootloader_mota_test.c", BASE + SD + IDENTITY),
             "boot-sd-reject": ("bootloader_mota_test.c", BASE + SD + IDENTITY + ["-DTEST_RAK_SD_REJECT=1"]),
@@ -100,7 +102,7 @@ class RakSdStoreTests(unittest.TestCase):
                 self.assertIn("PASS", self.run_fixture("apply", scenario))
 
     def test_user_selected_slots_on_sd_and_nor(self):
-        for scenario in range(17, 24):
+        for scenario in range(17, 35):
             with self.subTest(scenario=scenario):
                 self.assertIn("PASS", self.run_fixture("apply", scenario))
 

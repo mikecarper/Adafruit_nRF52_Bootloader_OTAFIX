@@ -620,9 +620,15 @@ static bool external_staged_source(void) {
 }
 #endif
 
+#if defined(MOTA_EXTERNAL_SLOT_DEFLATE) && defined(MOTA_QSPI_FLASH) && !defined(MOTA_RAK_AUTO_STORE)
+#define MOTA_EXTERNAL_LFS_SLOTS 1
+#include "ota_slot_ctz.h"
+static bool slot_lfs_active;
+#endif
+
 // Only the explicitly selected source is read. An SD failure must never fall
 // back to an older approved container in internal flash (or vice versa).
-static int staged_read(uint32_t address_or_offset, void *dst, uint32_t len) {
+static int staged_read_raw(uint32_t address_or_offset, void *dst, uint32_t len) {
 #if defined(MOTA_TRACKER_SLOT)
   if (tracker_slot_size) return tracker_slot_read(address_or_offset, dst, len);
 #endif
@@ -645,11 +651,29 @@ static int staged_read(uint32_t address_or_offset, void *dst, uint32_t len) {
         len > g_qspi_total_size - address_or_offset) {
       return 0;
     }
+#ifdef MOTA_EXTERNAL_LFS_SLOTS
+    if (slot_lfs_active) return slot_ctz_read(address_or_offset, dst, len);
+#endif
     return ota_qspi_read(address_or_offset, dst, len) ? 1 : 0;
   }
 #endif
   fl_read(address_or_offset, dst, len);
   return 1;
+}
+
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+static uint32_t slot_file_start;
+static bool slot_file_read(uint32_t pos, void *dst, uint32_t n) {
+  return staged_read_raw(slot_file_start + pos, dst, n);
+}
+#include "ota_slot_deflate.h"
+#endif
+
+static int staged_read(uint32_t addr, void *dst, uint32_t len) {
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+  if (slot_plain_size) return slot_read_frames(addr, dst, len);
+#endif
+  return staged_read_raw(addr, dst, len);
 }
 
 // Share the streaming hash loop, but keep live-flash reads separate from the
@@ -1859,6 +1883,12 @@ static uint32_t rollback_armed_page;
 #endif
 
 static bool finish_apply(bool result) {
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+  slot_plain_size = 0;
+#ifdef MOTA_EXTERNAL_LFS_SLOTS
+  slot_lfs_active = false;
+#endif
+#endif
 #if defined(MOTA_TRACKER_SLOT)
   tracker_slot_close();
 #endif
@@ -2159,6 +2189,12 @@ __attribute__((used, aligned(4))) static const char rollback_capability[] =
 
 #ifdef MOTA_DUAL_BOOT_ENABLED
 __attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY MOTA_SLOT_TRIAL_CAPABILITY
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+    "MC2EXTZ1"
+#ifdef MOTA_EXTERNAL_LFS_SLOTS
+    "MC2LFSZ1"
+#endif
+#endif
 #if defined(MOTA_TRACKER_SLOT)
     TRACKER_SLOT_CAPABILITY
 #if defined(TRACKER_SLOT_DEFLATE)
@@ -2223,7 +2259,13 @@ static bool named_slot(const ota_slot_catalog_t *c, uint8_t slot) {
   if (slot > 1 || !c->slots[slot].offset || c->slots[slot].size < 56 ||
       c->slots[slot].size > c->ceiling - PAGE - APP_BASE ||
       c->slots[slot].size > APP_APPLY_END - APP_BASE) return false;
-  const uint32_t medium = c->slots[slot].media;
+  uint32_t medium = c->slots[slot].media;
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+  medium &= 0xffu;
+#ifdef MOTA_EXTERNAL_LFS_SLOTS
+  if (medium == 0x56u || medium == 0x58u) return true;
+#endif
+#endif
 #ifdef MOTA_TRACKER_SLOT
   return tracker_slot_media(medium);
 #else
@@ -2351,6 +2393,15 @@ static bool rollback_source(uint32_t medium, uint32_t offset, uint32_t size,
                             const uint8_t hash[32], uint32_t *source) {
   *source = 0;
   bool ready = false;
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+  // MBS2 retains the wiring selector in the low byte. The high 24 bits
+  // carry the stored length, also pinned by the rollback record CRC.
+  uint32_t stored = medium >> 8;
+  medium &= 0xffu;
+  if (stored && !slot_stored_length_valid(stored, size)) return false;
+#elif defined(MOTA_SD_CARD)
+  const uint32_t stored = 0;
+#endif
 #if defined(MOTA_TRACKER_SLOT)
   ready = tracker_slot_open(medium, offset, size);
 #endif
@@ -2363,11 +2414,25 @@ static bool rollback_source(uint32_t medium, uint32_t offset, uint32_t size,
     g_sd_active = true;
 #endif
     g_sd_first_sector = offset;
-    g_sd_total_size = size;
+    g_sd_total_size = stored ? stored : size;
     ready = ota_sd_init();
   }
 #endif
 #if defined(MOTA_QSPI_FLASH)
+#ifdef MOTA_EXTERNAL_LFS_SLOTS
+  if (medium == 0x56u || medium == 0x58u) {
+    if (stored) return false;
+    if (medium == 0x58u) {
+      stored = offset >> 11;
+      offset &= 0x7ffu;
+      if (!stored || stored >= size) return false;
+    }
+    g_qspi_source = true;
+    if (!ota_qspi_init()) return false;
+    g_qspi_total_size = stored ? stored : size;
+    ready = slot_lfs_active = slot_ctz_prepare(offset, g_qspi_total_size, ota_qspi_capacity());
+  } else
+#endif
   if (nor_stage_selected(medium)) {
 #if defined(MOTA_RAK_AUTO_STORE)
     ota_qspi_set_rak_source((uint8_t)medium);
@@ -2376,6 +2441,21 @@ static bool rollback_source(uint32_t medium, uint32_t offset, uint32_t size,
     *source = offset;
     ready = ota_qspi_init();
     g_qspi_total_size = ota_qspi_capacity();
+  }
+#endif
+#ifdef MOTA_EXTERNAL_SLOT_DEFLATE
+  if (ready && stored) {
+#ifdef MOTA_QSPI_FLASH
+    if (g_qspi_source &&
+#ifdef MOTA_EXTERNAL_LFS_SLOTS
+        !slot_lfs_active &&
+#endif
+        (offset % PAGE || offset < g_qspi_total_size / 4u ||
+        offset >= g_qspi_total_size || stored > g_qspi_total_size - offset)) return false;
+#endif
+    slot_file_start = *source;
+    *source = 0;
+    ready = slot_index_frames(stored, size);
   }
 #endif
   return ready && region_hash_valid(*source, size, hash, true, UINT32_MAX);

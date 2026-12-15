@@ -33,9 +33,11 @@ class DownloadManifestTests(unittest.TestCase):
 
     def test_all_normal_profiles_and_exact_storage(self):
         manifest = build_manifest(self.release, self.mapping)
-        self.assertEqual(24, len(manifest["profiles"]))
+        self.assertEqual(23, len(manifest["profiles"]))
         profiles = {p["id"]: p for p in manifest["profiles"]}
         self.assertNotIn("heltec_mesh_tower_v2", profiles)
+        self.assertNotIn("xiao_nrf52840_ble_sense", profiles)
+        self.assertIn("Xiao_nrf52_Sense", profiles["xiao_nrf52840_ble"]["meshcoreHardware"])
         for board, storage in (("heltec_t096", "internal"), ("heltec_t114", "internal"),
                 ("heltec_mesh_tower_v2_sdcard", "sd"),
                 ("wiscore_rak3401_auto", "adaptive"), ("wiscore_rak4631_auto", "adaptive")):

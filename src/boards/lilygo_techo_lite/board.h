@@ -29,9 +29,6 @@
 
 #define PIN_LDO_ENABLE _PINNUM(0, 30)
 
-// Normalize Thumb calls before compression to fit the keyed build with e-paper.
-#define OTAFIX_PACK_THUMB_CALLS 1
-
 /*------------------------------------------------------------------*/
 /* LED
  *------------------------------------------------------------------*/
