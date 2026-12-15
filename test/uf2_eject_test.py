@@ -53,6 +53,7 @@ static uint32_t board_millis(void) { return now; }
 static bool pstorage_write_pending(void) { return flash_pending; }
 bool dfu_serial_write_active(void) { return false; }
 static bool dfu_bank_is_idle(void) { return bank_idle; }
+static bool dfu_bank_waiting_for_init(void) { return false; }
 static bool is_ota(void) { return true; }
 static bool secure_dfu_ble_has_session(void) { return secure_session; }
 static bool bootloader_app_is_valid(void) { ++checks; return valid_app; }

@@ -111,6 +111,11 @@ bool dfu_bank_is_idle(void)
     return m_dfu_state == DFU_STATE_IDLE;
 }
 
+bool dfu_bank_waiting_for_init(void)
+{
+    return m_dfu_state == DFU_STATE_RDY;
+}
+
 
 // Bank 0 receives combined SoftDevice packages. Applications and standalone
 // bootloaders are staged in bank 1. Both transports erase the same destination.

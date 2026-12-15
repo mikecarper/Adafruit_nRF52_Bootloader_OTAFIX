@@ -1,5 +1,13 @@
 # Adafruit nRF52 Bootloader Changelog
 
+## Unreleased
+
+- Allow 30 seconds between Legacy serial DFU START and INIT for the erase
+  delay that adafruit-nrfutil adds on large images. After INIT, restart
+  stalled transfers after 15 seconds without progress. The deadline starts
+  again after flash preparation finishes. With USB connected, the bootloader
+  reopens the same USB mode for a fresh upload.
+
 ## OTAFIX 2.4.16
 
 See the [release notes and test results](docs/release-2.4.16.md).

@@ -54,12 +54,16 @@ idle exit returned the application USB port in 1.51 seconds on the
 
 ## Retrying a stalled upload
 
-With [OTAFIX 2.4.15](release-2.4.15.md), an accepted Legacy serial transfer
-that stops making progress for 20 seconds triggers a restart. With USB still
-connected, wait for the port to return, check the same board identity and
-restart the upload from the beginning. The timer restarts after flash
-preparation and allows the standard uploader to pause after START. An idle
-port without a transfer keeps the normal 12-minute timeout.
+In the development build, Legacy serial DFU waits up to 30 seconds for the
+first INIT packet after START. This allows the stock Adafruit uploader to
+pause while preparing a large image. Once INIT begins, 15 seconds without
+progress triggers a restart. The timer starts again when flash preparation
+finishes. [OTAFIX 2.4.15](release-2.4.15.md) and
+[2.4.16](release-2.4.16.md) use 20 seconds for both phases.
+
+Keep USB connected, wait for the port to return, check the same board
+identity and restart the upload from the beginning. An idle port without
+a transfer keeps the normal 12-minute timeout.
 
 ## Start a saved slot
 

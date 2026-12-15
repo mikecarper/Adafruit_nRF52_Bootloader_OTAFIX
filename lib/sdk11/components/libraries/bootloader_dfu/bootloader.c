@@ -439,9 +439,9 @@ static void wait_for_events(void)
     reset |= dfu_button_poll(&button, now, pressed, false) == DFU_BUTTON_REBOOT && elapsed >= DFU_RESET_QUIET_MS;
   #endif
 #endif
-    // Only an accepted serial transfer gets the short retry deadline.
-    // Keep the normal idle and button behavior for all other sessions.
-    bool const serial_stalled = elapsed >= DFU_SERIAL_STALL_TIMEOUT_MS && !is_ota() && !dfu_bank_is_idle();
+    // Legacy uploaders budget for a full erase before sending INIT.
+    bool const serial_stalled = elapsed >= DFU_SERIAL_STALL_TIMEOUT_MS && !is_ota() && !dfu_bank_is_idle() &&
+                                (elapsed >= DFU_SERIAL_INIT_TIMEOUT_MS || !dfu_bank_waiting_for_init());
     // A stalled central can still be sending link-layer keepalives. Drop only
     // the link, allowing ordinary Secure resume or a clean Legacy restart.
     if (elapsed >= DFU_BLE_STALL_TIMEOUT_MS && is_ota() && !reset &&

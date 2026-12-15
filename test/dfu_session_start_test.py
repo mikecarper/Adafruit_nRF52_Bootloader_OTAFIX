@@ -326,13 +326,15 @@ static unsigned gesture, ms, requests;
 #define APP_ERROR_CHECK(result) assert((result) == 0u)
 enum { START_PACKET, INIT_PACKET };
 static uint32_t now = 100;
-static bool ota, bank_idle = true;
+static bool ota;
 static int erase_completed = -1;
 static uint32_t board_millis(void) { return gesture ? ms : now; }
 static bool is_ota(void) { return ota; }
 static unsigned ble_checks;
 static void dfu_transport_ble_maintain(uint32_t t) { assert(ota && t == board_millis()); ++ble_checks; }
-static bool dfu_bank_is_idle(void) { return bank_idle; }
+''' + declaration((dfu / "dfu_bank_internal.h").read_text(), "dfu_state_t;") + r'''
+static dfu_state_t m_dfu_state = DFU_STATE_IDLE;
+/* BANK_STATE_QUERIES */
 static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t *p_data);
 static bool button_pressed(unsigned pin) {
   assert(pin == BUTTON_DFU_OTA);
@@ -444,17 +446,31 @@ int main(void) {
 #endif
     }
   }
-  // Elapsed time wraps, and an idle bank or BLE session must not reset.
+  // adafruit-nrfutil pauses for 174 * 89.7 ms after START on a 710972-byte
+  // T096 image, even if the bank has deferred erasure until the first page.
+  m_dfu_state = DFU_STATE_RDY;
   m_last_dfu_activity_ms = UINT32_MAX - 400u;
-  bank_idle = false;
+  now = m_last_dfu_activity_ms + 15608u;
+  check_stall(BOOTLOADER_UPDATING, false);
   // adafruit-nrfutil 0.5.3.post16 sleeps for one extra page at 89.7 ms
   // per page between START and INIT. Cover the full 0x26000..0xF4000 span.
   now = m_last_dfu_activity_ms + (((0xF4000u - 0x26000u) / 4096u + 1u) * 897u + 9u) / 10u;
   check_stall(BOOTLOADER_UPDATING, false);
-  now = m_last_dfu_activity_ms + DFU_SERIAL_STALL_TIMEOUT_MS - 1u;
+  // Check the specified deadlines independently of the firmware constants.
+  now = m_last_dfu_activity_ms + 29999u;
   check_stall(BOOTLOADER_UPDATING, false);
   ++now;
   check_stall(BOOTLOADER_UPDATING, true);
+  // Both a partial INIT and the data phase use the short deadline.
+  const dfu_state_t receiving[] = {DFU_STATE_RX_INIT_PKT, DFU_STATE_RX_DATA_PKT};
+  for (unsigned i = 0; i < sizeof(receiving) / sizeof(receiving[0]); ++i) {
+    m_dfu_state = receiving[i];
+    m_last_dfu_activity_ms = UINT32_MAX - 400u;
+    now = m_last_dfu_activity_ms + 14999u;
+    check_stall(BOOTLOADER_UPDATING, false);
+    ++now;
+    check_stall(BOOTLOADER_UPDATING, true);
+  }
   check_stall(BOOTLOADER_SETTINGS_SAVING, false);
   check_stall(BOOTLOADER_APP_SETTINGS_SAVING, false);
   ota = true;
@@ -472,9 +488,9 @@ int main(void) {
   assert(ble_checks == 1);
   now = m_last_dfu_activity_ms + DFU_SERIAL_STALL_TIMEOUT_MS;
   ota = false;
-  bank_idle = true;
+  m_dfu_state = DFU_STATE_IDLE;
   check_stall(BOOTLOADER_UPDATING, false);
-  bank_idle = false;
+  m_dfu_state = DFU_STATE_RX_DATA_PKT;
   flash_pending = true;
   check_stall(BOOTLOADER_UPDATING, false);
 #if CFG_TUD_MSC
@@ -495,7 +511,7 @@ int main(void) {
   erase_completed = -1;
   now += DFU_SERIAL_STALL_TIMEOUT_MS;
   check_stall(BOOTLOADER_UPDATING, true);
-  bank_idle = true;
+  m_dfu_state = DFU_STATE_IDLE;
 #ifdef NRF_USBD
   // Prior writes cancel the startup timeout. Physical removal must still
   // exit after pending flash drains; losing USB configuration alone must not.
@@ -530,16 +546,20 @@ int main(void) {
 }
 '''
         with tempfile.TemporaryDirectory(prefix="otafix-dfu-wait-") as directory:
-            for secure in (False, True):
+            for bank, secure in (("single", False), ("single", True), ("dual", False)):
+                bank_source = (dfu / f"dfu_{bank}_bank.c").read_text()
+                queries = function(bank_source, "bool dfu_bank_is_idle(void)")
+                queries += function(bank_source, "bool dfu_bank_waiting_for_init(void)")
                 for usb in (False, True):
-                    with self.subTest(secure=secure, usb=usb):
+                    with self.subTest(secure=secure, usb=usb, bank=bank):
                         binary = Path(directory) / ("wait.exe" if os.name == "nt" else "wait")
                         flags = ["-DDUAL_BLE_DFU"] if secure else []
                         if usb:
                             flags += ["-DNRF_USBD", "-DCFG_TUD_MSC=1"]
                         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
                                         "-Werror", *flags, "-I", str(ROOT / "src"), "-x", "c", "-", "-o", str(binary)],
-                                       input=harness, text=True, check=True)
+                                       input=harness.replace("/* BANK_STATE_QUERIES */", queries),
+                                       text=True, check=True)
                         subprocess.run([str(binary)], check=True, timeout=5)
 
 
