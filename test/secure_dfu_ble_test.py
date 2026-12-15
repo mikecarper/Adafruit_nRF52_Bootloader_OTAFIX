@@ -215,6 +215,37 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(self.lib.test_ble_activations(), 0)
         self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
 
+    def test_repeated_interruptions_at_first_page_boundary(self):
+        # RAK3401 bench sequence. A complete object without EXECUTE is still
+        # buffered, even when the reconnecting sender replays the command.
+        self.begin()
+        self.create(2, 4096)
+        offset = 0
+        for stop, reason in ((1, 4), (4095, 8), (4096, 4)):
+            while offset < stop:
+                end = min(stop, offset + 20)
+                self.write(4, self.image[offset:end])
+                offset = end
+            self.control(b'\xd3\x01\x00\xa5', 8)
+            self.lib.test_ble_status(reason, False)
+            activity = self.lib.test_ble_activity()
+            self.resume(stop)
+            self.assertEqual(self.control(b'\xd1'),
+                             struct.pack('<BBBBII', 1, reason, 2, 10, stop, len(self.image)))
+            self.control(b'\xd3\x01\x00\xa5', 8)
+            self.assertEqual(self.lib.test_ble_activity(), activity)
+            self.assertEqual(self.lib.test_ble_target(), 0)
+            self.assertEqual(self.lib.test_ble_begins(), 0)
+            self.assertEqual(self.lib.test_ble_writes(), 0)
+        self.control(b'\x04', deliver=False)
+        writes = self.lib.test_ble_writes()
+        self.assertGreater(writes, 0)
+        self.resume(4096)
+        self.control(b'\x04')  # Lost receipt. Repeating EXECUTE must not write again.
+        self.assertEqual(self.lib.test_ble_begins(), 1)
+        self.assertEqual(self.lib.test_ble_writes(), writes)
+        self.finish(4096)
+
     def test_disconnect_during_flash_preserves_committed_offset(self):
         for error in (0x3002, 13):  # BLE_ERROR_INVALID_CONN_HANDLE, NRF_ERROR_TIMEOUT
             with self.subTest(error=error):
