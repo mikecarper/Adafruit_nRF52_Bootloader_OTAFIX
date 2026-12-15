@@ -307,7 +307,7 @@ ota_rollback_record_test: ota_rollback_record_test.c $(SRC)/ota_rollback_record.
 t114_display_probe_test: DISPLAY_PROBE_BOARD = heltec_t114
 techo_lite_display_probe_test: DISPLAY_PROBE_BOARD = lilygo_techo_lite
 rc52_display_probe_test: DISPLAY_PROBE_BOARD = heltec_rc52
-rc52_display_probe_test: CFLAGS += -DOTAFIX_RC52_COMPILE_ONLY=1
+rc52_display_probe_test: CFLAGS += -DOTAFIX_RC52_QUALIFICATION_ONLY=1
 DISPLAY_PROBE_TESTS = t114_display_probe_test techo_lite_display_probe_test rc52_display_probe_test
 $(DISPLAY_PROBE_TESTS): display_probe_test.c $(SRC)/boards/display_probe.h \
   $(SRC)/boards/heltec_t114/board.h $(SRC)/boards/lilygo_techo_lite/board.h $(SRC)/boards/heltec_rc52/board.h

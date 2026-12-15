@@ -30,7 +30,7 @@ MERGED_XIAO_PROFILE = "xiao_nrf52840_ble_sense"
 RETIRED_NORMAL_PROFILES = frozenset(("heltec_mesh_tower_v2", MERGED_XIAO_PROFILE))
 
 # These test targets have intentionally invalid factory USB identities.
-COMPILE_ONLY_BOARDS = frozenset(("heltec_rc52", "thinknode_m4", "thinknode_m8"))
+COMPILE_ONLY_BOARDS = frozenset(("thinknode_m4", "thinknode_m8"))
 
 
 def source_directories(root: Path) -> tuple[Path, ...]:

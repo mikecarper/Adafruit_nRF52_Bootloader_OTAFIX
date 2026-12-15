@@ -28,6 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOT_BASE, BOOT_SIZE = 0xF4000, 0xA000
 # ID and name are jointly checked: several real boards share a USB VID/PID.
 PROFILES = {
+    "gat562_mesh_watch13": (0x239A0029, "GATW13_DFU", 0xB6, 0x26000, "6.1.1"),
+    "heltec_rc52": (0x239A0071, "RC52_DFU", 0xB6, 0x26000, "6.1.1"),
+    "meshtiny": (0x239A0029, "MT001_DFU", 0xB6, 0x26000, "6.1.1"),
     "heltec_mesh_pocket_v2": (0x239A0071, "MESH_PKT_V2_OTA", 0xB6, 0x26000, "6.1.1"),
     "heltec_mesh_solar": (0x239A0071, "SOLARINT_DFU", 0xB6, 0x26000, "6.1.1"),
     "lilygo_techo_card": (0x239A00DA, "LTECARD_DFU", 0xB6, 0x26000, "6.1.1"),
@@ -36,6 +39,10 @@ PROFILES = {
     "muzi_base": (0x239A0081, "MUZIB_DFU", 0xB6, 0x26000, "6.1.1"),
     "nano_g2_ultra": (0x42518695, "NANOG2_DFU", 0xB6, 0x26000, "6.1.1"),
 }
+
+
+GUARDED_PREVIEWS = frozenset(("heltec_mesh_pocket_v2", "heltec_rc52", "heltec_mesh_solar"))
+INTERNAL_PREVIEWS = GUARDED_PREVIEWS | {"meshtracker_x1"}
 
 
 def exact_preview_tag() -> tuple[str, int]:
@@ -94,7 +101,7 @@ def verify_board(board: str, tag: str, version: int, build: Path, output: Path) 
     if not (0x20000000 <= sp <= 0x20040000 and sp % 8 == 0 and reset & 1
             and start <= (reset & ~1) < start + size):
         raise ValueError(f"{board}: invalid bootloader vectors")
-    expected_storage = 0x0A if board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar", "meshtracker_x1") else 0x0E
+    expected_storage = 0x0A if board in INTERNAL_PREVIEWS else 0x0E
     markers = [offset for offset in range(0, len(raw) - 15, 4)
                if raw[offset:offset + 8] == b"MOTABLDR"]
     if len(markers) != 1:
@@ -154,7 +161,7 @@ def main() -> int:
     for board in sorted(set(args.board or PROFILES)):
         build, published = output / "build" / board, output / "images" / board
         command = ["make", f"-j{args.jobs}", f"BOARD={board}", f"BUILD={build}", f"BIN={published}"]
-        if board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar"):
+        if board in GUARDED_PREVIEWS:
             command += ["MOTA_BOOTLOADER_TEST_BUILD=1", "OTAFIX_EXPERIMENTAL_PORT_PREVIEW=1"]
         subprocess.run(command + ["all", "copy-artifact"], cwd=ROOT, env=env, check=True)
         profiles[board] = verify_board(board, tag, version, build, published)
@@ -165,7 +172,7 @@ def main() -> int:
         "Experimental OTAFIX board previews\n\n"
         "These images were compiled and checked in software. They were not tested on the boards.\n"
         "Use only the exact board image. A bootloader update can require hardware recovery.\n"
-        "These files are not yet bundled into the MeshCore 1.18.0.2 firmware.\n"
+        "Use a separate MeshCore application for your exact board.\n"
         "The ZIP includes a SoftDevice and is not a LoRa mOTA package.\n"
         "See preview-manifest.json for identities and SHA-256 hashes.\n", encoding="ascii")
     print(f"Built {len(profiles)} exact-board previews in {output}")

@@ -58,6 +58,12 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verified identity is invalid"):
             validate_coverage(self.mapping)
 
+    def test_vendor_documented_id_requires_guarded_preview(self):
+        self.assertEqual("vendor-documented", self.candidate("heltec_rc52")["qualification"]["factoryIdentity"])
+        self.candidate("meshtiny")["qualification"]["factoryIdentity"] = "vendor-documented"
+        with self.assertRaisesRegex(ValueError, "exact preview tag guards"):
+            validate_coverage(self.mapping)
+
     def test_blocked_profile_cannot_pretend_to_have_source(self):
         self.candidate("wio_wm1110")["qualification"]["sourceBoard"] = "wio_tracker_l1"
         with self.assertRaisesRegex(ValueError, "blocked metadata disagrees"):
