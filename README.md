@@ -729,11 +729,11 @@ Send these only to a newer idle loader. No addresses or lengths are accepted.
 | Offset | Contents, little endian |
 | --- | --- |
 | 0 | Schema 1 |
-| 1 | Bits 0–3 indicate valid application, erase utility, pending SoftDevice, size and CRC available |
-| 2 | Bit 7 indicates boot context available. Bits 0–4 record reset pin, watchdog, software, lockup and wake from off. Bits 5–6 count startup faults |
-| 3 | Bits 0–7 record double reset, DFU button, Bluetooth request, serial request, USB drive request, copy recovery, application unavailable and single tap |
-| 4–7 | Image size in bytes |
-| 8–11 | IEEE CRC32 of the image in flash |
+| 1 | Bits 0-3 indicate valid application, erase utility, pending SoftDevice, size and CRC available |
+| 2 | Bit 7 indicates boot context available. Bits 0-4 record reset pin, watchdog, software, lockup and wake from off. Bits 5-6 count startup faults |
+| 3 | Bits 0-7 record double reset, DFU button, Bluetooth request, serial request, USB drive request, copy recovery, application unavailable and single tap |
+| 4-7 | Image size in bytes |
+| 8-11 | IEEE CRC32 of the image in flash |
 
 For older versions, [check CURRENT.UF2](https://mikecarper.github.io/meshfirmware/#check-uf2)
 from the USB drive before starting an unknown image. After factory erase, install
