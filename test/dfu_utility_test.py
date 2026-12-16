@@ -28,6 +28,10 @@ static void check(uint32_t size, uint32_t suffix) {
 int main(void) {
   check(59744, 0xd52341ee);
   check(59744, 0xbe36b5b9);
+  // FLASH_ERASE_nrf52_softdevice_v6.uf2 and v7.uf2 have different
+  // application payloads from their ZIP counterparts.
+  check(59904, 0x3aee3923);
+  check(59904, 0x01c7b9ec);
   check(66032, 0x36e1c95f);
   check(66064, 0x76375f9d);
   check(65920, 0xa60bc684);
