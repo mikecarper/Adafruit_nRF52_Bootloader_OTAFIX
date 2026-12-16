@@ -970,6 +970,10 @@ static uint32_t sd_image_block(uint32_t dst, const uint8_t *src, uint32_t len, b
 }
 
 
+static bool legacy_sd_without_crc(const bootloader_settings_t *settings) {
+  return settings->bank_0 == BANK_VALID_SD && !settings->bank_0_crc && bootloader_settings_is_legacy(settings);
+}
+
 static uint32_t process_softdevice_image(bool copy) {
   const bootloader_settings_t *settings;
   bootloader_util_settings_get(&settings);
@@ -985,6 +989,18 @@ static uint32_t process_softdevice_image(bool copy) {
   const uint32_t gap     = settings->sd_image_start - dst;
   const uint8_t *staged  = (const uint8_t *)(uintptr_t)settings->sd_image_start;
   const uint32_t total   = settings->bank_0_size;
+  // 0.9.2 left a zero image CRC after installing S140 6.1.1 and the
+  // bootloader. Accept only the complete, already-installed pair. The
+  // caller also compares the entire staged BL before finalizing. Never
+  // replay either component from an unchecked staging record.
+  if (legacy_sd_without_crc(settings)) {
+    if (copy || settings->format_version || settings->sd_image_start != MOTA_APP_BASE ||
+        MOTA_APP_BASE != 0x26000u || DFU_BANK_0_REGION_START != MOTA_APP_BASE ||
+        SD_FWID_GET(MBR_SIZE) != 0xb6u || size != 0x24de8u || settings->bl_image_size != DFU_BL_IMAGE_MAX_SIZE) {
+      return NRF_ERROR_INVALID_DATA;
+    }
+    return sd_image_block(dst, staged, size, false);
+  }
   const bool     overlap = gap != 0 && size > gap;
   if (crc16_compute(staged, total, NULL) == settings->bank_0_crc) {
     if (!overlap) {
@@ -1036,7 +1052,7 @@ static uint32_t staged_bootloader_address(const bootloader_settings_t *settings)
 uint32_t dfu_bl_image_swap(void) {
   const bootloader_settings_t *settings;
   bootloader_util_settings_get(&settings);
-  if (!bootloader_update_settings_valid(settings)) {
+  if (!bootloader_update_settings_valid(settings) || legacy_sd_without_crc(settings)) {
     return NRF_ERROR_INVALID_DATA;
   }
   if (!settings->bl_image_size) {

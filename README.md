@@ -80,6 +80,16 @@ ZIPs on the same radio. Choose the format that matches the updater and board.
 | USB serial | Legacy DFU application ZIP |
 | USB drag-and-drop | Application UF2 for the board |
 
+**After installing a combined SoftDevice and bootloader ZIP**, install the
+matching application next. On a RAK3401 in DFU, use **Update** with an
+application-only build in the [web flasher](https://mikecarper.github.io/meshfirmware/).
+Avoid another erase. [RAK3401 recovery tests](docs/rak3401-legacy-handoff.md)
+explain why the bootloader can report an image error even after installation.
+
+Nordic's Android app can [choose Secure DFU first](https://github.com/NordicSemiconductor/Android-DFU-Library/blob/3d1c42b43fb6e1ebbb514843fd7ad044cf6a8c4d/lib/dfu/src/main/java/no/nordicsemi/android/dfu/DfuServiceProvider.java#L45-L55)
+when both services are present. Use a Secure application ZIP there, or
+send the Legacy ZIP through an explicitly Legacy client or USB serial.
+
 Both Bluetooth services are available in the same DFU session. The USB lock
 controls access to both wired paths. With the default settings, DFU checks
 the image integrity and accepts either ZIP format without authenticating the
@@ -900,10 +910,9 @@ do not perform that erase during a same-layout update.
 The recommended way to install the bootloader is using the UF2 file.  
 Download the UF2 file for your board (they can be found in the releases with filenames beginning with `update-` and ending in `_mbr.uf2`), enter UF2 mode (usually by double pressing the reset button within 0.5s) and copy the UF2 file across. The `_mbr` artifact contains the MBR and bootloader; internal, SD-card, and QSPI apply support are determined by the exact board target. Packages ending in `_s140_<version>.zip` additionally contain the SoftDevice.
 
-For Bluetooth updates with Nordic's nRF Device Firmware Update app or another
-Legacy DFU client, select the exact-board application or combined
-SoftDevice+bootloader ZIP. These are Nordic **Legacy DFU** packages, not Secure
-DFU packages. Unsigned builds emit DFU 0.5 ZIPs. A signed-only build needs
+For Bluetooth updates with a client that selects **Legacy DFU**, choose the
+exact-board Legacy application or combined SoftDevice+bootloader ZIP.
+Unsigned builds emit DFU 0.5 ZIPs. A signed-only build needs
 Python's `cryptography` package and an unencrypted NIST P-256 private key that
 matches `SIGNED_FW_QX`/`SIGNED_FW_QY`:
 
@@ -1132,7 +1141,7 @@ Then send
 of these Legacy DFU senders:
 
 - Nordic's [nRF Device Firmware Update](https://www.nordicsemi.com/Products/Development-tools/nRF-Device-Firmware-Update)
-  phone app;
+  phone app when the installed loader only offers Legacy DFU
 - the [XIAO nRF52 updater](https://github.com/mikecarper/xiao_nrf52_updater);
 - `tools/otafix_legacy_ble_dfu.py` on a Linux host, supplying its required exact
   BLE address, advertised name, Device Information model, and package SHA-256.
@@ -1364,7 +1373,8 @@ This issue is fixed in **OTAFIX 2.0**.
 
 First you will need to login to the repeater and issue the `start ota` CLI command.
 
-Next, open the nRF Device Firmware Update app, select the appropriate MeshCore firmware zip file for your device, select your device (it will be advertised as `ProMicro_OTA` / `RAK4631_OTA`, etc), and press start.
+Choose the [application ZIP format for your updater](#updating-an-application).
+Select your device (for example, `ProMicro_OTA` or `RAK4631_OTA`) and start the transfer.
 
 ---
 

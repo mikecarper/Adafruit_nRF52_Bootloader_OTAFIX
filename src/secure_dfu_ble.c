@@ -410,6 +410,13 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
         dfu_current.transport = DFU_DIAG_SECURE;
         lengths[slot] = control ? secure_dfu_control(&session, w->data, w->len, out)
                                 : secure_dfu_packet(&session, w->data, w->len, out);
+        // An invalid, complete COMMAND cannot resume (e.g. a Legacy ZIP on FE59).
+        // Keep this link Secure, but let the next connection choose either service.
+        // Partial commands and any transfer that touched flash retain ownership.
+        if (control && out[2] == 5 && session.selected == 1 && !flash_started &&
+            session.command_offset == session.command_size) {
+          session.command_size = session.command_offset = session.command_crc = 0;
+        }
         dfu_current.received = session.committed + session.object_offset;
         dfu_current.total = session.image.size;
         if (!control && session.selected == 2 && dfu_current.received) dfu_current.phase = DFU_UI_WRITE;

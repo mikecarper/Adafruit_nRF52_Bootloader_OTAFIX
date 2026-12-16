@@ -35,6 +35,7 @@ harness = r"""
 #define SOFTDEVICE_INFO_STRUCT_ADDRESS (flash + 0x3000)
 #define SD_MAGIC_NUMBER 0x51B1E5DBu
 #define SD_SIZE_GET(addr) word((addr) + 0x2008)
+#define SD_FWID_GET(addr) ((uint16_t)word((addr) + 0x200c))
 #define DFU_BANK_0_REGION_START (is_sd_existed() ? SD_SIZE_GET(MBR_SIZE) : MBR_SIZE)
 #define DFU_BANK_1_REGION_START (DFU_BANK_0_REGION_START + 0x60000u)
 #define DFU_IMAGE_MAX_SIZE_BANKED 0x60000u
@@ -149,8 +150,74 @@ static void finish(void) {
   if (settings.bl_image_size) assert(erases == before);
 }
 
+static void legacy_rejected(void) {
+  assert(bootloader_dfu_sd_update_continue() != NRF_SUCCESS);
+  assert(dfu_sd_image_swap() != NRF_SUCCESS);
+  assert(dfu_bl_image_swap() != NRF_SUCCESS);
+  assert(!copied && !erases);
+}
+
+static void legacy_combined(const char *s140) {
+  stage(s140, s140, DFU_BL_IMAGE_MAX_SIZE);
+  if (original_base != 0x26000) return;
+  // Raw settings words after 0.9.2 installed a combined SD + BL ZIP on RAK3401.
+  const uint32_t record[] = {0xa5, 0xff, 0x2ede8, 0x24de8, 0xa000, 0, 0x26000, UINT32_MAX};
+  assert(settings.sd_image_size == record[3] && settings.bank_0_crc != 0);
+  memcpy(&settings, record, sizeof(settings));
+  memset(flash + BOOTLOADER_REGION_START, 0xab, DFU_BL_IMAGE_MAX_SIZE);
+  assert(bootloader_dfu_sd_in_progress());
+  assert(bootloader_dfu_sd_update_continue() == NRF_SUCCESS);
+  // Matching installed bytes can only finish the pending record, never start a copy.
+  assert(dfu_sd_image_swap() != NRF_SUCCESS && dfu_bl_image_swap() != NRF_SUCCESS);
+  assert(!copied && !erases);
+  const unsigned damaged[] = {
+      MBR_SIZE, MBR_SIZE + settings.sd_image_size - 1, BOOTLOADER_REGION_START,
+      BOOTLOADER_REGION_START + settings.bl_image_size - 1,
+      original_base, original_base + settings.bank_0_size - 1};
+  for (unsigned i = 0; i < sizeof(damaged) / sizeof(damaged[0]); ++i) {
+    flash[damaged[i]] ^= 1;
+    legacy_rejected();
+    flash[damaged[i]] ^= 1;
+  }
+  // Both copies matching is insufficient for a different SoftDevice.
+  flash[MBR_SIZE + 0x200c] ^= 1;
+  flash[original_base + 0x200c] ^= 1;
+  legacy_rejected();
+  flash[MBR_SIZE + 0x200c] ^= 1;
+  flash[original_base + 0x200c] ^= 1;
+  // A staged payload whose actual CRC happens to be zero must not authorize
+  // an MBR copy of a different bootloader from this unchecked record.
+  uint8_t *tail = flash + original_base + settings.bank_0_size - 2;
+  uint16_t crc = crc16_compute(flash + original_base, settings.bank_0_size - 2, NULL);
+  tail[0] = crc >> 8;
+  tail[1] = (uint8_t)crc;
+  assert(crc16_compute(flash + original_base, settings.bank_0_size, NULL) == 0);
+  legacy_rejected();
+  tail[0] = tail[1] = 0xab;
+  settings.bank_0_size -= 4;
+  settings.bl_image_size -= 4;
+  legacy_rejected();
+  memcpy(&settings, record, sizeof(settings));
+  settings.sd_image_size -= 4;
+  settings.bank_0_size -= 4;
+  memset(flash + original_base + settings.sd_image_size, 0xab, DFU_BL_IMAGE_MAX_SIZE);
+  legacy_rejected();
+  memcpy(&settings, record, sizeof(settings));
+  memcpy(flash + original_base, replacement, settings.sd_image_size);
+  settings.sd_image_start += CODE_PAGE_SIZE;
+  legacy_rejected();
+  memcpy(&settings, record, sizeof(settings));
+  settings.format_version = 1;
+  legacy_rejected();
+  bootloader_settings_seal(&settings);
+  // Even fully matching images require the declared CRC on a sealed record.
+  assert(bootloader_dfu_sd_update_continue() == NRF_ERROR_INVALID_DATA);
+  assert(!copied && !erases);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
+  legacy_combined(argv[1]);
   stage(argv[1], argv[2], DFU_BL_IMAGE_MAX_SIZE);
   finish();
   unsigned last = MBR_SIZE + ((settings.sd_image_size - 1) & ~(CODE_PAGE_SIZE - 1u));

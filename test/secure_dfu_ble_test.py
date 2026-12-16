@@ -67,6 +67,8 @@ class BleReceiver(unittest.TestCase):
         for name in ('test_ble_failed', 'test_ble_completed', 'bootloader_dfu_app_update_complete', 'secure_dfu_ble_waiting_for_receipt'):
             getattr(cls.lib, name).restype = ctypes.c_bool
         cls.lib.test_ble_flash_pending.restype = ctypes.c_bool
+        cls.lib.secure_dfu_ble_claim_legacy.restype = ctypes.c_bool
+        cls.lib.secure_dfu_ble_has_session.restype = ctypes.c_bool
         cls.lib.test_ble_monotonic.restype = ctypes.c_uint32
         cls.lib.test_ble_set_monotonic.argtypes = [ctypes.c_uint32]
         cls.lib.test_ble_flash_timing.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_bool]
@@ -208,6 +210,50 @@ class SecureDfuBleTest(BleReceiver):
         self.assertFalse(self.lib.test_ble_failed())
         self.assertEqual(self.lib.test_ble_activations(), 1)
         self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
+
+    def send_legacy_init_over_secure(self):
+        # A dual-service client can pick FE59 for a Legacy MeshCore RAK3401 ZIP.
+        dat = bytes.fromhex('5200ffffffffffff0100b600f1b3')
+        self.create(1, len(dat))
+        self.write(4, dat)
+        self.control(b'\x04', 5)
+
+    def test_rejected_init_releases_legacy_only_on_reconnect(self):
+        self.send_legacy_init_over_secure()
+        self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.assertEqual(self.lib.test_ble_writes(), 0)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertTrue(self.lib.secure_dfu_ble_claim_legacy())
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.select(1)[1:], (0, 0))
+        self.begin()
+        self.finish(0)
+
+    def test_premature_execute_keeps_partial_command_resumable(self):
+        self.create(1, len(self.dat))
+        self.write(4, self.dat[:5])
+        self.control(b'\x04', 5)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+        self.assertEqual(self.select(1)[1:], (5, zlib.crc32(self.dat[:5])))
+        self.write(4, self.dat[5:])
+        self.control(b'\x04')
+        self.finish(0)
+
+    def test_rejected_replacement_after_flash_keeps_secure_ownership(self):
+        self.begin()
+        self.stage(0, 4096)
+        self.control(b'\x04')
+        self.send_legacy_init_over_secure()
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+        self.begin()
+        self.finish(0)
 
     def test_status_does_not_claim_transport_or_discard_partial_data(self):
         self.lib.test_ble_status(6, False)
