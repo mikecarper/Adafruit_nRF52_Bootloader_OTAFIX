@@ -23,6 +23,9 @@ uint16_t secure_dfu_fwid(void) {
 }
 void secure_dfu_activity(void) {
 }
+bool dfu_power_low(void) {
+  return false;
+}
 bool secure_dfu_begin(const secure_dfu_image_t *image) {
   expected = *image;
   memset(flash, 0xFF, sizeof(flash));

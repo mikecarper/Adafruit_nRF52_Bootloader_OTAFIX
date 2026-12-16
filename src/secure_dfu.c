@@ -1,5 +1,6 @@
 #include "secure_dfu.h"
 #include "crc32.h"
+#include "dfu_power.h"
 #include "dfu_signature.h"
 #include "usb/uf2/bootloader_image.h"
 #include <string.h>
@@ -305,7 +306,9 @@ __attribute__((noinline)) static uint8_t execute(secure_dfu_t *s) {
   if (s->executed) {
     return OK;
   }
-  if (!s->object_size || s->object_offset != s->object_size) {
+  // Refuse a new page before claiming flash on low power. A RAM-only
+  // session remains cancellable on reconnect. Prior writes stay protected.
+  if (!s->object_size || s->object_offset != s->object_size || dfu_power_low()) {
     return NOT_PERMITTED;
   }
   // The first complete DATA object is already in RAM. Wait until this

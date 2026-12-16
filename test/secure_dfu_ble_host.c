@@ -18,6 +18,9 @@ uint32_t bootloader_app_write_limit(uint32_t base) { return base + TEST_BLE_FLAS
 #include <assert.h>
 volatile dfu_result_t dfu_result;
 static bool cancel_permitted;
+static bool low_power;
+void test_ble_power_warning(void) { low_power = true; }
+bool dfu_power_low(void) { return low_power; }
 void test_ble_cancel_permitted(bool value) { cancel_permitted = value; }
 bool bootloader_dfu_can_cancel(void) { return cancel_permitted; }
 void bootloader_dfu_profile(uint8_t *out) {
@@ -31,13 +34,17 @@ void bootloader_dfu_image_info(uint8_t *out) {
 }
 static unsigned target_started;
 unsigned test_ble_target(void) { return target_started; }
-bool bootloader_dfu_can_start(uint8_t target) { return target != 1 && !secure_dfu_ble_has_session(); }
+bool bootloader_dfu_can_start(uint8_t target) {
+  return !secure_dfu_ble_has_session() && (!target || (target == 2 && !low_power));
+}
 void bootloader_dfu_start_target(uint8_t target) { target_started = target + 1u; }
 void bootloader_dfu_info(uint8_t *out) {
   memset(out, 0, 12);
   out[0] = 1;
-  out[1] = DFU_CURRENT | DFU_SLOT_B | DFU_SECURE_BLE;
-  out[2] = DFU_IDLE;
+  out[1] = DFU_SECURE_BLE;
+  for (uint8_t i = 0; i < 3; ++i)
+    if (bootloader_dfu_can_start(i)) out[1] |= 1u << i;
+  out[2] = (secure_dfu_ble_has_session() ? 0 : DFU_IDLE) | (low_power ? DFU_LOW_POWER : 0);
 }
 dfu_diagnostic_t dfu_current, dfu_previous;
 static uint8_t diagnostic;
@@ -158,6 +165,7 @@ uint32_t proc_soc(void) {
 uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootloader) {
   (void)bootloader;
   assert(!pending);
+  if (dfu_power_low()) return NRF_ERROR_FORBIDDEN; // single-bank start_packet()
   ++begins;
   image_size = size;
   memcpy(expected_hash, digest, 32);
@@ -250,6 +258,8 @@ void test_ble_reset(void) {
   accepted_packets = 0;
   diagnostic = DFU_UI_IDLE;
   cancel_permitted = true;
+  low_power = false;
+  completion = NULL;
   dfu_result = (dfu_result_t){0};
   dfu_current = dfu_previous = (dfu_diagnostic_t){0};
   staging_room = false;
@@ -369,6 +379,9 @@ uint32_t test_ble_activations(void) {
 }
 uint32_t test_ble_begins(void) {
   return begins;
+}
+bool test_ble_flash_claimed(void) {
+  return flash_started || completion != NULL;
 }
 uint32_t test_ble_writes(void) {
   return writes;

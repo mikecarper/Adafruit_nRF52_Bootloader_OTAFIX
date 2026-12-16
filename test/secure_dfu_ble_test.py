@@ -67,6 +67,7 @@ class BleReceiver(unittest.TestCase):
         for name in ('test_ble_failed', 'test_ble_completed', 'bootloader_dfu_app_update_complete', 'secure_dfu_ble_waiting_for_receipt'):
             getattr(cls.lib, name).restype = ctypes.c_bool
         cls.lib.test_ble_flash_pending.restype = ctypes.c_bool
+        cls.lib.test_ble_flash_claimed.restype = ctypes.c_bool
         cls.lib.secure_dfu_ble_claim_legacy.restype = ctypes.c_bool
         cls.lib.secure_dfu_ble_has_session.restype = ctypes.c_bool
         cls.lib.test_ble_monotonic.restype = ctypes.c_uint32
@@ -183,6 +184,63 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(self.lib.test_ble_begins(), 0)
         self.assertEqual(self.lib.test_ble_writes(), 0)
         self.assertEqual(self.control(b'\xd4')[8:], bytes((5, 0, 0, 0)))
+
+    def test_low_power_before_first_execute_keeps_ram_session_cancellable(self):
+        before = ctypes.string_at(self.lib.test_ble_flash(), self.flash_bytes)
+        self.begin()
+        self.stage(0, 4096)
+        self.lib.test_ble_power_warning()
+        self.control(b'\x04', 8)
+        self.assertFalse(self.lib.test_ble_failed())
+        self.assertFalse(self.lib.test_ble_flash_claimed())
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.assertEqual(self.lib.test_ble_writes(), 0)
+        self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), self.flash_bytes), before)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.control(b'\xd2')[1:3], bytes((16, 4)))  # Secure, low, no idle targets
+        self.control(b'\xd3\x01\x00\xa5', 8)
+        self.assertEqual(self.control(b'\xd4')[11], 1)
+        self.control(b'\xd5\x01\x00\xa5')
+        self.assertEqual(self.lib.test_ble_target(), 1)
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.assertFalse(self.lib.secure_dfu_ble_has_session())
+
+    def test_power_warning_persists_across_reconnect_until_reset(self):
+        self.begin()
+        self.stage(0, 4096)
+        self.lib.test_ble_power_warning()
+        self.control(b'\x04', 8)
+        self.resume(4096)
+        self.control(b'\x04', 8)
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.assertEqual(self.lib.test_ble_writes(), 0)
+        self.lib.test_ble_reset()
+        self.connect()
+        self.assertEqual(self.control(b'\xd2')[1:3], bytes((21, 1)))  # idle, normal power
+        self.assertEqual(self.control(b'\xd4')[11], 0)
+        self.assertEqual(self.select(2)[1:], (0, 0))
+        self.begin()
+        self.finish(0)
+
+    def test_power_warning_before_next_page_does_not_unlock_flash(self):
+        self.begin()
+        self.stage(0, 4096)
+        self.control(b'\x04')
+        writes = self.lib.test_ble_writes()
+        self.stage(4096, 8192)
+        self.lib.test_ble_power_warning()
+        self.control(b'\x04', 8)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+        self.assertEqual(self.control(b'\xd4')[11], 0)
+        self.control(b'\xd5\x01\x00\xa5', 8)
+        self.control(b'\xd3\x01\x00\xa5', 8)
+        self.assertEqual(self.lib.test_ble_writes(), writes)
+        self.assertTrue(self.lib.test_ble_flash_claimed())
+        self.assertEqual(self.lib.test_ble_activations(), 0)
+        self.assertEqual(self.lib.test_ble_target(), 0)
 
     def test_cannot_cancel_after_first_execute(self):
         self.begin()
