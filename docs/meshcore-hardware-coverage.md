@@ -1,6 +1,6 @@
 # MeshCore bootloader coverage audit
 
-Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16).
+Current release: [OTAFIX 2.4.17](release-2.4.17.md). [Download 2.4.17](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17).
 
 Release mapping checked on 2026-10-22: **55 explicit nRF52 hardware names**,
 including PCA10056 and XIAO Sense beyond the 53-name 1.17.1.7 picker audit.
@@ -196,7 +196,7 @@ The WM1110 Dev Kit still needs a UART recovery path on nRF52840.
 | --- | --- | --- |
 | Wio WM1110 | Exact Dev Kit installation is confirmed J-Link/SWD; CH340C UART0 is TX P0.08/RX P0.06. The official blank SES application spans address zero, not an identified Adafruit bootloader layout. Bootloader/SoftDevice identity, UART recovery and NFC configuration remain unresolved; native-USB UF2 reachability is unproven. Tracker 1110/XIAO are not aliases. |
 
-## Normal download mapping for 2.4.16
+## Normal download mapping for 2.4.17
 
 | OTAFIX profile | Explicit MeshCore hardware names |
 | --- | --- |

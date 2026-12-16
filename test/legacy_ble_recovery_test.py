@@ -189,6 +189,8 @@ int main(void) {
   assert(responses == 0 && flash_owns_buffer && consumed == 0);
   dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
   assert(consumed == 1 && !flash_owns_buffer && responses == 0);
+  disconnected();
+  assert(resets == 1 && advertising == 0);
   /* The last packet can complete with eight earlier PRNs still queued.
    * Release its buffer and recover through the accepted START's disconnect. */
   reset_case(); start_packet(12, NRF_SUCCESS);
@@ -202,8 +204,10 @@ int main(void) {
   queued_receipts = 7;
   dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
   assert(consumed == 1 && !flash_owns_buffer && responses == 1 && disconnects == 0);
-  disconnected();
-  assert(resets == 1 && advertising == 0);
+  /* A stale final marker cannot send after the connection handle is lost. */
+  reset_case(); m_conn_handle = BLE_CONN_HANDLE_INVALID;
+  dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
+  assert(consumed == 1 && !flash_owns_buffer && responses == 0 && disconnects == 0);
   /* An intentional close/activation already owns its exit; disconnect must not replace it. */
   reset_case(); start_packet(12, NRF_SUCCESS); m_tear_down_in_progress = true;
   disconnected(); assert(resets == 0 && advertising == 0);

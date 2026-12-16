@@ -1,6 +1,15 @@
 # Adafruit nRF52 Bootloader Changelog
 
-## Unreleased
+## OTAFIX 2.4.17
+
+See the [release notes](docs/release-2.4.17.md) and [RAK3401 test results](docs/rak3401-legacy-handoff.md).
+
+- Finalize matching OEM and 0.9.2 combined updates with legacy metadata.
+  Recognize the two known MeshCore erase utilities and run them once.
+- Limit Legacy Bluetooth writes to 256 bytes, verify completed writes in
+  place and stop dispatching flash operations on a supply warning.
+- Recover from rejected Bluetooth starts and full notification queues.
+  Report application checksums and startup state over USB and Secure Bluetooth.
 
 - Allow 30 seconds between Legacy serial DFU START and INIT for the erase
   delay that adafruit-nrfutil adds on large images. After INIT, restart

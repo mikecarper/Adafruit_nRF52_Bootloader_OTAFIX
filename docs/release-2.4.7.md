@@ -1,6 +1,6 @@
 # OTAFIX 2.4.7
 
-Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16). Historical versions and qualification evidence below are retained as recorded.
+Current release: [OTAFIX 2.4.17](release-2.4.17.md). [Download 2.4.17](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17). Historical versions and qualification evidence below are retained as recorded.
 
 Stable Legacy BLE DFU bootloaders for all 27 curated board profiles. Legacy
 application, bootloader, and SoftDevice updates remain supported; the experimental

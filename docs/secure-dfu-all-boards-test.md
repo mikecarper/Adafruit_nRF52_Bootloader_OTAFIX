@@ -1,6 +1,6 @@
 # Secure and Legacy BLE DFU on nRF52840
 
-Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16).
+Current release: [OTAFIX 2.4.17](release-2.4.17.md). [Download 2.4.17](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17).
 
 See the [2.4.16 candidate notes](release-2.4.16.md) for Bluetooth
 bootloader upgrade prerequisites and recovery after a lost connection.

@@ -1,6 +1,6 @@
 # T096 block DFU glyph qualification
 
-Current release: [OTAFIX 2.4.16](release-2.4.16.md). [Download 2.4.16](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.16). Historical versions and qualification evidence below are retained as recorded.
+Current release: [OTAFIX 2.4.17](release-2.4.17.md). [Download 2.4.17](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17). Historical versions and qualification evidence below are retained as recorded.
 
 Test date: 2026-09-04. Target: `heltec_t096`, connected to a Raspberry Pi
 controller. Device and controller identifiers are omitted from this public report.
