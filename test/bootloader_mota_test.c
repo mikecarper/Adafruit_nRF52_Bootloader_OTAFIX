@@ -130,6 +130,7 @@ static uint8_t  OLD_BL_SNAPSHOT[MOTA_NRF52_BL_SIZE];
 static uint32_t g_gpregret, g_gpregret2;
 static int      g_qspi_init_calls, g_qspi_deinit_calls, g_qspi_writes;
 static int      g_settings_writes, g_mbr_calls, g_mbr_success;
+static bool     g_warn_at_handoff, g_power_warning;
 static uint32_t g_mbr_source, g_mbr_words, g_corrupt_write_address;
 static int      g_corrupt_write_failures, g_corrupt_write_attempts;
 static uint16_t g_bank0, g_bank0_crc;
@@ -202,6 +203,9 @@ uint32_t otah_gpregret2_get(void) {
 }
 void otah_gpregret2_set(uint32_t value) {
   g_gpregret2 = value;
+  if (g_warn_at_handoff && value == GPREGRET2_BL_MBR_HANDOFF) {
+    g_power_warning = true;
+  }
 }
 #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
 uint32_t otah_resetreas_get(void) {
@@ -322,7 +326,10 @@ int otah_mbr_copy_bl(uint32_t source, uint32_t word_count) {
   return g_mbr_success;
 }
 
+#include "dfu_power.h"
+#define dfu_power_low() g_power_warning
 #include "ota_delta.c"
+#undef dfu_power_low
 
 static void wr32(uint8_t *p, uint32_t value) {
   p[0] = (uint8_t)value;
@@ -548,6 +555,8 @@ static void reset_device(void) {
   g_settings_writes       = 0;
   g_mbr_calls             = 0;
   g_mbr_success           = 0;
+  g_warn_at_handoff       = false;
+  g_power_warning         = false;
   g_mbr_source            = 0;
   g_mbr_words             = 0;
   g_corrupt_write_address = UINT32_MAX;
@@ -693,6 +702,7 @@ static void test_prepared_bootloader(const uint8_t *image, volatile int *failure
     {"prepared image requires valid vectors even when SHA matches", GPREGRET2_BL_INTEGRITY},
     {"prepared image rejects a different embedded board", GPREGRET2_BL_MANIFEST},
     {"prepared image reports a returned MBR call", GPREGRET2_BL_MBR_RETURNED},
+    {"prepared image refuses MBR handoff on a late power warning", GPREGRET2_BL_MBR_RETURNED},
 #if MOTA_RAW_BOOT_ABI == 2u
     {"external prepared image refuses a mismatched target", GPREGRET2_BL_POLICY},
 #endif
@@ -719,8 +729,9 @@ static void test_prepared_bootloader(const uint8_t *image, volatile int *failure
       wr32(raw + MANIFEST_OFFSET + offsetof(bootloader_update_manifest_t, board_id), 0u);
       fix_image_crc(raw);
     }
+    g_warn_at_handoff = i == 8u;
 #if MOTA_RAW_BOOT_ABI == 2u
-    if (i == 8u) wr32(record + 40, 0u);
+    if (i == 9u) wr32(record + 40, 0u);
 #endif
     sha_bytes(raw, MOTA_NRF52_BL_SIZE, record + 8);
     if (i == 2u) raw[128] ^= 1u;
@@ -1506,6 +1517,16 @@ int main(void) {
   applied = ota_delta_check_and_apply();
   report("returned/failed MBR call records C9 and preserves application", !applied && g_gpregret2 == GPREGRET2_BL_MBR_RETURNED &&
            g_mbr_calls == 1 && app_unchanged(), &failures);
+
+  reset_device();
+  stage(mota, total);
+  g_warn_at_handoff = true;
+  g_mbr_success = 1;
+  applied = ota_delta_check_and_apply();
+  report("late power warning prevents MBR copy after staging",
+         !applied && g_power_warning && g_gpregret2 == GPREGRET2_BL_MBR_RETURNED &&
+           !g_mbr_calls && !g_settings_writes && app_unchanged() && old_bootloader_unchanged() &&
+           ((dfu_result_read(&dfu_result) >> 8) & 15u) == DFU_REJECTED, &failures);
 
   reset_device();
   stage(mota, total);

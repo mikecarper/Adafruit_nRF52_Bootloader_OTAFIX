@@ -26,6 +26,7 @@
 #include "uf2/uf2.h"
 #include "uf2/uf2_transfer_state.h"
 #include "dfu_write_owner.h"
+#include "dfu_power.h"
 #include "dfu_result.h"
 #include "flash_nrf5x.h"
 #include "boards.h"
@@ -327,8 +328,11 @@ void bootloader_copy_staged(void)
     .params.copy_bl.bl_len = DFU_BL_IMAGE_MAX_SIZE / 4
   };
   uint8_t transport = is_ota() ? DFU_DIAG_SECURE : DFU_DIAG_USB;
-  dfu_record(transport, DFU_COPY_REQUESTED, 0);
-  sd_mbr_command(&command);
+  // A warning can arrive while the final BLE receipt or USB status drains.
+  if (!dfu_power_low()) {
+    dfu_record(transport, DFU_COPY_REQUESTED, 0);
+    sd_mbr_command(&command);
+  }
   dfu_record(transport, DFU_REJECTED, DFU_UI_FAILED);
 }
 

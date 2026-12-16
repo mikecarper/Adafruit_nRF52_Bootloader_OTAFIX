@@ -56,6 +56,7 @@ static uint32_t store_data(uint8_t *ptr, uint32_t length, uint32_t offset) {
 }
 static unsigned disconnects, responses;
 static bool backlog;
+#define IS_CONNECTED() true
 static void disconnect_peer(void) { ++disconnects; }
 static void restore_ble_connection_policy(void) {}
 typedef unsigned ble_dfu_resp_val_t;

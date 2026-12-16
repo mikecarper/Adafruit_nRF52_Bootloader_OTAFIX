@@ -176,6 +176,7 @@ int main(void) {
 
     def test_failed_bootloader_copy_leaves_recovery_mounted_and_retryable(self):
         source = (ROOT / "src/usb/msc_uf2.c").read_text()
+        main = (ROOT / "src/main.c").read_text()
         harness = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -200,7 +201,24 @@ static WriteState _wr_state;
 static bool _first_write = true, _app_completion_pending, _app_completion_after_eject;
 #include "dfu_result.h"
 volatile dfu_result_t dfu_result;
-static bool is_ota(void) { return false; }
+static bool ota;
+static bool is_ota(void) { return ota; }
+#define NRF52840_XXAA 1
+static struct { unsigned POFCON, EVENTS_POFWARN; } power;
+#define NRF_POWER (&power)
+#define NRFX_DELAY_US(t) ((void)(t))
+enum { POWER_POFCON_POF_Msk = 1, POWER_POFCON_THRESHOLD_V18 = 2, POWER_POFCON_THRESHOLD_Pos = 1 };
+enum { NRF_SUCCESS = 0, NRF_EVT_POWER_FAILURE_WARNING = 9 };
+static bool power_warning, power_via_sd;
+static bool is_sd_existed(void) { return true; }
+static void sd_softdevice_is_enabled(uint8_t *enabled) { *enabled = power_via_sd; }
+static void sd_softdevice_disable(void) { power.EVENTS_POFWARN = 0; }
+static uint32_t sd_evt_get(uint32_t *event) { *event = NRF_EVT_POWER_FAILURE_WARNING; return NRF_SUCCESS; }
+static uint32_t pstorage_progress_get(void) { return 0; }
+static void pstorage_process(void) {}
+static void pstorage_sys_event_handler(uint32_t event) {}
+static void otafix_watchdog_feed(void) {}
+static void board_watchdog_feed(void) {}
 static unsigned failures;
 void board_dfu_status(dfu_ui_state_t status) { assert(status == DFU_UI_FAILED); ++failures; }
 static bool accept_copy;
@@ -225,6 +243,9 @@ static void bootloader_dfu_update_process(dfu_update_status_t const *status) {
 static void led_state(unsigned state) { led = state; }
 static void defer_app_completion(void) { assert(!"unexpected app update"); }
 '''
+        for signature in ("static void monitor_supply(void)", "bool dfu_power_low(void)",
+                          "static void disable_softdevice(void)", "uint32_t proc_soc(void)"):
+            harness += function(main, signature) + "\n"
         harness += function(source, "void bootloader_copy_staged(void)") + "\n"
         harness += function(source, "void tud_msc_write10_complete_cb(uint8_t lun)") + r'''
 int main(void) {
@@ -249,6 +270,28 @@ int main(void) {
   current[0] = staged[0];
   tud_msc_write10_complete_cb(0);
   assert(copies == 2 && resets == 1 && led == STATE_WRITING_FINISHED);
+
+  // The supply can drop between UF2 staging and WRITE10 completion.
+  accept_copy = false;
+  current[0] = 0;
+  power.EVENTS_POFWARN = 1;
+  tud_msc_write10_complete_cb(0);
+  assert(copies == 2 && discards == 2 && failures == 2 && led == STATE_USB_MOUNTED);
+  assert((dfu_result_read(&dfu_result) & 0xffffu) ==
+         ((DFU_DIAG_USB << 12) | (DFU_REJECTED << 8) | DFU_UI_FAILED));
+
+  // In a fresh BLE boot, a SoftDevice warning during the final receipt
+  // wait must survive shutdown even when the hardware event is clear.
+  power_warning = false;
+  power.EVENTS_POFWARN = 0;
+  ota = power_via_sd = true;
+  assert(!dfu_power_low() && proc_soc() == NRF_SUCCESS);
+  disable_softdevice();
+  assert(!power_via_sd && !power.EVENTS_POFWARN && dfu_power_low());
+  bootloader_copy_staged();
+  assert(copies == 2);
+  assert((dfu_result_read(&dfu_result) & 0xffffu) ==
+         ((DFU_DIAG_SECURE << 12) | (DFU_REJECTED << 8) | DFU_UI_FAILED));
 }
 '''
         with tempfile.TemporaryDirectory() as directory:
@@ -322,6 +365,7 @@ int main(void) {
 #include <string.h>
 #include BOARD_HEADER
 #include "dfu_result.h"
+#include "dfu_power.h"
 volatile dfu_result_t dfu_result;
 bool is_ota(void) { return false; }
 void board_dfu_status(dfu_ui_state_t state) { assert(state == DFU_UI_FAILED); }

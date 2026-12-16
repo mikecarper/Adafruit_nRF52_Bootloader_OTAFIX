@@ -1685,6 +1685,10 @@ static int boot_image_metadata_valid_at(uint32_t address,
 }
 
 static int mbr_copy_bootloader(uint32_t raw_start) {
+  // The supply can drop during staging or final image verification.
+  if (dfu_power_low()) {
+    return 0;
+  }
   // Keep the exact staging page for the reset-time copy check. Adaptive
   // builds may use either the internal slot or the external-store scratch.
   dfu_record(DFU_DIAG_MOTA, DFU_COPY_REQUESTED, raw_start / MOTA_NRF52_FLASH_PAGE);

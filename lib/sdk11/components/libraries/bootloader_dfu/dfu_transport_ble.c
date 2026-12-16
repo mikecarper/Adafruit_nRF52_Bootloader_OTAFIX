@@ -314,6 +314,20 @@ static void disconnect_peer(void)
     }
 }
 
+// DATA completion and rejection share the same bounded receipt queue.
+static void data_response_send(ble_dfu_t *p_dfu, ble_dfu_resp_val_t response) {
+    if (!IS_CONNECTED()) return;
+    uint32_t const err_code = ble_dfu_response_send(p_dfu, BLE_DFU_RECEIVE_APP_PROCEDURE, response);
+    if (err_code == NRF_ERROR_NO_MEM) {
+        // Older receipts already filled the queue. Recover through link loss.
+        m_data_failed = true;
+        disconnect_peer();
+        return;
+    }
+    APP_ERROR_CHECK(err_code);
+}
+
+
 /**@brief     Function for handling the callback events from the dfu module.
  *            Callbacks are expected when \ref dfu_data_pkt_handle has been executed.
  *
@@ -353,10 +367,7 @@ static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t * p_data)
                     restore_ble_connection_policy();
 
                     // Notify the DFU Controller about the success of the procedure.
-                    err_code = ble_dfu_response_send(&m_dfu,
-                                                     BLE_DFU_RECEIVE_APP_PROCEDURE,
-                                                     BLE_DFU_RESP_VAL_SUCCESS);
-                    APP_ERROR_CHECK(err_code);
+                    data_response_send(&m_dfu, BLE_DFU_RESP_VAL_SUCCESS);
                 }
             }
             break;
@@ -403,14 +414,7 @@ static void dfu_error_notify(ble_dfu_t *p_dfu, uint32_t err_code) {
     mp_final_packet = NULL;
     restore_ble_connection_policy();
 
-    const ble_dfu_resp_val_t response = nrf_err_code_translate(err_code, BLE_DFU_RECEIVE_APP_PROCEDURE);
-    err_code = ble_dfu_response_send(p_dfu, BLE_DFU_RECEIVE_APP_PROCEDURE, response);
-    if (err_code == NRF_ERROR_NO_MEM) {
-        // Older receipts already filled the queue. Recover through link loss.
-        disconnect_peer();
-        return;
-    }
-    APP_ERROR_CHECK(err_code);
+    data_response_send(p_dfu, nrf_err_code_translate(err_code, BLE_DFU_RECEIVE_APP_PROCEDURE));
 }
 
 

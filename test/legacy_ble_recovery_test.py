@@ -27,7 +27,9 @@ class LegacyBleRecoveryTest(unittest.TestCase):
                         for name in ("dfu_start_packet_t;", "dfu_data_packet_t;", "dfu_update_packet_t;")]
         definitions += [transport[transport.index("#define ACCUMULATE_THRESHOLD"):transport.index("/**@brief Packet type enumeration")]]
         harness = harness.replace("/* DEFINITIONS */", "\n".join(definitions))
-        harness = harness.replace("/* ERROR NOTIFY */", function(transport, "static void dfu_error_notify("))
+        responses = [function(transport, signature) for signature in
+                     ("static void data_response_send(", "static void dfu_error_notify(")]
+        harness = harness.replace("/* ERROR NOTIFY */", "\n".join(responses))
         functions = [function(bank, "uint32_t dfu_data_pkt_handle(")]
         functions += [function(transport, signature) for signature in
                       ("static bool aligned_data_process(", "static bool accum_flush(",
@@ -95,6 +97,7 @@ static bool m_pkt_rcpt_notif_enabled;
 static void *mp_final_packet;
 static ble_dfu_t m_dfu;
 static unsigned advertising, resets, responses, consumed, disconnects, starts;
+static unsigned queued_receipts;
 static uint32_t start_result, disconnect_result;
 static uint8_t owned_buffer[32];
 static bool flash_owns_buffer;
@@ -113,7 +116,10 @@ static ble_dfu_resp_val_t nrf_err_code_translate(uint32_t result, uint8_t proced
 }
 static uint32_t ble_dfu_response_send(ble_dfu_t *dfu, unsigned procedure, unsigned result) {
   (void)dfu; (void)procedure; (void)result;
-  assert(IS_CONNECTED()); ++responses; return NRF_SUCCESS;
+  assert(IS_CONNECTED());
+  if (queued_receipts == 8) return NRF_ERROR_NO_MEM;
+  ++responses;
+  return NRF_SUCCESS;
 }
 static uint32_t sd_ble_gap_disconnect(uint16_t conn, unsigned reason) {
   assert(conn == m_conn_handle && reason == BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
@@ -132,6 +138,7 @@ static __attribute__((unused)) void bootloader_dfu_restart(void) {
 '''
         harness += function(source, "static void start_data_process(") + "\n"
         harness += function(source, "static void disconnect_peer(") + "\n"
+        harness += function(source, "static void data_response_send(") + "\n"
         harness += function(source, "static void dfu_cb_handler(") + "\n"
         harness += "static void disconnected(void) { switch (BLE_GAP_EVT_DISCONNECTED) {\n"
         harness += disconnect + "}}\n"
@@ -144,6 +151,7 @@ static void reset_case(void) {
   m_accum_len = 3; m_accum_active = true;
   m_num_of_firmware_bytes_rcvd = 256;
   advertising = resets = responses = consumed = disconnects = starts = 0;
+  queued_receipts = 0;
   start_result = NRF_SUCCESS;
   for (unsigned i = 0; i != sizeof(owned_buffer); ++i) owned_buffer[i] = i ^ 0xA5;
   mp_final_packet = owned_buffer; flash_owns_buffer = true;
@@ -181,6 +189,19 @@ int main(void) {
   assert(responses == 0 && flash_owns_buffer && consumed == 0);
   dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
   assert(consumed == 1 && !flash_owns_buffer && responses == 0);
+  /* The last packet can complete with eight earlier PRNs still queued.
+   * Release its buffer and recover through the accepted START's disconnect. */
+  reset_case(); start_packet(12, NRF_SUCCESS);
+  queued_receipts = 8;
+  dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
+  assert(consumed == 1 && !flash_owns_buffer && responses == 0 && disconnects == 1);
+  disconnected();
+  assert(resets == 1 && !advertising);
+  /* The same final receipt succeeds when a slot is available. */
+  reset_case(); start_packet(12, NRF_SUCCESS);
+  queued_receipts = 7;
+  dfu_cb_handler(DATA_PACKET, NRF_SUCCESS, owned_buffer);
+  assert(consumed == 1 && !flash_owns_buffer && responses == 1 && disconnects == 0);
   disconnected();
   assert(resets == 1 && advertising == 0);
   /* An intentional close/activation already owns its exit; disconnect must not replace it. */
