@@ -34,3 +34,9 @@ python3 otafix_bootloader.py --sign-application application.zip --key owner.pem
 
 To derive the same key in the field, use `--password` in place of
 `--key owner.pem` in both commands. Enter the same password when prompted.
+
+## Matching files
+
+Each template is named for its matching standard board profile. Use the
+2.4.17 ZIP for that profile. A different board or version must be selected
+and personalized separately.
