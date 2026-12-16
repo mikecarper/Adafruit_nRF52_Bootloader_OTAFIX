@@ -73,7 +73,7 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
             break;
 
         case PSTORAGE_CLEAR_OP_CODE:
-            if (m_dfu_state == DFU_STATE_PREPARING)
+            if (result == NRF_SUCCESS && m_dfu_state == DFU_STATE_PREPARING)
             {
                 m_data_written = 0;
                 m_functions.cleared();

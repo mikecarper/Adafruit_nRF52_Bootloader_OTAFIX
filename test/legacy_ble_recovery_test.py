@@ -39,7 +39,7 @@ class LegacyBleRecoveryTest(unittest.TestCase):
             subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
                             "-Werror", "-I" + str(sdk), "-x", "c", "-", "-o", str(binary)],
                            input=harness, text=True, check=True)
-            for scenario in ("burst", "stall", "power"):
+            for scenario in ("burst", "stall", "power", "widths"):
                 with self.subTest(scenario=scenario):
                     subprocess.run([str(binary), scenario], timeout=5, check=True)
 

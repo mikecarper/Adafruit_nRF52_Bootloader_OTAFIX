@@ -10,6 +10,7 @@
 #include "nrf_error.h"
 #include "nrf_soc.h"
 #include "pstorage.h"
+#include "dfu_status.h"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
@@ -45,6 +46,17 @@ static uint32_t          timer_now;
 static uint32_t          rtc_now;
 static bool              expect_flash_reset;
 static jmp_buf           flash_reset;
+static bool              power_warning;
+static unsigned          retry_hints;
+
+bool dfu_power_low(void) {
+  return power_warning;
+}
+
+void board_dfu_retry(dfu_ui_state_t reason) {
+  assert(power_warning && reason == DFU_UI_FAILED);
+  ++retry_hints;
+}
 
 void otafix_system_reset(void) {
   assert(expect_flash_reset);
@@ -129,6 +141,8 @@ static pstorage_handle_t reset_and_register(uint32_t address) {
   pstorage_module_param_t params = {.cb = callback};
   timer_now                      = 0;
   rtc_now                        = 0;
+  power_warning                  = false;
+  retry_hints                    = 0;
   if (pstorage_init() != NRF_SUCCESS || pstorage_register(&params, &handle) != NRF_SUCCESS) {
     fputs("setup failed\n", stderr);
     exit(2);
@@ -633,6 +647,61 @@ static void legacy_first_page_test(void) {
   pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
   assert(callback_calls == 3 && callback_data[2] == data + 4320 && callback_sizes[2] == 160);
   assert(!pstorage_write_pending() && erase_calls == 1 && write_calls == 18);
+}
+
+static void legacy_power_warning_test(void) {
+  uint32_t words[4480 / 4] = {0};
+  uint8_t *data = (uint8_t *)words;
+  // Interrupt each prefix chunk, the next page erase, or the crossing packet.
+  // The submitted request owns its source until its real completion arrives.
+  for (unsigned done = 0; done <= 17; ++done) {
+    pstorage_handle_t handle = reset_and_register(0x26000u);
+    uint8_t erased[] = {1, 0};
+    dfu_base_address = handle.block_id;
+    dfu_image_page_count = ARRAY_SIZE(erased);
+    dfu_page_erased = erased;
+    assert(pstorage_store(&handle, data, 4080, 0) == NRF_SUCCESS);
+    assert(pstorage_store(&handle, data + 4080, 240, 4080) == NRF_SUCCESS);
+    assert(pstorage_store(&handle, data + 4320, 160, 4320) == NRF_SUCCESS);
+    for (unsigned i = 0; i < done; ++i) pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+    unsigned writes = write_calls, erases = erase_calls, callbacks = callback_calls;
+    power_warning = true;
+    pstorage_process();
+    assert(pstorage_write_pending() && callback_calls == callbacks && !retry_hints);
+    pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+    assert(!pstorage_write_pending() && retry_hints && callback_calls == 3);
+    assert(write_calls == writes && erase_calls == erases && erased[1] == (done >= 16));
+    assert(callback_data[0] == data && callback_sizes[0] == 4080);
+    assert(callback_data[1] == data + 4080 && callback_sizes[1] == 240);
+    assert(callback_data[2] == data + 4320 && callback_sizes[2] == 160);
+    assert(callback_results[0] == (done >= 15 ? NRF_SUCCESS : NRF_ERROR_FORBIDDEN));
+    assert(callback_results[1] == (done >= 17 ? NRF_SUCCESS : NRF_ERROR_FORBIDDEN));
+    assert(callback_results[2] == NRF_ERROR_FORBIDDEN);
+    assert(pstorage_clear(&handle, 4096) == NRF_ERROR_FORBIDDEN);
+    assert(pstorage_store(&handle, data, 4, 0) == NRF_ERROR_FORBIDDEN);
+    advance_retry_time(10000);
+    pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+    assert(callback_calls == 3 && write_calls == writes && erase_calls == erases && !pstorage_write_pending());
+  }
+}
+
+static void power_warning_retry_test(void) {
+  uint32_t words[8] = {0};
+  for (unsigned busy = 0; busy <= 1; ++busy) {
+    pstorage_handle_t handle = reset_and_register(0xff000u);
+    erase_results[0] = busy ? NRF_ERROR_BUSY : NRF_SUCCESS;
+    erase_result_count = 1;
+    assert(pstorage_clear(&handle, sizeof(words)) == NRF_SUCCESS);
+    assert(pstorage_store(&handle, (uint8_t *)&words[2], sizeof(words) - 8, 8) == NRF_SUCCESS);
+    assert(pstorage_store(&handle, (uint8_t *)words, 8, 0) == NRF_SUCCESS);
+    if (!busy) pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_ERROR);
+    power_warning = true;
+    if (busy) pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS); // foreign completion
+    else advance_retry_time(100);
+    assert(erase_calls == 1 && !write_calls && !pstorage_write_pending());
+    assert(callback_calls == 3 && retry_hints);
+    for (unsigned i = 0; i < 3; ++i) assert(callback_results[i] == NRF_ERROR_FORBIDDEN);
+  }
 }
 
 static void chunked_write_error_test(void) {
@@ -1231,6 +1300,8 @@ static void missing_flash_event_test(uint32_t softdevice_result) {
 }
 
 int main(void) {
+  legacy_power_warning_test();
+  power_warning_retry_test();
   legacy_first_page_test();
   chunked_write_error_test();
   clear_round_size_test();

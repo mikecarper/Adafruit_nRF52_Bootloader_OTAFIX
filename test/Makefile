@@ -297,8 +297,8 @@ peer_data_layout_nrf52833_test: peer_data_layout_test.c $(SRC)/dfu_ble_peer_data
                                 ../lib/sdk11/components/libraries/bootloader_dfu/dfu_ble_svc.h
 	$(CC) $(CFLAGS) -DSVCALL_AS_NORMAL_FUNCTION -DNRF52833_XXAA -DS140 $(PEER_DATA_INC) $(S140_V7_INC) peer_data_layout_test.c -o $@
 
-pstorage_busy_test: pstorage_busy_test.c $(PSTORAGE_SRC) $(wildcard pstorage_stubs/*.h)
-	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -DNRF52_SERIES $(PSTORAGE_INC) \
+pstorage_busy_test: pstorage_busy_test.c $(PSTORAGE_SRC) $(SRC)/dfu_power.h $(SRC)/dfu_status.h $(wildcard pstorage_stubs/*.h)
+	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -DNRF52_SERIES -DNRF52840_XXAA $(PSTORAGE_INC) \
 		pstorage_busy_test.c $(PSTORAGE_SRC) -o $@
 
 ota_rollback_record_test: ota_rollback_record_test.c $(SRC)/ota_rollback_record.h

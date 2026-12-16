@@ -86,7 +86,7 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
             break;
 
         case PSTORAGE_CLEAR_OP_CODE:
-            if (m_dfu_state == DFU_STATE_PREPARING)
+            if (result == NRF_SUCCESS && m_dfu_state == DFU_STATE_PREPARING)
             {
                 // Special case for lazy erase - mark first page as erased
                 if (dfu_page_erased != NULL && dfu_image_page_count > 0)

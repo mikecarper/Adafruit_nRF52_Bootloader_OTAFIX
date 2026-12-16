@@ -20,6 +20,8 @@
 #include "nrf_soc.h"
 #include "app_util.h"
 #include "system_reset.h"
+#include "dfu_power.h"
+#include "dfu_status.h"
 
 // Independent SysTick timebase: app_timer may clear RTC1 when its last timer
 // is stopped, so its raw counter cannot be used for a persistent retry deadline.
@@ -776,6 +778,14 @@ static uint32_t cmd_process(void)
     if (m_cmd_queue.count == 0)
     {
         return NRF_SUCCESS;
+    }
+
+    // Only idle dispatch may reject work. Let any submitted chunk finish
+    // before refusing its next chunk, queued page erase or delayed retry.
+    if (dfu_power_low())
+    {
+        board_dfu_retry(DFU_UI_FAILED);
+        return NRF_ERROR_FORBIDDEN;
     }
 
     p_cmd = &m_cmd_slots[m_cmd_queue.rp];

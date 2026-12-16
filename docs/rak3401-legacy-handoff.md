@@ -62,6 +62,29 @@ and after reset. Flash readback matched the full application. A separate
 test confirmed three bursts of sixteen 243-byte packets across two page
 boundaries. These are hardware checks of a local build.
 
+## Buffer and power checks after the hardware run
+
+The 4 KiB RAM buffer protects the start of the application. The 256-byte
+limit applies to individual nRF52 SoftDevice writes. On Legacy Bluetooth
+the 4,080-byte prefix in this failure takes 16 such writes. Later packets
+already fit within 244 bytes. Secure Bluetooth buffers a 4 KiB object and
+submits up to 240 bytes at a time. The web flasher's 512-byte USB packets
+take a separate path.
+
+The host tests exercise 7,875 combinations of Legacy payload width
+(20 through 244 bytes), packet receipt interval and image size. They delay
+flash completion and check the erase boundary, receipt offsets, final
+buffer ownership and byte order.
+
+A simulated power warning during the first 256-byte write previously
+allowed another 17 writes and a page erase in the queued 4,480-byte test.
+The flash queue now checks the power warning before dispatching each
+operation, including retries. An operation already submitted can finish.
+After the warning, queued work is refused. A failed erase cannot advance
+the bank to the cleared state. These checks simulate a warning while the
+processor is running. They do not test a physical power cut or guarantee
+recovery of overwritten bytes on a single-bank board.
+
 The [separate USB size tests](https://github.com/mikecarper/meshfirmware/blob/aec88dd/docs/test-results/rak3401-dfu-2026-12-15.md)
 show why a bundled application could also fail repeatedly. The field
 report lacked the application ZIP and the transfer log, so the tests

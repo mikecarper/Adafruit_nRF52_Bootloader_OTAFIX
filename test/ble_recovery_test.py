@@ -33,6 +33,96 @@ def declaration(source, name):
 
 
 class BleRecoveryTest(unittest.TestCase):
+    def test_power_warning_blocks_busy_erase_retry_without_reporting_bank_cleared(self):
+        board = (ROOT / "src/boards/boards.c").read_text()
+        main = (ROOT / "src/main.c").read_text()
+        storage = ROOT / "lib/sdk11/components/drivers_nrf/pstorage"
+        harness = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <setjmp.h>
+#include "dfu_status.h"
+#include "nrf_error.h"
+#include "nrf_soc.h"
+#include "pstorage.h"
+#define NRF_EVT_POWER_FAILURE_WARNING 9u
+#define DFU_RETRY_TAG 0xd7f05200u
+#define APP_ERROR_CHECK(code) do { if (code) longjmp(reset, code); } while (0)
+static jmp_buf reset;
+static uint32_t event, calls, retry_hint, m_data_written, m_image_size;
+static bool power_warning;
+static dfu_ui_state_t ui_state = DFU_UI_ERASE, last_error;
+dfu_diagnostic_t dfu_current = {4320, 710296, DFU_DIAG_LEGACY, DFU_UI_ERASE}, dfu_previous;
+static uint32_t sd_evt_get(uint32_t *next) { *next = event; return NRF_SUCCESS; }
+static void otafix_watchdog_feed(void) {}
+static void board_watchdog_feed(void) {}
+uint32_t board_millis(void) { return 0; }
+bool dfu_power_low(void) { return power_warning; }
+void otafix_system_reset(void) { assert(0); }
+uint32_t sd_flash_page_erase(uint32_t page) { ++calls; return NRF_ERROR_BUSY; }
+uint32_t sd_flash_write(uint32_t *dst, const uint32_t *src, uint32_t words) { assert(0); }
+uint32_t pstorage_progress_get(void);
+void pstorage_process(void);
+bool pstorage_write_pending(void);
+enum { DATA_PACKET, INIT_PACKET, START_PACKET, DFU_STATE_PREPARING, DFU_STATE_RX_DATA_PKT, DFU_STATE_RDY };
+static unsigned m_dfu_state = DFU_STATE_PREPARING;
+static void unexpected(void) { assert(0); }
+static struct { void (*cleared)(void); } m_functions = {unexpected};
+static void (*m_data_pkt_cb)(unsigned, uint32_t, uint8_t *);
+void board_dfu_progress(uint32_t written, uint32_t total) { assert(0); }
+#ifndef DUALBANK_FW
+static uint8_t m_first_page[4096];
+static bool m_waiting_for_first_page;
+#endif
+'''
+        harness += function(board, "void board_dfu_retry(") + "\n"
+        harness += function(board, "static void consume_retry_hint(") + "\n"
+        harness += function(main, "uint32_t proc_soc(void) {") + "\n"
+        harness += r'''
+/* CALLBACK */
+int main(void) {
+  uint8_t erased = 0;
+  pstorage_handle_t handle;
+  pstorage_module_param_t params = {.cb = pstorage_callback_handler};
+  assert(!pstorage_init() && !pstorage_register(&params, &handle));
+  dfu_page_erased = &erased;
+  dfu_image_page_count = 1;
+  handle.block_id = 0x26000;
+  assert(!pstorage_clear(&handle, 4096) && calls == 1);
+  event = NRF_EVT_POWER_FAILURE_WARNING;
+  proc_soc();
+  assert(power_warning && pstorage_write_pending() && !retry_hint);
+  event = NRF_EVT_FLASH_OPERATION_SUCCESS; // belongs to the operation that caused BUSY
+  int result = setjmp(reset);
+  if (!result) proc_soc();
+  assert(result == NRF_ERROR_FORBIDDEN && calls == 1 && !pstorage_write_pending());
+  assert(!erased && m_dfu_state == DFU_STATE_PREPARING);
+  ui_state = DFU_UI_IDLE;
+  consume_retry_hint();
+  assert(last_error == DFU_UI_FAILED && !retry_hint);
+#ifdef DUAL_BLE_DFU
+  assert(dfu_previous.received == 4320 && dfu_previous.total == 710296);
+  assert(dfu_previous.phase == DFU_UI_ERASE && dfu_previous.transport == DFU_DIAG_LEGACY);
+#endif
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / ("power.exe" if os.name == "nt" else "power")
+            for bank, flags in (("single", ["-DDUAL_BLE_DFU", "-DDFU_ACCEPT_SIGNED_FORMAT"]),
+                                ("dual", ["-DDUALBANK_FW", "-DSIGNED_FW"])):
+                with self.subTest(bank=bank):
+                    source = (CORE / f"dfu_{bank}_bank.c").read_text()
+                    callback = function(source, "static void pstorage_callback_handler(")
+                    subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
+                                    "-Werror", "-Wno-unused-parameter", "-Wno-int-to-pointer-cast",
+                                    "-DNRF52_SERIES", "-DNRF52840_XXAA", *flags,
+                                    "-I" + str(ROOT / "test/pstorage_stubs"), "-I" + str(storage),
+                                    "-I" + str(ROOT / "src"), str(storage / "pstorage_raw.c"),
+                                    "-x", "c", "-", "-o", str(binary)],
+                                   input=harness.replace("/* CALLBACK */", callback), text=True, check=True)
+                    subprocess.run([str(binary)], check=True, timeout=5)
+
     def test_single_led_recovery_signals_and_retained_reason(self):
         board = (ROOT / "src/boards/boards.c").read_text()
         harness = r'''
