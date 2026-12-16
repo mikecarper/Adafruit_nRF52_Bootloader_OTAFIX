@@ -18,6 +18,7 @@ static uint32_t          write_results[256];
 static uint32_t          erase_pages[256];
 static uintptr_t         write_destinations[256];
 static uint32_t          write_values[256];
+static uint32_t          write_bytes[256];
 static unsigned          erase_result_count;
 static unsigned          write_result_count;
 static unsigned          erase_calls;
@@ -52,6 +53,7 @@ void otafix_system_reset(void) {
 
 void     pstorage_process(void);
 uint32_t pstorage_progress_get(void);
+bool     pstorage_write_pending(void);
 
 uint32_t board_millis(void) {
   return timer_now;
@@ -89,6 +91,7 @@ uint32_t sd_flash_write(uint32_t *dst, const uint32_t *src, uint32_t size) {
   if (write_calls < ARRAY_SIZE(write_destinations)) {
     write_destinations[write_calls] = (uintptr_t)dst;
     write_values[write_calls]       = size > 0u ? src[0] : 0u;
+    write_bytes[write_calls]        = size * sizeof(*src);
   }
   (void)src;
   (void)size;
@@ -596,6 +599,81 @@ static int pending_store_immediate_error_test(void) {
   pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
   return callback_calls == 3u && callback_blocks[2] == recovery.block_id && callback_results[2] == NRF_SUCCESS ? 0
                                                                                                                : 143;
+}
+
+// Legacy BLE at 20 bytes/packet, PRN 32: receipt 3840 is still RAM-only.
+// At 4480 the prefix and two pending packets must all finish before the PRN.
+static void legacy_first_page_test(void) {
+  uint32_t words[4480 / 4];
+  for (unsigned i = 0; i < ARRAY_SIZE(words); i++) words[i] = i;
+  uint8_t *data = (uint8_t *)words;
+  uint8_t erased[] = {1, 0};
+  pstorage_handle_t handle = reset_and_register(0x26000u);
+  dfu_base_address = handle.block_id;
+  dfu_image_page_count = ARRAY_SIZE(erased);
+  dfu_page_erased = erased;
+  assert(pstorage_store(&handle, data, 4080, 0) == NRF_SUCCESS);
+  assert(pstorage_store(&handle, data + 4080, 240, 4080) == NRF_SUCCESS);
+  assert(pstorage_store(&handle, data + 4320, 160, 4320) == NRF_SUCCESS);
+  for (unsigned i = 0; i < 16; i++) {
+    assert(pstorage_write_pending() && write_calls == i + 1 && !callback_calls && !erase_calls);
+    assert(write_bytes[i] == (i == 15 ? 240u : 256u));
+    assert(write_destinations[i] == handle.block_id + i * 256 && write_values[i] == i * 64);
+    pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+  }
+  assert(callback_calls == 1 && callback_data[0] == data && callback_sizes[0] == 4080);
+  assert(erase_calls == 1 && erase_pages[0] == 0x27 && !erased[1] && write_calls == 16);
+  pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+  assert(erased[1] && write_calls == 17 && write_bytes[16] == 240 && write_values[16] == 4080 / 4);
+  assert(write_destinations[16] == handle.block_id + 4080 && callback_calls == 1);
+  pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+  assert(callback_calls == 2 && callback_data[1] == data + 4080 && callback_sizes[1] == 240);
+  assert(write_calls == 18 && write_bytes[17] == 160 && write_values[17] == 4320 / 4);
+  assert(write_destinations[17] == handle.block_id + 4320 && pstorage_write_pending());
+  pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+  assert(callback_calls == 3 && callback_data[2] == data + 4320 && callback_sizes[2] == 160);
+  assert(!pstorage_write_pending() && erase_calls == 1 && write_calls == 18);
+}
+
+static void chunked_write_error_test(void) {
+  uint32_t words[130] = {[64] = 0x12345678u};
+  uint8_t *data = (uint8_t *)words;
+  pstorage_handle_t handle = reset_and_register(0x26000u);
+  // Accept chunk two, then reject its delayed retry. The original request
+  // fails exactly once and the next command must start at its own offset.
+  write_results[0] = write_results[1] = NRF_SUCCESS;
+  write_results[2] = NRF_ERROR_FORBIDDEN;
+  write_result_count = 3;
+  assert(pstorage_store(&handle, data, 516, 8) == NRF_SUCCESS);
+  assert(pstorage_store(&handle, data + 516, 4, 524) == NRF_SUCCESS);
+  pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+  pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_ERROR);
+  assert(write_calls == 2 && !callback_calls && pstorage_write_pending());
+  advance_retry_time(100);
+  assert(write_calls == 4 && callback_calls == 1 && callback_results[0] == NRF_ERROR_FORBIDDEN);
+  assert(callback_data[0] == data && callback_sizes[0] == 516);
+  for (unsigned i = 1; i <= 2; i++) {
+    assert(write_destinations[i] == handle.block_id + 264 && write_values[i] == words[64] && write_bytes[i] == 256);
+  }
+  assert(write_destinations[3] == handle.block_id + 524 && write_bytes[3] == 4);
+  pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+  assert(callback_calls == 2 && callback_data[1] == data + 516 && callback_results[1] == NRF_SUCCESS);
+  assert(!pstorage_write_pending());
+}
+
+static void clear_round_size_test(void) {
+  const uint32_t sizes[] = {32, 4096, 4100, 8192, 8196};
+  for (unsigned i = 0; i < ARRAY_SIZE(sizes); i++) {
+    pstorage_handle_t handle = reset_and_register(0x26000u);
+    unsigned pages = (sizes[i] + 4095) / 4096;
+    assert(pstorage_clear(&handle, sizes[i]) == NRF_SUCCESS);
+    for (unsigned p = 0; p < pages; p++) {
+      assert(!callback_calls && erase_calls == p + 1 && erase_pages[p] == 0x26 + p);
+      pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+    }
+    assert(erase_calls == pages && !pstorage_write_pending() && callback_calls == 1);
+    assert(callback_sizes[0] == sizes[i] && callback_results[0] == NRF_SUCCESS);
+  }
 }
 
 static int multi_page_clear_test(void) {
@@ -1153,6 +1231,9 @@ static void missing_flash_event_test(uint32_t softdevice_result) {
 }
 
 int main(void) {
+  legacy_first_page_test();
+  chunked_write_error_test();
+  clear_round_size_test();
   missing_flash_event_test(NRF_SUCCESS);
   missing_flash_event_test(NRF_ERROR_BUSY);
   int rc = busy_success_retry_test();

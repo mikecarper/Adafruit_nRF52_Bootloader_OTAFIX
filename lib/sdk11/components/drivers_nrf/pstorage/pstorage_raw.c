@@ -45,7 +45,9 @@ extern uint32_t board_millis(void);
 #ifdef NRF51
   #define SOC_MAX_WRITE_SIZE          1024    /**< Maximum write size allowed for a single call to \ref sd_flash_write as specified in the SoC API on the nRF51. */
 #elif defined(NRF52_SERIES)
-  #define SOC_MAX_WRITE_SIZE          4096    /**< Maximum write size allowed for a single call to \ref sd_flash_write as specified in the SoC API on the nRF52. */
+  // S140 6.1.1 asserted on a 4080-byte first-page write during Legacy BLE.
+  // Keep the original command and buffer until every short write completes.
+  #define SOC_MAX_WRITE_SIZE          256u
 #else
   #error No target defined
 #endif
@@ -687,7 +689,9 @@ void pstorage_sys_event_handler(uint32_t sys_evt)
                 p_cmd = &m_cmd_slots[m_cmd_queue.rp];
                 m_round_val++;
 
-                bool command_finished = ((m_round_val * SOC_MAX_WRITE_SIZE) >= p_cmd->size);
+                uint32_t const bytes_per_round = p_cmd->op_code == PSTORAGE_CLEAR_OP_CODE
+                                                    ? PSTORAGE_FLASH_PAGE_SIZE : SOC_MAX_WRITE_SIZE;
+                bool command_finished = (m_round_val * bytes_per_round >= p_cmd->size);
 
                 if (command_finished)
                 {

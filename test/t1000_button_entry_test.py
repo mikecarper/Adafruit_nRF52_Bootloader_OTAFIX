@@ -27,6 +27,8 @@ class T1000ButtonTests(unittest.TestCase):
         watchdog = (ROOT / "src/watchdog.c").read_text()
         constants = main[main.index("#define DFU_MAGIC_SERIAL_ONLY_RESET"):
                          main.index("#define BOOTLOADER_VERSION_REGISTER")]
+        pending_start = main.index("if (bootloader_dfu_sd_in_progress())")
+        pending_copy = main[pending_start:main.index("\n#ifdef MOTA_DUAL_BOOT_ENABLED", pending_start)]
         harness = r'''
 #include <stdbool.h>
 #include <stdint.h>
@@ -63,6 +65,21 @@ static uint32_t dbl_reset_word;
 static uint32_t *dbl_reset_mem = &dbl_reset_word;
 static bool _ota_dfu, _sd_inited, single_tap, host_mounts = true;
 static bool application_valid = true, rollback_pending, copy_needs_recovery;
+volatile dfu_result_t dfu_result;
+enum { NO_COPY, COPY_REJECTED, FINALIZE_FAILED, COPY_ACCEPTED };
+static unsigned pending;
+static bool low_power;
+static bool bootloader_dfu_sd_in_progress(void) { return pending; }
+static uint8_t pending_copy_transport(void) { return DFU_DIAG_NONE; }
+static bool dfu_power_low(void) { return low_power; }
+static uint32_t bootloader_dfu_sd_update_continue(void) {
+  if (low_power || pending == NO_COPY) abort();
+  return pending == COPY_REJECTED;
+}
+static uint32_t bootloader_dfu_sd_update_finalize(void) {
+  if (pending != FINALIZE_FAILED && pending != COPY_ACCEPTED) abort();
+  return pending == FINALIZE_FAILED;
+}
 static unsigned insert_watch;
 static bool wait_for_phone;
 void usb_wait_watch_insert(bool after_probe, bool expect_phone, bool reconnecting) {
@@ -83,7 +100,7 @@ static uint32_t primary_reads, secondary_reads;
 static uint32_t last_timeout;
 static bool last_ota, last_cancel, release_after_qualification, second_held;
 static bool repress_after_release;
-enum { STATE_USB_UNMOUNTED, STATE_BLE_DISCONNECTED };
+enum { STATE_USB_UNMOUNTED, STATE_BLE_DISCONNECTED, STATE_WRITING_STARTED, STATE_WRITING_FINISHED };
 #ifdef BUTTON_DFU
 static uint32_t nrf_gpio_pin_read(uint32_t pin) {
   gpio_reads++;
@@ -150,14 +167,15 @@ static uint32_t bootloader_dfu_start(bool ota, uint32_t timeout, bool cancel) {
         harness += function(main, "static void ble_watchdog_release(") + "\n"
         harness += "#ifdef BUTTON_DFU\n" + function(boards, "bool button_pressed(uint32_t pin)") + "\n#endif\n"
         harness += function(main, "static void serial_dfu_retry(") + "\n"
-        harness += function(main, "static void check_dfu_mode(void) {") + "\n"
+        harness += function(main, "static void check_dfu_mode(uint8_t requested_entry) {") + "\n"
         harness += r'''
 int main(int argc, char **argv) {
 #ifndef BUTTON_DFU
   // Only for the report below. The real RAK3401 entry path has no GPIO button.
   const unsigned BUTTON_DFU = 0, BUTTON_PULL = 0;
 #endif
-  if (argc != 19) return 2;
+  if (argc != 20) return 2;
+  low_power = atoi(argv[19]);
   utility = atoi(argv[18]);
   unsigned faults = atoi(argv[17]);
   uint32_t cookie = 0;
@@ -169,7 +187,7 @@ int main(int argc, char **argv) {
   if (dfu_app_failures(cookie, false) || dfu_app_failures(0xffffffff, true)) return 3;
   fail_start = atoi(argv[16]);
   if (atoi(argv[15])) power.USBREGSTATUS = POWER_USBREGSTATUS_VBUSDETECT_Msk;
-  copy_needs_recovery = atoi(argv[13]);
+  pending = atoi(argv[13]);
   if (atoi(argv[12])) memcpy(superblocks + 180, "MCULOCK1", 8);
   held_until = strtoul(argv[1], NULL, 0);
   power.GPREGRET = strtoul(argv[2], NULL, 0);
@@ -186,7 +204,10 @@ int main(int argc, char **argv) {
     power.RESETREAS = POWER_RESETREAS_RESETPIN_Msk;
   }
   uint8_t const requested_entry = (uint8_t)power.GPREGRET;
-  check_dfu_mode();
+'''
+        harness += pending_copy
+        harness += r'''
+  check_dfu_mode(requested_entry);
   if (atoi(argv[14])) serial_dfu_retry(requested_entry);
   printf("{\"entry\":%u,\"elapsed_ms\":%u,\"usb_calls\":%u,\"ble_calls\":%u,"
          "\"dfu_calls\":%u,\"ota\":%u,\"timeout_ms\":%u,\"cancel\":%u,"
@@ -223,16 +244,17 @@ int main(int argc, char **argv) {
     def run_entry(self, held_ms=0, magic=0, host=True, release=False,
                   single_tap=False, double_reset=False, second_held=False,
                   board="t1000_e", repress=False, valid_app=True, rollback=False,
-                  pin_reset=False, locked=False, failed_copy=False, restart=False, vbus=True,
-                  fail_start=0, faults=0, utility=False):
+                  pin_reset=False, locked=False, pending_copy=None, restart=False, vbus=True,
+                  fail_start=0, faults=0, utility=False, low_power=False):
+        pending = {None: 0, "rejected": 1, "finalize_failed": 2, "accepted": 3}[pending_copy]
         output = subprocess.check_output([str(self.binaries[board]), str(held_ms), str(magic),
                                           str(int(host)), str(int(release)),
                                           str(int(single_tap)), str(int(double_reset)),
                                           str(int(second_held)), str(int(repress)),
                                           str(int(valid_app)), str(int(rollback)),
-                                          str(int(pin_reset)), str(int(locked)), str(int(failed_copy)),
+                                          str(int(pin_reset)), str(int(locked)), str(pending),
                                           str(int(restart)), str(int(vbus)), str(fail_start), str(faults),
-                                          str(int(utility))])
+                                          str(int(utility)), str(int(low_power))])
         return json.loads(output)
 
     def test_diagnostic_entry_flags_describe_the_selected_mode(self):
@@ -242,7 +264,7 @@ int main(int argc, char **argv) {
                 self.assertEqual(entry(double_reset=True), 1)
                 self.assertEqual(entry(magic=0xa8), 4)
                 self.assertEqual(entry(valid_app=False), 64)
-                self.assertEqual(entry(failed_copy=True), 32 | 64)
+                self.assertEqual(entry(pending_copy="rejected"), 32 | 64)
                 self.assertEqual(entry(double_reset=True, valid_app=False), 1 | 64)
 
     def test_erase_utility_only_runs_on_the_first_update_reset(self):
@@ -250,7 +272,7 @@ int main(int argc, char **argv) {
             with self.subTest(board=board):
                 run = lambda **kw: self.run_entry(board=board, utility=True, **kw)["dfu_calls"]
                 self.assertEqual(run(magic=0x6f), 0)
-                self.assertGreater(run(magic=0x6f, failed_copy=True), 0)
+                self.assertGreater(run(magic=0x6f, pending_copy="rejected"), 0)
                 self.assertGreater(run(magic=0x6f, valid_app=False), 0)
                 self.assertGreater(run(), 0)
                 self.assertGreater(run(host=False), 0)
@@ -260,9 +282,34 @@ int main(int argc, char **argv) {
             for magic in (0, 0x6d, 0x6e):
                 with self.subTest(board=board, magic=magic):
                     state = self.run_entry(board=board, magic=magic, host=False,
-                                           rollback=True, failed_copy=True)
+                                           rollback=True, pending_copy="rejected")
                     self.assertGreater(state["dfu_calls"], 0)
                     self.assertTrue(state["ota"])
+
+    def test_rejected_copy_respects_explicit_ble_once_with_usb_attached(self):
+        for board in (*self.rak3401_boards, "rak_recovery", "pca10056"):
+            with self.subTest(board=board):
+                run = lambda magic, **kw: self.run_entry(board=board, pending_copy="rejected",
+                                                         magic=magic, host=True, **kw)
+                ble = run(0xa8)
+                self.assertEqual((ble["entry"], ble["ble_calls"], ble["usb_calls"]), (0x64, 1, 0))
+                self.assertEqual(ble["insert_watch"], 1)
+                for failure in (1, 2, 3):
+                    interrupted = run(0xa8, fail_start=failure)
+                    self.assertEqual(interrupted["reset_magic"], 0xbc)
+                    retry = run(interrupted["reset_magic"])
+                    self.assertEqual((retry["usb_calls"], retry["ble_calls"]), (1, 0))
+                for magic in (0, 0x4e, 0x57, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xb8, 0xba):
+                    self.assertEqual(run(magic)["usb_calls"], 1)
+                self.assertEqual(run(0xa8, low_power=True)["usb_calls"], 1)
+
+    def test_explicit_ble_after_pending_copy_depends_on_finalization(self):
+        for board in (*self.rak3401_boards, "rak_recovery", "pca10056"):
+            with self.subTest(board=board):
+                run = lambda result: self.run_entry(board=board, magic=0xa8, pending_copy=result)
+                self.assertEqual(run("accepted"), {"reset_magic": 0, "usb_calls": 0})
+                failed = run("finalize_failed")
+                self.assertEqual((failed["entry"], failed["ble_calls"], failed["usb_calls"]), (0x64, 1, 0))
 
     def test_three_failed_app_starts_offer_recovery_after_rollback_priority(self):
         for board in ("t1000_e", "pca10056", "meshtracker_x1", "rak_recovery"):
@@ -485,7 +532,7 @@ int main(int argc, char **argv) {
                 if board != "t1000_e":
                     restore = self.run_entry(valid_app=False, held_ms=10000, rollback=True, locked=True, **entry)
                     self.assertEqual((restore["dfu_calls"], restore["recovery_magic"]), (0, 0))
-                failed = self.run_entry(failed_copy=True, rollback=True, locked=True, **entry)
+                failed = self.run_entry(pending_copy="rejected", rollback=True, locked=True, **entry)
                 self.assertEqual((failed["usb_calls"], failed["ble_calls"]), (0, 1))
 
     def test_watchdog_handoffs_preserve_transport_and_lock(self):

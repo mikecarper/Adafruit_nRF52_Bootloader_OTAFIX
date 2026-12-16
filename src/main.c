@@ -46,6 +46,8 @@
 
 #include "sdk_common.h"
 #include "bootloader.h"
+#include "bootloader_settings.h"
+#include "bootloader_settings_guard.h"
 #include "bootloader_util.h"
 
 #include "nrf.h"
@@ -162,7 +164,7 @@ bool is_ota(void) {
 }
 
 static bool copy_needs_recovery;
-static void __attribute__((noinline)) check_dfu_mode(void);
+static void __attribute__((noinline)) check_dfu_mode(uint8_t requested_entry);
 
 static void ble_watchdog_arm(bool valid_app) {
   const uint32_t magic = NRF_POWER->GPREGRET;
@@ -284,6 +286,15 @@ bool dfu_boot_loop;
 uint8_t dfu_boot_context[2];
 volatile dfu_result_t dfu_result __attribute__((section(".noinit")));
 
+static uint8_t pending_copy_transport(void) {
+  // Older loaders wrote no transport. Retained RAM can still describe a
+  // different transfer. Check the original record before finalization.
+  bootloader_settings_t const *settings;
+  bootloader_util_settings_get(&settings);
+  if (bootloader_settings_is_legacy(settings)) return DFU_DIAG_NONE;
+  return (dfu_result_read(&dfu_result) >> 12) & 15;
+}
+
 int main(void) {
   // bootloader_util_app_start() protects MBR and settings with ACL/BPROT;
   // bootloader code and MBR parameters remain writable. Adafruit BLEDfu enters with a
@@ -342,7 +353,7 @@ int main(void) {
   if (bootloader_dfu_sd_in_progress()) {
     ble_watchdog_release(0);
     led_state(STATE_WRITING_STARTED);
-    uint8_t source = (dfu_result_read(&dfu_result) >> 12) & 15;
+    uint8_t const source = pending_copy_transport();
 
     if (!dfu_power_low() && bootloader_dfu_sd_update_continue() == NRF_SUCCESS &&
         bootloader_dfu_sd_update_finalize() == NRF_SUCCESS) {
@@ -382,7 +393,7 @@ int main(void) {
 #if defined(MOTA_HAS_RESTORE_RECORD)
   if (dfu_power_low() && ota_rollback_pending()) copy_needs_recovery = true;
 #endif
-  check_dfu_mode();
+  check_dfu_mode(requested_entry);
 
   // Check if we must reenter the bootloader after reset, instead of
   // launching the user application
@@ -496,8 +507,14 @@ int main(void) {
   otafix_system_reset();
 }
 
-static void check_dfu_mode(void) {
+static void check_dfu_mode(uint8_t requested_entry) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
+  // Releasing the watchdog before a pending copy consumes A8. If the
+  // copy failed, honor that explicit request for this boot only. Do not
+  // rearm a retained hint or replay retry, watchdog or startup markers.
+  if (!gpregret && copy_needs_recovery && requested_entry == DFU_MAGIC_OTA_RESET && !dfu_power_low()) {
+    gpregret = DFU_MAGIC_OTA_RESET;
+  }
   bool const valid_app = !copy_needs_recovery && bootloader_app_is_valid();
   if (gpregret == DFU_MAGIC_RUN_UTILITY) {
     if (valid_app && bootloader_app_is_utility()) return;
@@ -1080,8 +1097,8 @@ void proc_sd_task(void* evt_data, uint16_t evt_size) {
   (void) evt_data;
   (void) evt_size;
 
-  // process BLE and SOC until there is no more events
-  while ((NRF_ERROR_NOT_FOUND != proc_ble()) || (NRF_ERROR_NOT_FOUND != proc_soc())) {
+  // Latch queued power warnings before a BLE packet can start an erase.
+  while ((NRF_ERROR_NOT_FOUND != proc_soc()) || (NRF_ERROR_NOT_FOUND != proc_ble())) {
     // nothing
   }
 }

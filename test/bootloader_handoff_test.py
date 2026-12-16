@@ -87,12 +87,17 @@ if "flash_nrf5x_erase(block->targetAddr, CODE_PAGE_SIZE);" not in erase_block:
 
 # Inject failures into the real reset-time copy path. A pending record must get
 # one attempt before recovery, even if the MBR returns the same error every boot.
-core = (src.parent / "lib/sdk11/components/libraries/bootloader_dfu/bootloader.c").read_text()
+libraries = src.parent / "lib/sdk11/components/libraries"
+crc = src.parent / "lib/sdk/components/libraries/crc16"
+core = (libraries / "bootloader_dfu/bootloader.c").read_text()
 harness = r"""
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include "dfu_result.h"
+#include "bootloader_settings_guard.h"
+static bootloader_settings_t settings;
+static void bootloader_util_settings_get(const bootloader_settings_t **out) { *out = &settings; }
 volatile dfu_result_t dfu_result;
 #define NRF_SUCCESS 0u
 #define NRFX_DELAY_MS(x) ((void)(x))
@@ -123,6 +128,7 @@ static uint32_t dfu_sd_image_swap(void) { return step(1); }
 static uint32_t dfu_bl_image_swap(void) { return step(3); }
 static uint32_t bootloader_dfu_sd_update_finalize(void) {
     ++finalizations;
+    bootloader_settings_seal(&settings);
     return step(5);
 }
 """
@@ -145,6 +151,8 @@ static void check_copy(void) {
 start = source.index("uint32_t const prior = dfu_result_read(&dfu_result);")
 harness += source[start:source.index("\n#endif", start)].replace("memcmp(", "compare_staged(") + "\n}\n"
 harness += function(core, "uint32_t bootloader_dfu_sd_update_continue(void)")
+harness += function((crc / "crc16.c").read_text(), "uint16_t crc16_compute(") + "\n"
+harness += function(source, "static uint8_t pending_copy_transport(void)")
 # Hardware reset never returns. Model that boundary with an immediate return.
 harness += "\nstatic void try_pending_copy(void) {\n" + copy_block.replace(
     "otafix_system_reset();", "otafix_system_reset(); return;"
@@ -165,6 +173,7 @@ int main(void) {
     }
     try_pending_copy();
     assert(!calls && !resets && !copy_needs_recovery);
+    bootloader_settings_seal(&settings);
     dfu_record(DFU_DIAG_USB, DFU_COPY_REQUESTED, 0);
     pending = low = true;
     try_pending_copy();
@@ -187,12 +196,38 @@ int main(void) {
     already_done = true;
     calls = 0;
     assert(bootloader_dfu_sd_update_continue() == NRF_SUCCESS && !calls);
+
+    // A valid retained result can outlive an OEM update. Neither success
+    // nor failure identifies its transport, even after finalize seals it.
+    already_done = false;
+    const uint8_t transports[] = {DFU_DIAG_USB, DFU_DIAG_MOTA, DFU_DIAG_SECURE, DFU_DIAG_LEGACY};
+    for (unsigned i = 0; i < sizeof(transports); ++i) {
+        for (unsigned legacy = 0; legacy <= 1; ++legacy) {
+            for (unsigned fail = 0; fail <= 1; ++fail) {
+                settings = (bootloader_settings_t){.bank_0 = BANK_VALID_SD, .bank_1 = BANK_INVALID_APP,
+                    .record_crc = UINT16_MAX, .record_crc_inv = UINT16_MAX};
+                if (!legacy) bootloader_settings_seal(&settings);
+                dfu_record(transports[i], DFU_CONFIRMED, 0);
+                calls = resets = finalizations = 0;
+                copy_needs_recovery = false;
+                fail_step = fail;
+                try_pending_copy();
+                assert(copy_needs_recovery == fail && resets == !fail && finalizations == !fail);
+                uint32_t result = dfu_result_read(&dfu_result);
+                assert(((result >> 12) & 15) == (legacy ? DFU_DIAG_NONE : transports[i]));
+                assert((result & 0xfff) == (fail ? ((DFU_REJECTED << 8) | DFU_UI_FAILED) : (DFU_SAVED << 8)));
+            }
+        }
+    }
 }
 """
 with tempfile.TemporaryDirectory() as temp:
     binary = Path(temp) / ("copy.exe" if os.name == "nt" else "copy")
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    "-I", str(src), "-x", "c", "-", "-o", str(binary)], input=harness, text=True, check=True)
+                    "-I", str(src), "-I", str(libraries / "bootloader_dfu"),
+                    "-I", str(crc),
+                    str(src / "bootloader_settings_guard.c"), "-x", "c", "-", "-o", str(binary)],
+                   input=harness, text=True, check=True)
     subprocess.run([str(binary)], check=True)
 
 print("bootloader handoff reset checks passed")

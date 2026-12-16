@@ -1,0 +1,119 @@
+// Run the actual Legacy accumulator, RX pool, first-page gate and event pump
+// with a delayed flash queue. The Python harness inserts production sources.
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "nrf_error.h"
+
+#define __ALIGN(n) __attribute__((aligned(n)))
+#define CODE_PAGE_SIZE 4096u
+#define DFU_BANK_0_REGION_START 0x26000u
+#define DFU_UPDATE_APP 4
+#define DATA_PACKET 4
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define VERIFY_PARAM_NOT_NULL(p) assert(p)
+#define VERIFY_SUCCESS(e) assert((e) == NRF_SUCCESS)
+#define APP_ERROR_CHECK(e) VERIFY_SUCCESS(e)
+#define PRINTF(...)
+#define is_word_aligned(p) (((uintptr_t)(p) & 3u) == 0)
+#define bootloader_image_vectors_valid(...) true
+#define bootloader_dfu_activity_mark()
+/* DEFINITIONS */
+
+typedef struct { unsigned unused; } ble_dfu_t;
+typedef struct { struct { struct { uint16_t len; uint8_t *p_data; } ble_dfu_pkt_write; } evt; } ble_dfu_evt_t;
+static ble_dfu_t service;
+static uint8_t payload[7776], m_first_page[CODE_PAGE_SIZE], *mp_rx_buffer, *mp_final_packet;
+static bool m_pkt_rcpt_notif_enabled = true, m_waiting_for_first_page = true;
+static uint16_t m_pkt_notif_target = 16, m_pkt_notif_target_cnt = 16;
+static uint32_t m_num_of_firmware_bytes_rcvd, m_data_received, m_image_size = 8192;
+static dfu_start_packet_t m_start_packet = {.dfu_update_mode = DFU_UPDATE_APP};
+enum { DFU_STATE_RDY, DFU_STATE_RX_INIT_PKT, DFU_STATE_RX_DATA_PKT, DFU_STATE_INIT_ERROR, DFU_STATE_PREPARING };
+static unsigned m_dfu_state = DFU_STATE_RX_DATA_PKT;
+static unsigned error, receipt, erases, queued, completed, written, ticks;
+static bool warning, low, stalled, crossing, dispatch;
+static struct { uint8_t *ptr; unsigned length; } writes[20];
+
+static uint32_t board_millis(void) { return ticks; }
+static bool dfu_power_low(void) { return low; }
+static void prepare(uint32_t size) { assert(size == m_image_size); ++erases; }
+static struct { void (*prepare)(uint32_t); } m_functions = {prepare};
+static void release(uint32_t type, uint32_t result, uint8_t *buffer) {
+  assert(type == DATA_PACKET && result == NRF_SUCCESS);
+  assert(hci_mem_pool_rx_consume(buffer) == NRF_SUCCESS);
+}
+static void (*m_data_pkt_cb)(uint32_t, uint32_t, uint8_t *) = release;
+static uint32_t store_data(uint8_t *ptr, uint32_t length, uint32_t offset) {
+  assert(queued < 20 && offset == (ptr == m_first_page ? 0 : m_data_received));
+  writes[queued].ptr = ptr;
+  writes[queued++].length = length;
+  return NRF_SUCCESS;
+}
+static void dfu_error_notify(ble_dfu_t *service, uint32_t code) { (void)service; error = code; }
+static uint32_t ble_dfu_pkts_rcpt_notify(ble_dfu_t *service, uint32_t count) {
+  (void)service;
+  receipt = count;
+  return NRF_SUCCESS;
+}
+static inline bool pstorage_write_pending(void) { return completed < queued; }
+static inline uint32_t pstorage_progress_get(void) { return completed; }
+static void otafix_system_reset(void) {
+  assert(stalled && ticks >= 10000 && ticks < 16000 && !completed && receipt == 3888);
+  exit(0);
+}
+static uint32_t proc_soc(void) {
+  if (warning) {
+    low = true;
+    warning = false;
+    return NRF_SUCCESS;
+  }
+  if (!pstorage_write_pending()) return NRF_ERROR_NOT_FOUND;
+  // Two completions take 16s together. Only a live completion extends the wait.
+  ticks += 4000;
+  assert(ticks < 200000);
+  if (stalled || ticks % 8000) return NRF_ERROR_NOT_FOUND;
+  uint8_t *ptr = writes[completed].ptr;
+  unsigned length = writes[completed++].length;
+  assert(!memcmp(ptr, payload + written, length));
+  written += length;
+  if (ptr != m_first_page) release(DATA_PACKET, NRF_SUCCESS, ptr);
+  return NRF_SUCCESS;
+}
+/* DATA */
+static void send_packet(unsigned index) {
+  ble_dfu_evt_t event = {.evt.ble_dfu_pkt_write = {.len = 243, .p_data = payload + 243 * index}};
+  app_data_process(&service, &event);
+}
+static uint32_t proc_ble(void) {
+  assert(dispatch);
+  if (!crossing) return NRF_ERROR_NOT_FOUND;
+  crossing = false;
+  send_packet(16);
+  return NRF_SUCCESS;
+}
+/* DISPATCH */
+int main(int argc, char **argv) {
+  assert(argc == 2);
+  stalled = !strcmp(argv[1], "stall");
+  assert(hci_mem_pool_open() == NRF_SUCCESS);
+  m_reported_image_size = m_image_size;
+  for (unsigned i = 0; i < sizeof(payload); ++i) payload[i] = (uint8_t)i;
+  for (unsigned i = 0; i < 16; ++i) send_packet(i);
+  assert(!erases && !queued && receipt == 3888);
+  if (!strcmp(argv[1], "power")) {
+    warning = crossing = dispatch = true;
+    proc_sd_task(NULL, 0);
+    assert(low && !crossing && !erases && !queued && error == NRF_ERROR_FORBIDDEN);
+    return 0;
+  }
+  // 16 x 243 bytes produces 16 x 240 bytes plus a final 48-byte PRN flush.
+  for (unsigned i = 16; i < 32; ++i) send_packet(i);
+  assert(!error);
+  assert(!stalled && erases == 1 && receipt == sizeof(payload));
+  assert(completed == 2 && ticks == 16000);
+  while (pstorage_write_pending()) proc_soc();
+  assert(written == sizeof(payload) && m_rx_buffer_queue.free_window_count == HCI_RX_BUF_QUEUE_SIZE);
+  return 0;
+}

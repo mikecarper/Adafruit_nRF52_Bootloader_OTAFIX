@@ -14,6 +14,7 @@
 #include "dfu_transport.h"
 #include "dfu_timeout.h"
 #include "pstorage_platform.h"
+#include "system_reset.h"
 #include "dfu.h"
 #include "dfu_signature.h"
 #include <dfu_types.h>
@@ -515,7 +516,19 @@ static bool aligned_data_process(ble_dfu_t * p_dfu, uint8_t const * p_data, uint
         return false;
     }
 
-    err_code = hci_mem_pool_rx_produce(length, (void **)&mp_rx_buffer);
+    // A single receipt burst can outgrow the RX pool. Let flash release its
+    // buffers in order without dispatching another BLE write into this one.
+    while ((err_code = hci_mem_pool_rx_produce(length, (void **)&mp_rx_buffer)) == NRF_ERROR_NO_MEM &&
+           pstorage_write_pending())
+    {
+        uint32_t const progress = pstorage_progress_get();
+        uint32_t const started = board_millis();
+        do
+        {
+            (void)proc_soc();
+            if ((uint32_t)(board_millis() - started) >= 10000u) otafix_system_reset();
+        } while (progress == pstorage_progress_get());
+    }
     if (err_code != NRF_SUCCESS)
     {
         dfu_error_notify(p_dfu, err_code);

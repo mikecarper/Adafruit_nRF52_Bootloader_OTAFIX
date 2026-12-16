@@ -11,6 +11,38 @@ from ble_recovery_test import CORE, ROOT, declaration, function
 
 
 class LegacyBleRecoveryTest(unittest.TestCase):
+    def test_legacy_burst_and_power_warning_at_first_page(self):
+        main = (ROOT / "src/main.c").read_text()
+        types = (CORE / "dfu_types.h").read_text()
+        bank = (CORE / "dfu_single_bank.c").read_text()
+        transport = (CORE / "dfu_transport_ble.c").read_text()
+        pool = (ROOT / "lib/sdk/components/libraries/hci/hci_mem_pool.c").read_text()
+        config = (ROOT / "src/sdk_config.h").read_text()
+        harness = (ROOT / "test/fixtures/legacy_ble_burst.c").read_text()
+        definitions = [line for line in config.splitlines() if line.startswith("#define HCI_RX_BUF_")]
+        definitions += [pool[pool.index("typedef struct"):pool.index("uint32_t hci_mem_pool_close(")]]
+        definitions += [function(pool, "uint32_t hci_mem_pool_rx_" + name + "(")
+                        for name in ("produce", "consume", "extract", "data_size_set")]
+        definitions += [declaration(types, name)
+                        for name in ("dfu_start_packet_t;", "dfu_data_packet_t;", "dfu_update_packet_t;")]
+        definitions += [transport[transport.index("#define ACCUMULATE_THRESHOLD"):transport.index("/**@brief Packet type enumeration")]]
+        harness = harness.replace("/* DEFINITIONS */", "\n".join(definitions))
+        functions = [function(bank, "uint32_t dfu_data_pkt_handle(")]
+        functions += [function(transport, signature) for signature in
+                      ("static bool aligned_data_process(", "static bool accum_flush(",
+                       "static bool accum_append(", "static void app_data_process(")]
+        harness = harness.replace("/* DATA */", "\n".join(functions))
+        harness = harness.replace("/* DISPATCH */", function(main, "void proc_sd_task("))
+        sdk = ROOT / "lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include"
+        with tempfile.TemporaryDirectory(prefix="otafix-legacy-burst-") as directory:
+            binary = Path(directory) / ("burst.exe" if os.name == "nt" else "burst")
+            subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
+                            "-Werror", "-I" + str(sdk), "-x", "c", "-", "-o", str(binary)],
+                           input=harness, text=True, check=True)
+            for scenario in ("burst", "stall", "power"):
+                with self.subTest(scenario=scenario):
+                    subprocess.run([str(binary), scenario], timeout=5, check=True)
+
     def test_disconnect_restarts_only_accepted_legacy_sessions_without_recycling_owned_buffers(self):
         source = (CORE / "dfu_transport_ble.c").read_text()
         types = (CORE / "dfu_types.h").read_text()

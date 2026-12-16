@@ -25,7 +25,7 @@ The package SHA-256 was
 The combined transfer stages 191,976 bytes beginning at the application
 address `0x26000`. A second installation is required for MeshCore.
 
-## Two separate failures
+## Independent failure modes
 
 **Legacy update record.** OEM 0.4.2 and 0.9.2 left identical settings pages
 at `0xFF000`. Both saved zero in the image CRC field after validating the
@@ -47,6 +47,20 @@ all 14 rejected command bytes, keeping the receiver reserved for Secure DFU.
 The patched radio returned zero bytes on reconnect. Partial commands and
 transfers that have started writing retain their existing recovery behavior.
 Use the correct ZIP format for the selected service.
+
+**First-page Bluetooth write.** On December 16, a working RAK3401 on
+released 2.4.16 failed twice while receiving a 440,068-byte application
+over Legacy DFU in 20-byte packets. The second attempt hit S140 6.1.1
+assertion ID 1 at `0x14AA6`. This can happen independently of a pending
+OEM record. The receiver had submitted a 4,080-byte write. The preview
+limits each write to 256 bytes and holds the source buffer until the
+final completion. It still erases one physical page at a time.
+
+Preview `0x02041105` completed a 710,296-byte Legacy application transfer
+on the same board using 20-byte packets. The application answered before
+and after reset. Flash readback matched the full application. A separate
+test confirmed three bursts of sixteen 243-byte packets across two page
+boundaries. These are hardware checks of a local build.
 
 The [separate USB size tests](https://github.com/mikecarper/meshfirmware/blob/aec88dd/docs/test-results/rak3401-dfu-2026-12-15.md)
 show why a bundled application could also fail repeatedly. The field

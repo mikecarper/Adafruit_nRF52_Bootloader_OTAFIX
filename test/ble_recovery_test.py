@@ -292,7 +292,7 @@ int main(void) {
 
     def test_ble_watchdog_ownership_and_handoff(self):
         source = (ROOT / "src/main.c").read_text()
-        mode = function(source, "static void check_dfu_mode(void) {")
+        mode = function(source, "static void check_dfu_mode(uint8_t requested_entry) {")
         entry = mode.index("ble_watchdog_arm(valid_app);")
         self.assertLess(entry, mode.index("board_display_init()"))
         self.assertLess(entry, mode.index("ble_stack_init();"))
