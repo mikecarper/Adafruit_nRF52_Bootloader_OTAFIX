@@ -90,6 +90,7 @@
 static uint8_t  m_accum_buf[ACCUMULATE_TARGET_SIZE] __attribute__((aligned(4)));
 static uint16_t m_accum_len = 0;
 static bool     m_accum_active = false;
+static bool     m_data_failed;
 static uint32_t m_reported_image_size = 0;  /**< Size of the incoming image being received over BLE DFU as reported by the host. */
 
 /**@brief Packet type enumeration.
@@ -394,24 +395,21 @@ static void dfu_cb_handler(uint32_t packet, uint32_t result, uint8_t * p_data)
 }
 
 
-/**@brief     Function for notifying a DFU Controller about error conditions in the DFU module.
- *            This function also ensures that an error is translated from nrf_errors to DFU Response
- *            Value.
- *
- * @param[in] p_dfu     DFU Service Structure.
- * @param[in] err_code  Nrf error code that should be translated and send to the DFU Controller.
- */
-static void dfu_error_notify(ble_dfu_t * p_dfu, uint32_t err_code)
-{
+// DATA writes can already be in flight when the first error is reported.
+// Ignore the rest of this transfer, but retain its size for disconnect recovery.
+static void dfu_error_notify(ble_dfu_t *p_dfu, uint32_t err_code) {
+    m_data_failed   = true;
+    m_accum_len     = 0;
+    mp_final_packet = NULL;
     restore_ble_connection_policy();
 
-    // An error has occurred. Notify the DFU Controller about this error condition.
-    // Translate the err_code returned to DFU Response Value.
-    ble_dfu_resp_val_t resp_val;
-
-    resp_val = nrf_err_code_translate(err_code, BLE_DFU_RECEIVE_APP_PROCEDURE);
-
-    err_code = ble_dfu_response_send(p_dfu, BLE_DFU_RECEIVE_APP_PROCEDURE, resp_val);
+    const ble_dfu_resp_val_t response = nrf_err_code_translate(err_code, BLE_DFU_RECEIVE_APP_PROCEDURE);
+    err_code = ble_dfu_response_send(p_dfu, BLE_DFU_RECEIVE_APP_PROCEDURE, response);
+    if (err_code == NRF_ERROR_NO_MEM) {
+        // Older receipts already filled the queue. Recover through link loss.
+        disconnect_peer();
+        return;
+    }
     APP_ERROR_CHECK(err_code);
 }
 
@@ -469,6 +467,7 @@ static void start_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
         }
         else
         {
+            m_data_failed = false;
             // dfu_start_pkt_handle() has validated this sum before it is used
             // to decide when the accumulator contains the final packet.
             m_reported_image_size = start_packet.sd_image_size +
@@ -565,11 +564,8 @@ static bool aligned_data_process(ble_dfu_t * p_dfu, uint8_t const * p_data, uint
         return true;
     }
 
-    uint32_t const hci_error = hci_mem_pool_rx_consume(mp_rx_buffer);
-    if (hci_error != NRF_SUCCESS)
-    {
-        dfu_error_notify(p_dfu, hci_error);
-    }
+    // Release the rejected fragment and report the original failure once.
+    (void)hci_mem_pool_rx_consume(mp_rx_buffer);
     dfu_error_notify(p_dfu, err_code);
     return false;
 }
@@ -586,7 +582,6 @@ static bool accum_flush(ble_dfu_t * p_dfu)
     PRINTF("OTA: Flushing accumulator buffer (%ld bytes)\r\n", length);
     if (!aligned_data_process(p_dfu, m_accum_buf, length))
     {
-        m_accum_len = 0;
         return false;
     }
 
@@ -627,6 +622,10 @@ static bool accum_append(ble_dfu_t * p_dfu, uint8_t const * p_data, uint16_t len
  */
 static void app_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
 {
+    if (m_data_failed) {
+        return;
+    }
+
     uint32_t err_code;
     uint16_t pkt_len = p_evt->evt.ble_dfu_pkt_write.len;
     uint8_t * p_data = p_evt->evt.ble_dfu_pkt_write.p_data;
@@ -682,41 +681,21 @@ static void app_data_process(ble_dfu_t * p_dfu, ble_dfu_evt_t * p_evt)
             }
             return;
         }
+    } else if (!aligned_data_process(p_dfu, p_data, pkt_len)) {
+        return;
+    }
 
-        if (m_pkt_rcpt_notif_enabled)
-        {
-            m_pkt_notif_target_cnt--;
-            if (m_pkt_notif_target_cnt == 0)
-            {
-                // Commit every complete word before reporting. Any suffix is
-                // connection-local and is discarded on a link loss.
-                if (!accum_flush(p_dfu))
-                {
-                    return;
-                }
-                err_code = ble_dfu_pkts_rcpt_notify(
-                    p_dfu, m_num_of_firmware_bytes_rcvd + m_accum_len);
-                APP_ERROR_CHECK(err_code);
-                m_pkt_notif_target_cnt = m_pkt_notif_target;
-            }
+    if (m_num_of_firmware_bytes_rcvd < m_reported_image_size && m_pkt_rcpt_notif_enabled &&
+        --m_pkt_notif_target_cnt == 0) {
+        // Commit every complete word before reporting. Any suffix is
+        // connection-local and is discarded on a link loss.
+        if (!accum_flush(p_dfu)) {
+            return;
         }
-        return;
-    }
-
-    if (!aligned_data_process(p_dfu, p_data, pkt_len))
-    {
-        return;
-    }
-
-    if ((m_num_of_firmware_bytes_rcvd < m_reported_image_size) &&
-        m_pkt_rcpt_notif_enabled)
-    {
-        m_pkt_notif_target_cnt--;
-        if (m_pkt_notif_target_cnt == 0)
-        {
-            err_code = ble_dfu_pkts_rcpt_notify(p_dfu, m_num_of_firmware_bytes_rcvd);
-            APP_ERROR_CHECK(err_code);
-            m_pkt_notif_target_cnt = m_pkt_notif_target;
+        m_pkt_notif_target_cnt = m_pkt_notif_target;
+        err_code = ble_dfu_pkts_rcpt_notify(p_dfu, m_num_of_firmware_bytes_rcvd + m_accum_len);
+        if (err_code != NRF_SUCCESS) {
+            dfu_error_notify(p_dfu, err_code);
         }
     }
 }

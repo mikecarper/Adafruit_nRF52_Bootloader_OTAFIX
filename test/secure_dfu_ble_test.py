@@ -363,18 +363,71 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(self.lib.test_ble_activity(), received + 1)
         self.assertEqual(self.lib.test_ble_writes(), 0)
 
-    def test_bootloader_resume_and_final_receipt_do_not_commit_application_settings(self):
-        self.lib.secure_dfu_ble_bootloader_ready.restype = ctypes.c_bool
+    def begin_bootloader(self):
         self.image = struct.pack('<II', 0x20030000, 0xf4009) + bytes(40960 - 8)
         init = (scalar(1, 0x020411ff) + scalar(2, 0x3401) + message(3, varint(0xb6)) +
                 scalar(4, 2) + scalar(6, len(self.image)) +
                 message(8, scalar(1, 3) + message(2, hashlib.sha256(self.image).digest()[::-1])))
         self.dat = message(1, scalar(1, 1) + message(2, init))
         self.begin()
+
+    def test_no_staging_room_releases_unwritten_session_on_reconnect(self):
+        image, dat = self.image, self.dat
+        self.begin_bootloader()
+        self.stage(0, 4096)
+        self.assertEqual(self.control(b'\xd0')[2:], bytes(2))
+        self.control(b'\x04', 8)
+        self.assertFalse(self.lib.test_ble_flash_claimed())
+        self.assertFalse(self.lib.test_ble_failed())
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.assertEqual(self.lib.test_ble_writes(), 0)
+        self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.control(b'\xd2')[1:3], bytes((21, 1)))  # Idle, current app available.
+        self.control(b'\xd6')
+        self.assertTrue(self.lib.secure_dfu_ble_claim_legacy())
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.control(b'\xd3\x01\x00\xa5', deliver=False)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.select(1)[1:], (0, 0))
+        self.assertEqual(self.select(2)[1:], (0, 0))
+        self.image, self.dat = image, dat
+        self.begin()
+        self.finish(0)
+
+    def test_no_staging_room_after_previous_write_preserves_secure_ownership(self):
+        image, dat = self.image, self.dat
+        self.begin()
+        self.stage(0, 4096)
+        self.control(b'\x04')
+        writes = self.lib.test_ble_writes()
+        self.begin_bootloader()
+        self.stage(0, 4096)
+        self.control(b'\x04', 8)
+        self.assertEqual(self.lib.test_ble_begins(), 1)
+        self.assertEqual(self.lib.test_ble_writes(), writes)
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+        self.assertEqual(self.control(b'\xd2')[1:3], bytes((16, 0)))
+        self.control(b'\xd5\x01\x00\xa5', 8)
+        self.control(b'\xd3\x01\x00\xa5', 8)
+        self.image, self.dat = image, dat
+        self.begin()
+        self.finish(0)
+
+    def test_bootloader_resume_and_final_receipt_do_not_commit_application_settings(self):
+        self.lib.secure_dfu_ble_bootloader_ready.restype = ctypes.c_bool
+        self.begin_bootloader()
         for start in range(0, len(self.image), 4096):
             self.assertFalse(self.lib.secure_dfu_ble_bootloader_ready())
+            self.lib.test_ble_status(0, start == 0)  # Staging is no longer blank after the first page.
             if start == 4096:
                 self.resume(start)
+                self.assertEqual(self.control(b'\xd0')[2:], struct.pack('<H', len(self.image)))
             end = start + 4096
             self.stage(start, end)
             self.control(b'\x04', deliver=end != len(self.image))

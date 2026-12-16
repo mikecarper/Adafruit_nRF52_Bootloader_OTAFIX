@@ -61,6 +61,7 @@ uint32_t board_millis(void) { return 0; }
 bool dfu_power_low(void) { return power_warning; }
 void otafix_system_reset(void) { assert(0); }
 uint32_t sd_flash_page_erase(uint32_t page) { ++calls; return NRF_ERROR_BUSY; }
+const void *pstorage_test_flash(uint32_t addr) { assert(0); }
 uint32_t sd_flash_write(uint32_t *dst, const uint32_t *src, uint32_t words) { assert(0); }
 uint32_t pstorage_progress_get(void);
 void pstorage_process(void);

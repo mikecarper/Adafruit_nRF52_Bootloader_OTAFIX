@@ -660,11 +660,14 @@ static void bootloader_settings_save(bootloader_settings_t * p_settings)
   }
   else
   {
-    nrfx_nvmc_page_erase(BOOTLOADER_SETTINGS_ADDRESS);
-    nrfx_nvmc_words_write(BOOTLOADER_SETTINGS_ADDRESS + GEOMETRY_WORD * sizeof(uint32_t),
-                          &words[GEOMETRY_WORD],
-                          sizeof(bootloader_settings_t) / sizeof(uint32_t) - GEOMETRY_WORD);
-    nrfx_nvmc_words_write(BOOTLOADER_SETTINGS_ADDRESS, words, GEOMETRY_WORD);
+    const uint32_t prefix = GEOMETRY_WORD * sizeof(uint32_t);
+    flash_nrf5x_erase(BOOTLOADER_SETTINGS_ADDRESS, CODE_PAGE_SIZE);
+    if (!flash_nrf5x_write_erased(BOOTLOADER_SETTINGS_ADDRESS + prefix, &words[GEOMETRY_WORD],
+                                  sizeof(*p_settings) - prefix) ||
+        !flash_nrf5x_write_erased(BOOTLOADER_SETTINGS_ADDRESS, words, prefix)) {
+      APP_ERROR_CHECK(NRF_ERROR_INTERNAL);
+      return;
+    }
 
     m_settings_store_pending = 1;
     pstorage_callback_handler(&m_bootsettings_handle, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_settings, sizeof(bootloader_settings_t));
@@ -963,8 +966,7 @@ bool bootloader_dfu_sd_in_progress(void)
 // activation so partial final pages never include bytes of the following BL.
 static uint32_t sd_image_block(uint32_t dst, const uint8_t *src, uint32_t len, bool copy) {
   if (copy) {
-    flash_nrf5x_write(dst, src, len, true);
-    flash_nrf5x_flush(true);
+    if (!flash_nrf5x_write(dst, src, len, true) || !flash_nrf5x_flush(true)) return NRF_ERROR_INTERNAL;
   }
   return memcmp((const void *)(uintptr_t)dst, src, len) == 0 ? NRF_SUCCESS : NRF_ERROR_INTERNAL;
 }
@@ -1062,7 +1064,7 @@ uint32_t dfu_bl_image_swap(void) {
   sd_mbr_command_t command      = {.command = SD_MBR_COMMAND_COPY_BL};
   command.params.copy_bl.bl_src = (uint32_t *)(uintptr_t)staged_bootloader_address(settings);
   command.params.copy_bl.bl_len = settings->bl_image_size / sizeof(uint32_t);
-  return sd_mbr_command(&command);
+  return dfu_power_low() ? NRF_ERROR_INTERNAL : sd_mbr_command(&command);
 }
 
 
@@ -1120,6 +1122,7 @@ uint32_t bootloader_dfu_sd_update_continue(void)
 
 uint32_t bootloader_dfu_sd_update_finalize(void)
 {
+  if (dfu_power_low()) return NRF_ERROR_INTERNAL;
 #ifdef DUALBANK_FW
   bootloader_settings_t const *settings;
   bootloader_util_settings_get(&settings);

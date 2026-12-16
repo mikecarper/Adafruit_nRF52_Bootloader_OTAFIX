@@ -45,14 +45,22 @@ bool   secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_im
                                 secure_dfu_image_t *image);
 
 // Platform hooks: begin only when executing the validated first DATA object.
+// A synchronous refusal owns no buffer. An accepted erase that fails must
+// latch the session until reset.
+typedef enum {
+  SECURE_BEGIN_OK,
+  SECURE_BEGIN_DENIED,
+  SECURE_BEGIN_FAILED
+} secure_dfu_begin_t;
+
 // Write returns after the entire object is durable. Finish verifies SHA-256
 // and vectors.
-uint32_t secure_dfu_max_image(void);
-uint16_t secure_dfu_fwid(void);
-uint32_t secure_dfu_app_base(void);
-bool     secure_dfu_begin(const secure_dfu_image_t *image);
-bool     secure_dfu_write(const uint32_t *data, uint32_t length);
-bool     secure_dfu_finish(void);
-void     secure_dfu_activity(void);
+uint32_t           secure_dfu_max_image(void);
+uint16_t           secure_dfu_fwid(void);
+uint32_t           secure_dfu_app_base(void);
+secure_dfu_begin_t secure_dfu_begin(const secure_dfu_image_t *image);
+bool               secure_dfu_write(const uint32_t *data, uint32_t length);
+bool               secure_dfu_finish(void);
+void               secure_dfu_activity(void);
 
 #endif

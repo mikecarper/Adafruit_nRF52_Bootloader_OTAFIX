@@ -163,8 +163,10 @@ uint32_t proc_soc(void) {
   return NRF_SUCCESS;
 }
 uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootloader) {
-  (void)bootloader;
   assert(!pending);
+  if (bootloader && !bootloader_staging_available()) {
+    return NRF_ERROR_FORBIDDEN;
+  }
   if (dfu_power_low()) return NRF_ERROR_FORBIDDEN; // single-bank start_packet()
   ++begins;
   image_size = size;

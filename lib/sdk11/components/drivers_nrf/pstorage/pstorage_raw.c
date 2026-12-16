@@ -13,6 +13,7 @@
 #include "pstorage.h"
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
 #include "nordic_common.h"
 #include "nrf_error.h"
 #include "nrf_assert.h"
@@ -654,6 +655,26 @@ static void flash_retry(void) {
 }
 
 
+#ifndef PSTORAGE_FLASH_PTR
+#define PSTORAGE_FLASH_PTR(address) ((const void *)(uintptr_t)(address))
+#endif
+
+// A STORE retains its source and queue position through the completion
+// event. Verify precisely the chunk submitted, including a short final one.
+static uint32_t store_chunk(cmd_queue_element_t const *cmd, bool verify)
+{
+    const uint32_t off = m_round_val * SOC_MAX_WRITE_SIZE;
+    const uint32_t addr = cmd->storage_addr.block_id + cmd->offset + off;
+    const uint8_t *src = cmd->p_data_addr + off;
+    uint32_t n = cmd->size - off;
+    if (n > SOC_MAX_WRITE_SIZE) n = SOC_MAX_WRITE_SIZE;
+    if (verify)
+    {
+        return memcmp(PSTORAGE_FLASH_PTR(addr), src, n) == 0 ? NRF_SUCCESS : NRF_ERROR_INVALID_DATA;
+    }
+    return sd_flash_write((uint32_t *)(uintptr_t)addr, (const uint32_t *)src, n / sizeof(uint32_t));
+}
+
 /**
  * @brief Function for handling of system events from SoftDevice.
  *
@@ -689,6 +710,13 @@ void pstorage_sys_event_handler(uint32_t sys_evt)
                 flash_retry_cancel();
                 m_flash_retries = 0;
                 p_cmd = &m_cmd_slots[m_cmd_queue.rp];
+                if (p_cmd->op_code == PSTORAGE_STORE_OP_CODE && store_chunk(p_cmd, true) != NRF_SUCCESS)
+                {
+                    // Do not retry a partially programmed word, advance the
+                    // receipt, or issue the next queued erase.
+                    board_dfu_retry(DFU_UI_INTEGRITY);
+                    otafix_system_reset();
+                }
                 m_round_val++;
 
                 uint32_t const bytes_per_round = p_cmd->op_code == PSTORAGE_CLEAR_OP_CODE
@@ -798,30 +826,8 @@ static uint32_t cmd_process(void)
     switch (p_cmd->op_code)
     {
         case PSTORAGE_STORE_OP_CODE:
-        {
-            uint32_t  size;
-            uint32_t  offset;
-            uint8_t * p_data_addr = p_cmd->p_data_addr;
-
-            offset        = (m_round_val * SOC_MAX_WRITE_SIZE);
-            size          = p_cmd->size - offset;
-            p_data_addr  += offset;
-            storage_addr += (p_cmd->offset + offset);
-
-            if (size < SOC_MAX_WRITE_SIZE)
-            {
-                retval = sd_flash_write(((uint32_t *)storage_addr),
-                                        (uint32_t *)p_data_addr,
-                                        size / sizeof(uint32_t));
-            }
-            else
-            {
-                retval = sd_flash_write(((uint32_t *)storage_addr),
-                                        (uint32_t *)p_data_addr,
-                                        SOC_MAX_WRITE_SIZE / sizeof(uint32_t));
-            }
-        }
-        break;
+            retval = store_chunk(p_cmd, false);
+            break;
 
         case PSTORAGE_CLEAR_OP_CODE:
         {

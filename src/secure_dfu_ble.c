@@ -119,17 +119,23 @@ void secure_dfu_activity(void) {
   dfu_secure_activity();
 }
 
-bool secure_dfu_begin(const secure_dfu_image_t *image) {
-  // All prior commands and first-object receipt were RAM-only. Take over the
-  // bank callback now that the validated update is ready to write that object.
-  dfu_register_callback(flash_callback);
-  flash_done = false;
+secure_dfu_begin_t secure_dfu_begin(const secure_dfu_image_t *image) {
+  secure_dfu_begin_t result = SECURE_BEGIN_DENIED;
   dfu_secure_connection_policy(true);
-  flash_started = true;
-  uint32_t result = dfu_secure_start(image->size, image->sha256, image->bootloader);
-  bool     ok     = result == NRF_SUCCESS && flash_wait(false);
+  if (dfu_secure_start(image->size, image->sha256, image->bootloader) == NRF_SUCCESS) {
+    // Only an accepted erase may take over the Legacy callback. Completion
+    // runs when flash_wait pumps SOC events.
+    flash_started = true;
+    dfu_register_callback(flash_callback);
+    flash_done = false;
+    result     = flash_wait(false) ? SECURE_BEGIN_OK : SECURE_BEGIN_FAILED;
+  } else if (!flash_started) {
+    // Release a rejected RAM-only transfer for either protocol on reconnect.
+    // Earlier writes still require a replacement Secure command.
+    secure_dfu_init(&session);
+  }
   dfu_secure_connection_policy(false);
-  return ok;
+  return result;
 }
 
 bool secure_dfu_write(const uint32_t *data, uint32_t length) {

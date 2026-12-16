@@ -134,7 +134,7 @@ static void prepare_selected_bank(uint32_t image_size)
     else
     {
         flash_nrf5x_erase(mp_storage_handle_active->block_id, CODE_PAGE_SIZE);
-        pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
+        pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_CLEAR_OP_CODE, dfu_power_low() ? NRF_ERROR_FORBIDDEN : NRF_SUCCESS, NULL, 0);
     }
 }
 
@@ -241,8 +241,7 @@ uint32_t dfu_copy_staged_application(uint32_t size, uint16_t crc)
     }
     // The page-cache flush already skips identical pages, including those
     // completed before a reset, and feeds the watchdog between flash writes.
-    flash_nrf5x_write(active, staged, size, true);
-    flash_nrf5x_flush(true);
+    if (!flash_nrf5x_write(active, staged, size, true) || !flash_nrf5x_flush(true)) return NRF_ERROR_INTERNAL;
     return memcmp((const void *)active, staged, size) == 0 ? NRF_SUCCESS : NRF_ERROR_INTERNAL;
 }
 
@@ -459,7 +458,7 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
             }
             else
             {
-                serial_dfu_write(mp_storage_handle_active->block_id, m_data_received, p_data, data_length);
+                if (!serial_dfu_write(mp_storage_handle_active->block_id, m_data_received, p_data, data_length)) return NRF_ERROR_INTERNAL;
                 pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, (uint8_t *) p_data, data_length);
             }
 

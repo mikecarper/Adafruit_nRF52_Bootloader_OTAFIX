@@ -54,11 +54,13 @@ static uint16_t crc16_compute(const uint8_t *p, size_t n, const void *unused) {
   while (n--) crc = (uint16_t)((crc * 31u) ^ *p++);
   return crc;
 }
-static void flash_nrf5x_write(uintptr_t dst, const void *source, unsigned size, bool erase) {
+static bool dfu_power_low(void) { return false; }
+static bool flash_nrf5x_write(uintptr_t dst, const void *source, unsigned size, bool erase) {
   assert(erase);
   pending_size = size; pending_source = source; pending_destination = dst;
+  return true;
 }
-static void flash_nrf5x_flush(bool erase) {
+static bool flash_nrf5x_flush(bool erase) {
   assert(erase);
   for (unsigned off = 0; off < pending_size; off += CODE_PAGE_SIZE) {
     unsigned len = pending_size - off < CODE_PAGE_SIZE ? pending_size - off : CODE_PAGE_SIZE;
@@ -69,6 +71,7 @@ static void flash_nrf5x_flush(bool erase) {
     if (++writes == cut_at) longjmp(power_loss, 1);
     if (!faulty_write) memcpy(dest, src, len);
   }
+  return true;
 }
 static void nrfx_nvmc_word_write(uintptr_t addr, uint32_t value) {
   if (!faulty_commit) *(uint32_t *)addr &= value;

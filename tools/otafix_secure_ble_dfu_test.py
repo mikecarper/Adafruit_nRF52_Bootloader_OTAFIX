@@ -82,6 +82,10 @@ def package(path, expected, board='wiscore_rak3401', *, public_key=None):
     return image, dat
 
 
+class ExecuteNotPermitted(RuntimeError):
+    """A complete EXECUTE rejection, distinct from a missing or malformed receipt."""
+
+
 class Sender:
     def __init__(self, client):
         self.client = client
@@ -94,6 +98,8 @@ class Sender:
 
     async def response(self, opcode, timeout=30):
         response = await asyncio.wait_for(self.queue.get(), timeout=timeout)
+        if opcode == 4 and response == b'\x60\x04\x08':
+            raise ExecuteNotPermitted('EXECUTE not permitted')
         if len(response) < 3 or response[:3] != bytes((0x60, opcode, 1)):
             raise RuntimeError(f'unexpected response for {opcode:02x}: {response.hex()}')
         return response[3:]
@@ -111,6 +117,23 @@ class Sender:
     async def create(self, kind, size):
         await self.control(bytes((1, kind)) + struct.pack('<I', size))
         self.prn_count = 0
+
+    async def create_data(self, image, start, end, *, resume):
+        if resume:
+            # SELECT cannot distinguish a full unexecuted page, a lost EXECUTE
+            # receipt and an empty next object. Only the last normally rejects
+            # EXECUTE. Low power can also reject it, so preserve that RAM page.
+            try:
+                await self.execute()
+            except ExecuteNotPermitted:
+                info = await self.control(b'\xd2')
+                if len(info) != 12 or info[0] != 1 or info[2] & 4:  # DFU_LOW_POWER
+                    raise
+        await self.create(2, end - start)
+        if resume:
+            # CREATE rolls back any uncommitted bytes. Verify the durable
+            # boundary before transmitting any part of the next page.
+            await self.check(image, start)
 
     async def execute(self, *, final=False):
         if not final:
@@ -244,16 +267,18 @@ async def run(args):
                 raise RuntimeError(f'resume moved from {expected_resume} to {offset}')
             log('RESUME_VERIFIED' if expected_resume is not None else 'DATA_START', offset=offset, crc32=f'{crc:08X}')
             started = time.monotonic()
-            if offset and (offset % maximum == 0 or offset == len(image)):
+            resumed_from = offset
+            if offset and offset == len(image):
                 # A short final object also needs EXECUTE on resume, whether
                 # it was never executed or its previous receipt was lost.
-                await sender.execute(final=offset == len(image))
-                final_execute_confirmed = offset == len(image)
+                await sender.execute(final=True)
+                final_execute_confirmed = True
             while offset < len(image):
                 object_start = offset - offset % maximum
                 object_end = min(object_start + maximum, len(image))
                 if offset == object_start:
-                    await sender.create(2, object_end - object_start)
+                    await sender.create_data(image, object_start, object_end,
+                                             resume=offset > 0 and offset == resumed_from)
                 while offset < object_end:
                     end = min(offset + sender.packet_size, object_end)
                     if not did_disconnect and args.disconnect_at is not None and offset < args.disconnect_at <= end:

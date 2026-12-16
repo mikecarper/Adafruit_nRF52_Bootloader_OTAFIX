@@ -27,6 +27,7 @@
 #include "nrf_wdt.h"
 #include "watchdog.h"
 #include "flash_nrf5x.h"
+#include "dfu_power.h"
 #include "boards.h"
 #include "dfu_types.h"
 
@@ -51,6 +52,7 @@ void flash_nrf5x_erase (uint32_t dst, uint32_t len)
         uint32_t const addr = page_addr + i * CODE_PAGE_SIZE;
         PRINTF("Erase 0x%08lX\r\n", addr);
         otafix_watchdog_feed();
+        if (dfu_power_low()) return;
         nrfx_nvmc_page_erase(addr);
         otafix_watchdog_feed();
     }
@@ -60,42 +62,42 @@ void flash_nrf5x_invalidate_app_settings(void)
 {
     // Clear bank_0 and bank_0_crc before changing application or SoftDevice
     // flash. The completed UF2 update erases and rewrites the settings page.
-    nrfx_nvmc_word_write(BOOTLOADER_SETTINGS_ADDRESS, 0);
+    if (!dfu_power_low()) nrfx_nvmc_word_write(BOOTLOADER_SETTINGS_ADDRESS, 0);
 }
 
-void flash_nrf5x_flush (bool need_erase)
+// Compare directly with the still-owned source. No page-sized stack copy.
+// The caller owns the erase and must not commit a failed transfer.
+bool flash_nrf5x_write_erased(uint32_t dst, void const *src, uint32_t len)
 {
-    if ( _fl_addr == FLASH_CACHE_INVALID_ADDR )
-        return;
-
-    // skip the write if contents matches
-    if ( memcmp(_fl_buf, (void *) _fl_addr, CODE_PAGE_SIZE) != 0 )
+    uint8_t const *data = src;
+    while (len)
     {
-        // - nRF52832 dfu via uart can miss incoming byte when erasing because cpu is blocked for > 2ms.
-        // Since dfu_prepare_func_app_erase() already erase the page for us, we can skip it here.
-        // - nRF52840 dfu serial/uf2 are USB-based which are DMA and should have no problems.
-        //
-        // Note: MSC uf2 does not erase page in advance like dfu serial
-        if ( need_erase )
-        {
-            PRINTF("Erase and ");
-            otafix_watchdog_feed();
-            nrfx_nvmc_page_erase(_fl_addr);
-            otafix_watchdog_feed();
-        }
-
-        PRINTF("Write 0x%08lX\r\n", _fl_addr);
-        for (uint32_t offset = 0; offset < CODE_PAGE_SIZE; offset += 256)
-        {
-            nrfx_nvmc_words_write(_fl_addr + offset, _fl_buf + offset, 256 / sizeof(uint32_t));
-            otafix_watchdog_feed();
-        }
+        uint32_t n = len < 256u ? len : 256u;
+        if (dfu_power_low()) return false;
+        nrfx_nvmc_words_write(dst, data, n / sizeof(uint32_t));
+        otafix_watchdog_feed();
+        if (memcmp((const void *)(uintptr_t)dst, data, n)) return false;
+        data += n;
+        dst += n;
+        len -= n;
     }
-
-    _fl_addr = FLASH_CACHE_INVALID_ADDR;
+    return !dfu_power_low();
 }
 
-void flash_nrf5x_write (uint32_t dst, void const *src, uint32_t len, bool need_erase)
+bool flash_nrf5x_flush(bool need_erase)
+{
+    uint32_t addr = _fl_addr;
+    if (addr == FLASH_CACHE_INVALID_ADDR) return true;
+
+    // Never let a failed page be reused as the contents of physical flash.
+    flash_nrf5x_discard();
+    if (!memcmp(_fl_buf, (const void *)(uintptr_t)addr, CODE_PAGE_SIZE)) return true;
+
+    if (need_erase) flash_nrf5x_erase(addr, CODE_PAGE_SIZE);
+    return flash_nrf5x_write_erased(addr, _fl_buf, CODE_PAGE_SIZE);
+}
+
+bool flash_nrf5x_write (uint32_t dst, void const *src, uint32_t len, bool need_erase)
 {
     // While something to write...
     while (len > 0) {
@@ -106,7 +108,7 @@ void flash_nrf5x_write (uint32_t dst, void const *src, uint32_t len, bool need_e
         // If page changed, write modified contents
         if ( page_addr != _fl_addr )
         {
-            flash_nrf5x_flush(need_erase);
+            if (!flash_nrf5x_flush(need_erase)) return false;
 
             // Remember new page
             _fl_addr = page_addr;
@@ -132,15 +134,7 @@ void flash_nrf5x_write (uint32_t dst, void const *src, uint32_t len, bool need_e
         dst += max_bytes;
         src  = (void const *) ((uint8_t*)src + max_bytes);
     };
-}
-
-void flash_nrf5x_write_erased(uint32_t dst, void const *src, uint32_t len)
-{
-    // UF2 payloads are word-aligned and exactly 256 bytes. Program them as
-    // individual blocks after their page has been erased in a prior callback;
-    // keeping each NVMC write short bounds USB interrupt latency.
-    nrfx_nvmc_words_write(dst, src, len / sizeof(uint32_t));
-    otafix_watchdog_feed();
+    return true;
 }
 
 bool flash_nrf5x_matches(uint32_t dst, void const *src, uint32_t len)

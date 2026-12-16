@@ -27,6 +27,7 @@ class LegacyBleRecoveryTest(unittest.TestCase):
                         for name in ("dfu_start_packet_t;", "dfu_data_packet_t;", "dfu_update_packet_t;")]
         definitions += [transport[transport.index("#define ACCUMULATE_THRESHOLD"):transport.index("/**@brief Packet type enumeration")]]
         harness = harness.replace("/* DEFINITIONS */", "\n".join(definitions))
+        harness = harness.replace("/* ERROR NOTIFY */", function(transport, "static void dfu_error_notify("))
         functions = [function(bank, "uint32_t dfu_data_pkt_handle(")]
         functions += [function(transport, signature) for signature in
                       ("static bool aligned_data_process(", "static bool accum_flush(",
@@ -39,7 +40,7 @@ class LegacyBleRecoveryTest(unittest.TestCase):
             subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
                             "-Werror", "-I" + str(sdk), "-x", "c", "-", "-o", str(binary)],
                            input=harness, text=True, check=True)
-            for scenario in ("burst", "stall", "power", "widths"):
+            for scenario in ("burst", "stall", "power", "backlog", "receipts", "widths"):
                 with self.subTest(scenario=scenario):
                     subprocess.run([str(binary), scenario], timeout=5, check=True)
 
@@ -84,7 +85,7 @@ typedef struct { struct { struct { uint32_t len; uint8_t *p_data; } ble_dfu_pkt_
             harness += declaration(types, name)
         harness += r'''
 static bool m_is_advertising, m_ble_data_policy_active, m_service_change_pending;
-static bool m_service_attrs_initialized, m_accum_active, m_tear_down_in_progress;
+static bool m_service_attrs_initialized, m_accum_active, m_tear_down_in_progress, m_data_failed;
 static uint16_t m_conn_handle, m_accum_len;
 static uint32_t m_reported_image_size, m_num_of_firmware_bytes_rcvd;
 static uint8_t m_update_mode;
@@ -137,6 +138,7 @@ static __attribute__((unused)) void bootloader_dfu_restart(void) {
         harness += r'''
 static void reset_case(void) {
   m_conn_handle = 42; m_reported_image_size = 0; m_update_mode = 4;
+  m_data_failed = true; /* Only an accepted START can re-enable DATA. */
   m_tear_down_in_progress = false; m_is_advertising = false;
   m_ble_data_policy_active = m_service_change_pending = m_service_attrs_initialized = true;
   m_accum_len = 3; m_accum_active = true;
@@ -156,15 +158,15 @@ int main(void) {
   const unsigned malformed[] = {0, 4, 11, 13};
   for (unsigned i = 0; i != sizeof(malformed) / sizeof(malformed[0]); ++i) {
     reset_case(); start_packet(malformed[i], NRF_SUCCESS);
-    assert(starts == 0 && m_reported_image_size == 0 && responses == 1);
+    assert(starts == 0 && m_reported_image_size == 0 && responses == 1 && m_data_failed);
     disconnected(); assert(resets == 0 && advertising == 1);
   }
   reset_case(); start_packet(12, NRF_ERROR_INVALID_STATE);
-  assert(starts == 1 && m_reported_image_size == 0 && responses == 1);
+  assert(starts == 1 && m_reported_image_size == 0 && responses == 1 && m_data_failed);
   disconnected(); assert(resets == 0 && advertising == 1);
 
   reset_case(); start_packet(12, NRF_SUCCESS);
-  assert(starts == 1 && m_reported_image_size == 512 && responses == 0);
+  assert(starts == 1 && m_reported_image_size == 512 && responses == 0 && !m_data_failed);
   disconnected();
   assert(m_conn_handle == BLE_CONN_HANDLE_INVALID && mp_final_packet == NULL);
   assert(!m_accum_active && m_accum_len == 0);

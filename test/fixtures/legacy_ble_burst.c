@@ -54,9 +54,26 @@ static uint32_t store_data(uint8_t *ptr, uint32_t length, uint32_t offset) {
   writes[queued++].length = length;
   return NRF_SUCCESS;
 }
-static void dfu_error_notify(ble_dfu_t *service, uint32_t code) { (void)service; error = code; }
+static unsigned disconnects, responses;
+static bool backlog;
+static void disconnect_peer(void) { ++disconnects; }
+static void restore_ble_connection_policy(void) {}
+typedef unsigned ble_dfu_resp_val_t;
+enum { BLE_DFU_RECEIVE_APP_PROCEDURE = 3 };
+static unsigned nrf_err_code_translate(unsigned code, unsigned procedure) {
+  assert(procedure == BLE_DFU_RECEIVE_APP_PROCEDURE);
+  return code;
+}
+static uint32_t ble_dfu_response_send(ble_dfu_t *dfu, unsigned procedure, unsigned code) {
+  assert(dfu == &service && procedure == BLE_DFU_RECEIVE_APP_PROCEDURE);
+  ++responses;
+  error = code;
+  return backlog ? NRF_ERROR_NO_MEM : NRF_SUCCESS;
+}
+/* ERROR NOTIFY */
 static uint32_t ble_dfu_pkts_rcpt_notify(ble_dfu_t *service, uint32_t count) {
   (void)service;
+  if (backlog) return NRF_ERROR_NO_MEM;
   receipt = count;
   return NRF_SUCCESS;
 }
@@ -143,12 +160,30 @@ int main(int argc, char **argv) {
   stalled = !strcmp(argv[1], "stall");
   assert(hci_mem_pool_open() == NRF_SUCCESS);
   m_reported_image_size = m_image_size;
+  if (!strcmp(argv[1], "receipts")) {
+    backlog = true;
+    for (unsigned i = 0; i < 32; ++i) send_packet(i);
+    assert(disconnects == 1 && !receipt && !erases && !queued);
+    assert(m_data_received == 3888 && m_accum_len == 0);
+    return 0;
+  }
   for (unsigned i = 0; i < 16; ++i) send_packet(i);
   assert(!erases && !queued && receipt == 3888);
-  if (!strcmp(argv[1], "power")) {
+  if (!strcmp(argv[1], "power") || !strcmp(argv[1], "backlog")) {
+    backlog = !strcmp(argv[1], "backlog");
     warning = crossing = dispatch = true;
     proc_sd_task(NULL, 0);
     assert(low && !crossing && !erases && !queued && error == NRF_ERROR_FORBIDDEN);
+    // The remaining write commands are already in flight. No duplicate
+    // replies, new PRNs or writes, even if the radio queue later drains.
+    for (unsigned i = 17; i < 32; ++i) send_packet(i);
+    assert(disconnects == (unsigned)backlog && responses == 1);
+    low = backlog = false;
+    send_packet(32);
+    assert(responses == 1 && receipt == 3888 && !erases && !queued);
+    assert(m_data_received == 3888 && m_num_of_firmware_bytes_rcvd == 3888);
+    assert(!m_accum_len && !mp_final_packet && m_reported_image_size == m_image_size);
+    assert(m_rx_buffer_queue.free_window_count == HCI_RX_BUF_QUEUE_SIZE);
     return 0;
   }
   // 16 x 243 bytes produces 16 x 240 bytes plus a final 48-byte PRN flush.

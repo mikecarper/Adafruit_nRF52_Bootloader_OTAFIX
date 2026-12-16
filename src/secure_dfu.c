@@ -321,8 +321,11 @@ __attribute__((noinline)) static uint8_t execute(secure_dfu_t *s) {
                                                             secure_dfu_app_base(), s->image.size)) {
     return BAD_OBJECT;
   }
-  if ((s->committed == 0 && !secure_dfu_begin(&s->image)) ||
-      !secure_dfu_write(s->data, s->object_size)) {
+  secure_dfu_begin_t const start = s->committed ? SECURE_BEGIN_OK : secure_dfu_begin(&s->image);
+  if (start == SECURE_BEGIN_DENIED) {
+    return NOT_PERMITTED;
+  }
+  if (start != SECURE_BEGIN_OK || !secure_dfu_write(s->data, s->object_size)) {
     s->failed = true;
     return FAILED;
   }

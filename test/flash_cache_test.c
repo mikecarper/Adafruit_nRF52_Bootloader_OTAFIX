@@ -13,7 +13,10 @@
 static void otafix_watchdog_feed(void) {}
 
 static uint8_t flash_memory[3u * CODE_PAGE_SIZE];
-static unsigned writes, erases;
+#define NRF52840_XXAA
+static unsigned writes, erases, corrupt_at, warn_at;
+static bool low;
+bool dfu_power_low(void) { return low; }
 
 static const void *flash_pointer(const void *pointer, size_t len) {
   uintptr_t const address = (uintptr_t)pointer;
@@ -41,7 +44,10 @@ static void nrfx_nvmc_page_erase(uint32_t address) {
 static void nrfx_nvmc_words_write(uint32_t address, const void *data, uint32_t words) {
   assert(address + 4u * words <= sizeof(flash_memory));
   memcpy(flash_memory + address, data, 4u * words);
+  assert(words && words <= 64);
   writes++;
+  if (writes == corrupt_at) flash_memory[address + 4u * words - 1] ^= 1;
+  if (writes == warn_at) low = true;
 }
 
 static void nrfx_nvmc_word_write(uint32_t address, uint32_t value) {
@@ -88,6 +94,23 @@ int main(void) {
   assert(!flash_nrf5x_matches(CODE_PAGE_SIZE, data + 256u, 256u));
   assert(!flash_nrf5x_matches(UINT32_MAX - 8u, data, 16u));
   assert(flash_nrf5x_matches(0, data, 0));
-  puts("flash cache duplicate comparison: PASS");
+  // A partial or corrupt page must never match the discarded RAM cache.
+  writes = 0;
+  corrupt_at = 2;
+  assert(flash_nrf5x_write(CODE_PAGE_SIZE, data, sizeof(data), true));
+  assert(!flash_nrf5x_flush(true));
+  assert(erases == 1 && writes == 2);
+  assert(!flash_nrf5x_matches(CODE_PAGE_SIZE, data, sizeof(data)));
+  writes = 0;
+  assert(!flash_nrf5x_write_erased(2 * CODE_PAGE_SIZE, data, 260));
+  assert(writes == 2 && flash_memory[2 * CODE_PAGE_SIZE + 259] != data[259]);
+  warn_at = 1;
+  corrupt_at = writes = 0;
+  assert(!flash_nrf5x_write_erased(2 * CODE_PAGE_SIZE + 512, data, sizeof(data)));
+  assert(low && writes == 1);
+  flash_nrf5x_erase(0, 2 * CODE_PAGE_SIZE);
+  assert(!flash_nrf5x_write_erased(0, data, 4));
+  assert(writes == 1 && erases == 1);
+  puts("flash cache and write verification: PASS");
   return 0;
 }

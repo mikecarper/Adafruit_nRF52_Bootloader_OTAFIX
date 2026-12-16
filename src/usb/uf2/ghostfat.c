@@ -675,8 +675,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
 
         PRINTF("Write addr = 0x%08lX, block = %ld (%ld of %ld)\r\n", block->targetAddr, block->blockNo,
                state->numWritten, block->numBlocks);
-        flash_nrf5x_write_erased(block->targetAddr, block->data, block->payloadSize);
-        if (memcmp((const void*)(uintptr_t)block->targetAddr, block->data, block->payloadSize) != 0) {
+        if (!flash_nrf5x_write_erased(block->targetAddr, block->data, block->payloadSize)) {
           state->aborted = true;
           return -1;
         }
@@ -710,7 +709,10 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
 
         uint32_t const staging_addr =
           BOOTLOADER_ADDR_NEW_RECEIVED + (block->targetAddr - BOOTLOADER_ADDR_START);
-        flash_nrf5x_write(staging_addr, block->data, block->payloadSize, false);
+        if (!flash_nrf5x_write(staging_addr, block->data, block->payloadSize, false)) {
+          state->aborted = true;
+          return -1;
+        }
       } else if (block->targetAddr < USER_FLASH_START) {
         PRINTF("skip writing to MBR\r\n");
       } else {
@@ -744,7 +746,10 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
 
     if (update_bootloader) {
       // Bootloader UF2 is staged through the legacy 4 KiB page cache.
-      flash_nrf5x_flush(false);
+      if (!flash_nrf5x_flush(false)) {
+        state->aborted = true;
+        return -1;
+      }
       uint8_t const* staged_image = (uint8_t const*)(uintptr_t)BOOTLOADER_ADDR_NEW_RECEIVED;
       dfu_start_packet_t const start_packet = {
         .dfu_update_mode = DFU_UPDATE_BL,

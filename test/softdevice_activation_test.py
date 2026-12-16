@@ -27,6 +27,7 @@ harness = r"""
 
 #define MBR_SIZE 0x1000u
 #define CODE_PAGE_SIZE 4096u
+#define NRFX_CEIL_DIV(n, d) (((n) + (d) - 1u) / (d))
 #define SOFTDEVICE_REGION_START MBR_SIZE
 #define BOOTLOADER_REGION_START 0xf4000u
 #define DFU_BL_IMAGE_MAX_SIZE 0xa000u
@@ -48,7 +49,9 @@ enum { NRF_SUCCESS, NRF_ERROR_INVALID_DATA, NRF_ERROR_INTERNAL, SD_MBR_COMMAND_C
 static _Alignas(4) uint8_t flash[1024 * 1024], replacement[0x30000];
 static bootloader_settings_t settings;
 static unsigned original_base, copied, cut_page, erases;
-static bool cut_after_erase;
+static bool cut_after_erase, low_power, corrupt, warn;
+static unsigned writes;
+static bool dfu_power_low(void) { return low_power; }
 static jmp_buf reset;
 static inline bool is_sd_existed(void);
 
@@ -71,7 +74,11 @@ static void nrfx_nvmc_page_erase(uint32_t addr) {
   if (addr == cut_page && cut_after_erase) longjmp(reset, 1);
 }
 static void nrfx_nvmc_words_write(uint32_t addr, const void *data, unsigned words) {
+  assert(words && words <= 64);
   memcpy(flash + addr, data, words * 4);
+  writes++;
+  if (corrupt) flash[addr + words * 4 - 1] ^= 1;
+  if (warn) low_power = true;
   if (addr == cut_page) longjmp(reset, 1);
 }
 typedef struct {
@@ -102,9 +109,9 @@ def redirect_flash(source):
 
 harness += function(TYPES, "static inline bool is_sd_existed(") + "\n"
 harness += function((CRC / "crc16.c").read_text(), "uint16_t crc16_compute(") + "\n"
-harness += FLASH[FLASH.index("#define FLASH_CACHE_INVALID_ADDR"):FLASH.index("void flash_nrf5x_erase ")]
-harness += FLASH[FLASH.index("void flash_nrf5x_flush "):FLASH.index("void flash_nrf5x_write_erased")].replace(
-    "(void *) _fl_addr", "(flash + _fl_addr)").replace("(void *) page_addr", "(flash + page_addr)")
+harness += FLASH[FLASH.index("#define FLASH_CACHE_INVALID_ADDR"):FLASH.index("void flash_nrf5x_invalidate_app_settings")]
+harness += redirect_flash(FLASH[FLASH.index("bool flash_nrf5x_write_erased"):FLASH.index("bool flash_nrf5x_matches")]).replace(
+    "(void *) page_addr", "(flash + page_addr)")
 harness += redirect_flash(BOOT[BOOT.index("static bool bootloader_update_settings_valid("):
                                BOOT.index("uint32_t bootloader_dfu_sd_update_finalize(")])
 harness += r"""
@@ -131,7 +138,7 @@ static void stage(const char *old, const char *next, unsigned bl_size) {
       .bank_0_crc = crc16_compute(flash + original_base, size + bl_size, NULL)};
   bootloader_settings_seal(&settings);
   assert(bootloader_dfu_sd_in_progress());
-  copied = erases = cut_page = 0;
+  copied = erases = cut_page = writes = 0;
 }
 
 static void finish(void) {
@@ -218,6 +225,24 @@ static void legacy_combined(const char *s140) {
 int main(int argc, char **argv) {
   assert(argc == 3);
   legacy_combined(argv[1]);
+  // Stop on a failed chunk without passing an incomplete image to the MBR.
+  for (unsigned fault = 0; fault < 2; ++fault) {
+    stage(argv[1], argv[2], DFU_BL_IMAGE_MAX_SIZE);
+    flash[MBR_SIZE + 16] = replacement[16] ^ 1;
+    warn = fault == 0;
+    corrupt = !warn;
+    assert(bootloader_dfu_sd_update_continue() == NRF_ERROR_INTERNAL);
+    assert(!copied && writes == 1 && erases == 1);
+    low_power = warn = corrupt = false;
+    flash_nrf5x_discard();
+    finish();
+  }
+  stage(argv[1], argv[1], DFU_BL_IMAGE_MAX_SIZE);
+  low_power = true;
+  assert(bootloader_dfu_sd_update_continue() == NRF_ERROR_INTERNAL);
+  assert(!copied && !writes && !erases);
+  low_power = false;
+  finish();
   stage(argv[1], argv[2], DFU_BL_IMAGE_MAX_SIZE);
   finish();
   unsigned last = MBR_SIZE + ((settings.sd_image_size - 1) & ~(CODE_PAGE_SIZE - 1u));

@@ -158,7 +158,7 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
         flash_nrf5x_erase(DFU_BANK_0_REGION_START, CODE_PAGE_SIZE);
 
         // invoke complete callback
-        pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE, NRF_SUCCESS, NULL, 0);
+        pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE, dfu_power_low() ? NRF_ERROR_FORBIDDEN : NRF_SUCCESS, NULL, 0);
     }
 }
 
@@ -424,7 +424,7 @@ static uint32_t store_data(uint8_t *data, uint32_t length, uint32_t offset)
         return result;
     }
 
-    serial_dfu_write(DFU_BANK_0_REGION_START, offset, data, length);
+    if (!serial_dfu_write(DFU_BANK_0_REGION_START, offset, data, length)) return NRF_ERROR_INTERNAL;
     pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, data, length);
     return NRF_SUCCESS;
 }

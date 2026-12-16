@@ -79,24 +79,26 @@ void flash_nrf5x_erase(uint32_t dst, uint32_t len) {
 void flash_nrf5x_discard(void) {}
 bool dfu_serial_write_active(void) { return serial_active; }
 void flash_nrf5x_invalidate_app_settings(void) { invalidations++; }
-void flash_nrf5x_write_erased(uint32_t dst, const void *src, uint32_t len) {
+bool flash_nrf5x_write_erased(uint32_t dst, const void *src, uint32_t len) {
   assert(dst >= DFU_BANK_0_REGION_START && dst + len <= USER_FLASH_END);
   memcpy(flash_image + dst, src, len);
   if (fault_on_program) flash_image[dst + len - 1] ^= 1;
   programs++;
+  return memcmp(flash_image + dst, src, len) == 0;
 }
-void flash_nrf5x_write(uint32_t dst, const void *src, uint32_t len, bool need_erase) {
+bool flash_nrf5x_write(uint32_t dst, const void *src, uint32_t len, bool need_erase) {
   assert(!need_erase && dst >= BOOTLOADER_ADDR_NEW_RECEIVED &&
          dst + len <= BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE);
   memcpy(flash_image + dst, src, len);
   bootloader_writes++;
+  return true;
 }
 bool flash_nrf5x_matches(uint32_t dst, const void *src, uint32_t len) {
   assert(dst >= BOOTLOADER_ADDR_NEW_RECEIVED &&
          dst + len <= BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE);
   return memcmp(flash_image + dst, src, len) == 0;
 }
-void flash_nrf5x_flush(bool need_erase) { (void)need_erase; }
+bool flash_nrf5x_flush(bool need_erase) { (void)need_erase; return true; }
 bool bootloader_app_is_valid(void) { return app_valid; }
 uint32_t bootloader_app_write_limit(uint32_t base) { assert(base == DFU_BANK_0_REGION_START); return MOTA_NRF52_EXTRAFS_START; }
 bool bootloader_flash_is_erased(uint32_t start, uint32_t end) {

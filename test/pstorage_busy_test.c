@@ -6,6 +6,7 @@
 #include <setjmp.h>
 #include "system_reset.h"
 #include <stdlib.h>
+#include <string.h>
 
 #include "nrf_error.h"
 #include "nrf_soc.h"
@@ -48,13 +49,21 @@ static bool              expect_flash_reset;
 static jmp_buf           flash_reset;
 static bool              power_warning;
 static unsigned          retry_hints;
+static bool              corrupt_readback;
+static uint8_t           programmed[256];
+static uintptr_t         programmed_at;
+
+const void *pstorage_test_flash(uint32_t address) {
+  assert(programmed_at == address);
+  return programmed;
+}
 
 bool dfu_power_low(void) {
   return power_warning;
 }
 
 void board_dfu_retry(dfu_ui_state_t reason) {
-  assert(power_warning && reason == DFU_UI_FAILED);
+  assert((power_warning && reason == DFU_UI_FAILED) || (corrupt_readback && reason == DFU_UI_INTEGRITY));
   ++retry_hints;
 }
 
@@ -105,9 +114,14 @@ uint32_t sd_flash_write(uint32_t *dst, const uint32_t *src, uint32_t size) {
     write_values[write_calls]       = size > 0u ? src[0] : 0u;
     write_bytes[write_calls]        = size * sizeof(*src);
   }
-  (void)src;
-  (void)size;
   uint32_t result = next_result(write_results, write_result_count, write_calls);
+  if (result == NRF_SUCCESS) {
+    size_t bytes = size * sizeof(uint32_t);
+    assert(bytes && bytes <= sizeof(programmed));
+    programmed_at = (uintptr_t)dst;
+    memcpy(programmed, src, bytes);
+    if (corrupt_readback) programmed[bytes - 1] ^= 1;
+  }
   write_calls++;
   return result;
 }
@@ -647,6 +661,28 @@ static void legacy_first_page_test(void) {
   pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
   assert(callback_calls == 3 && callback_data[2] == data + 4320 && callback_sizes[2] == 160);
   assert(!pstorage_write_pending() && erase_calls == 1 && write_calls == 18);
+}
+
+static void corrupt_flash_test(void) {
+  uint32_t data[129] = {0};
+  // Report success even though the last byte of a full or partial write
+  // differs. Never advance the owner or dispatch the waiting page erase.
+  for (volatile unsigned fail = 0; fail < 3; ++fail) {
+    pstorage_handle_t handle = reset_and_register(0x26000u);
+    expect_flash_reset = true;
+    if (!setjmp(flash_reset)) {
+      corrupt_readback = fail == 0;
+      assert(!pstorage_store(&handle, (uint8_t *)data, sizeof(data), 0));
+      assert(!pstorage_clear(&handle, 4096));
+      for (unsigned i = 0; i <= fail; ++i) {
+        corrupt_readback = i + 1 >= fail;
+        pstorage_sys_event_handler(NRF_EVT_FLASH_OPERATION_SUCCESS);
+      }
+      assert(0);
+    }
+    assert(retry_hints == 1 && !callback_calls && !erase_calls && write_calls == fail + 1);
+    expect_flash_reset = corrupt_readback = false;
+  }
 }
 
 static void legacy_power_warning_test(void) {
@@ -1302,6 +1338,7 @@ static void missing_flash_event_test(uint32_t softdevice_result) {
 int main(void) {
   legacy_power_warning_test();
   power_warning_retry_test();
+  corrupt_flash_test();
   legacy_first_page_test();
   chunked_write_error_test();
   clear_round_size_test();

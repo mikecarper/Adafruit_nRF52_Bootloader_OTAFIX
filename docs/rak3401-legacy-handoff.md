@@ -69,7 +69,14 @@ limit applies to individual nRF52 SoftDevice writes. On Legacy Bluetooth
 the 4,080-byte prefix in this failure takes 16 such writes. Later packets
 already fit within 244 bytes. Secure Bluetooth buffers a 4 KiB object and
 submits up to 240 bytes at a time. The web flasher's 512-byte USB packets
-take a separate path.
+are split into two direct writes.
+
+Each completed flash write is compared with the original buffer before
+the next chunk is submitted. No second page buffer is needed. Host tests
+inject corruption in the first and second 256-byte chunks and a four-byte
+tail. None advances to the queued erase. Readback cannot prevent a
+SoftDevice assertion before completion. The write size limit remains in
+place for that reason.
 
 The host tests exercise 7,875 combinations of Legacy payload width
 (20 through 244 bytes), packet receipt interval and image size. They delay

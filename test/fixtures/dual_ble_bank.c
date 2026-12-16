@@ -111,15 +111,18 @@ static void otafix_system_reset(void) { abort(); }
 static void flash_nrf5x_erase(uint32_t addr, uint32_t len) {
     assert(!bluetooth && init_accepted && len > 0 && len <= CODE_PAGE_SIZE);
     assert(addr >= DFU_BANK_0_REGION_START && addr - DFU_BANK_0_REGION_START <= CODE_PAGE_SIZE);
+    if (low_power) return;
     memset(installed + (addr - DFU_BANK_0_REGION_START), 0xff, CODE_PAGE_SIZE);
     ++erases;
 }
-static void flash_nrf5x_write_erased(uint32_t a, const void *p, uint32_t n) {
+static bool flash_nrf5x_write_erased(uint32_t a, const void *p, uint32_t n) {
+    if (low_power) return false;
     assert(!bluetooth && erases && n + a - DFU_BANK_0_REGION_START <= sizeof(installed));
     uint8_t *dst = installed + (a - DFU_BANK_0_REGION_START);
     for (unsigned i = 0; i < n; ++i) assert(dst[i] == 0xff);
     memcpy(dst, p, n);
     ++stores;
+    return true;
 }
 
 #include "legacy_serial_write.h"
@@ -171,6 +174,18 @@ static void check_first_page(bool use_ble, bool invalid_vectors) {
         offset += n;
         memset(fragment, 0xa5, sizeof(fragment)); // sender immediately reuses accepted buffers
         assert(erases == 0 && stores == 0 && progress == 0 && installed[0] == 0x66);
+    }
+    if (!use_ble && !invalid_vectors) {
+        memcpy(fragment, bytes + offset, 4);
+        packet.params.data_packet.packet_length = 1;
+        assert(dfu_data_pkt_handle(&packet) == NRF_ERROR_INVALID_LENGTH);
+        assert(erases == 1 && stores == 2 && progress == CODE_PAGE_SIZE);
+        offset += 4;
+        low_power = true;
+        packet.params.data_packet.packet_length = (sizeof(image) - offset) / 4;
+        assert(dfu_data_pkt_handle(&packet) == NRF_ERROR_INTERNAL);
+        assert(erases == 1 && stores == 2 && progress == CODE_PAGE_SIZE);
+        low_power = false;
     }
     memcpy(fragment, bytes + offset, sizeof(image) - offset);
     packet.params.data_packet.packet_length = (sizeof(image) - offset) / 4;

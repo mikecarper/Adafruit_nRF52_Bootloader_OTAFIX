@@ -26,12 +26,12 @@ void secure_dfu_activity(void) {
 bool dfu_power_low(void) {
   return false;
 }
-bool secure_dfu_begin(const secure_dfu_image_t *image) {
+secure_dfu_begin_t secure_dfu_begin(const secure_dfu_image_t *image) {
   expected = *image;
   memset(flash, 0xFF, sizeof(flash));
   offset = 0;
   ++begins;
-  return true;
+  return SECURE_BEGIN_OK;
 }
 bool secure_dfu_write(const uint32_t *data, uint32_t n) {
   if (fail_write || n > sizeof(flash) - offset) {
