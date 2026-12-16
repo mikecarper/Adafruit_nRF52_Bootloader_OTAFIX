@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from ble_recovery_test import CORE, ROOT, function
+
 
 class UtilityTest(unittest.TestCase):
     def test_known_payloads_and_same_size_applications(self):
@@ -47,6 +49,107 @@ int main(void) {
             subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Werror",
                             "-I", str(Path(__file__).resolve().parents[1] / "src"),
                             "-x", "c", "-", "-o", str(exe)], input=source, text=True, check=True)
+            subprocess.run([str(exe)], check=True)
+
+    def test_image_report(self):
+        """Read actual v1 reports with the production app and staging checks."""
+        crc = ROOT / "lib/sdk/components/libraries/crc16"
+        boot = (CORE / "bootloader.c").read_text()
+        source = r'''
+#include <assert.h>
+#include <string.h>
+#include "bootloader_settings_guard.h"
+#include "dfu_utility.h"
+#define DFU_BANK_0_REGION_START 0x26000u
+#define MOTA_APP_BASE DFU_BANK_0_REGION_START
+#define SOFTDEVICE_REGION_START 0x1000u
+#define BOOTLOADER_REGION_START 0xf4000u
+#define DFU_APP_DATA_RESERVED 0xa000u
+#define DFU_BL_IMAGE_MAX_SIZE 0xa000u
+#define CODE_PAGE_SIZE 4096u
+#define DFU_MAGIC_RUN_UTILITY 1
+static struct { struct { unsigned RAM; } INFO; } ficr = {{256}};
+static struct { unsigned GPREGRET; } power;
+#define NRF_FICR (&ficr)
+#define NRF_POWER (&power)
+static _Alignas(4) uint8_t flash[BOOTLOADER_REGION_START];
+static bootloader_settings_t bank;
+static bool busy;
+static uint8_t dfu_boot_context[] = {0xc2, 0x40};
+static bool bootloader_dfu_control_idle(void) { return !busy; }
+static void bootloader_util_settings_get(bootloader_settings_t const **s) { *s = &bank; }
+'''
+        source += function((crc / "crc16.c").read_text(), "uint16_t crc16_compute(")
+        # Redirect the target's flash pointer casts into host memory.
+        source += function(boot, "bool bootloader_app_is_utility(").replace(
+            "(uint8_t const *)DFU_BANK_0_REGION_START", "flash + DFU_BANK_0_REGION_START")
+        source += function(boot, "bool bootloader_app_is_valid(").replace(
+            "(uint32_t*)app_addr", "(uint32_t*)(flash + app_addr)").replace(
+            "(uint32_t*)(app_addr + 4)", "(uint32_t*)(flash + app_addr + 4)").replace(
+            "(uint8_t*) app_addr", "flash + app_addr")
+        source += function(boot, "static bool bootloader_update_settings_valid(")
+        source += function(boot, "void bootloader_dfu_image_info(").replace(
+            "(uint8_t const *)(uintptr_t)base", "flash + base")
+        source += r'''
+static void check(unsigned flags, unsigned size, unsigned crc) {
+  uint8_t report[14];
+  memset(report, 0xcc, sizeof(report));
+  uint32_t expected[] = {1 | flags << 8 | (busy ? 0 : 0x40c20000u), size, crc};
+  bootloader_dfu_image_info(report + 1);
+  assert(!memcmp(report + 1, expected, 12));
+  assert(report[0] == 0xcc && report[13] == 0xcc);
+}
+int main(void) {
+  uint8_t *app = flash + DFU_BANK_0_REGION_START;
+  uint32_t vectors[] = {0x20010000, 0x26009, 0xbff0eb04};
+  memcpy(app, vectors, sizeof(vectors));
+  memset(&bank, 0xff, sizeof(bank));
+  check(1, 0, 0); // Debugger-loaded app with no recorded length.
+  bank = (bootloader_settings_t){.bank_0=BANK_VALID_APP, .bank_0_size=sizeof(vectors),
+      .bank_0_crc=crc16_compute(app, sizeof(vectors), NULL)};
+  bootloader_settings_seal(&bank);
+  check(9, 12, 0xaa603e81);
+  busy = true;
+  check(0, 0, 0);
+  busy = false;
+  app[11] ^= 1;
+  check(8, 12, 0xdd670e17); // Report actual bytes even on a CRC mismatch.
+  app[11] ^= 1;
+  bank.record_crc ^= 1;
+  check(0, 0, 0);
+
+  // Synthetic utility with valid vectors and a matching erase fingerprint.
+  uint32_t suffix = 0xa73b65b8;
+  memcpy(app + 59740, &suffix, 4);
+  bank.bank_0_size = 59744;
+  bank.bank_0_crc = crc16_compute(app, bank.bank_0_size, NULL);
+  bootloader_settings_seal(&bank);
+  check(10, 59744, 0x835a3c32);
+  bank.bank_0_size = UINT32_MAX;
+  bootloader_settings_seal(&bank);
+  check(0, 0, 0);
+  bank.bank_0_size = MOTA_NRF52_EXTRAFS_START - DFU_BANK_0_REGION_START + 4;
+  bootloader_settings_seal(&bank);
+  check(0, 0, 0);
+
+  // The live SoftDevice can have moved. Use only the recorded staging area.
+  bank = (bootloader_settings_t){.bank_0=BANK_VALID_SD, .bank_1=BANK_INVALID_APP,
+      .sd_image_start=0x27000, .sd_image_size=8, .bl_image_size=4, .bank_0_size=12};
+  memcpy(flash + bank.sd_image_start, "123456789ABC", 12);
+  bootloader_settings_seal(&bank);
+  check(12, 12, 0x2b17826e);
+  bank.sd_image_start = UINT32_MAX;
+  bootloader_settings_seal(&bank);
+  check(4, 0, 0);
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            exe = Path(temp) / ("diag.exe" if os.name == "nt" else "diag")
+            subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Werror",
+                            "-DNRF52840_XXAA", "-include", "ota_layout.h",
+                            "-I", str(ROOT / "src"), "-I", str(CORE), "-I", str(crc),
+                            str(ROOT / "src/bootloader_settings_guard.c"), "-x", "c", "-", "-o", str(exe)],
+                           input=source, text=True, check=True)
             subprocess.run([str(exe)], check=True)
 
 

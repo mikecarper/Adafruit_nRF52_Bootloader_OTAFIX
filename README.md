@@ -714,6 +714,31 @@ to see the result. In either workflow, **Details** shows the installed profile,
 storage configuration, SoftDevice, last update and any available error or byte
 counts. Received bytes may still be in RAM. Reading the report preserves the transfer.
 
+The 2.4.17 development build adds an idle image check over USB and Secure BLE.
+It reports whether the application passes the loader's checks, identifies known
+erase utilities and pending SoftDevice updates, and includes the recorded size
+and computed CRC32 when the image bounds are known. Reset flags can accumulate
+until the application clears them. Startup fault counts cover consecutive
+watchdog or lockup resets after application handoff. A valid checksum alone
+cannot establish that MeshCore started.
+
+The read-only USB request `2e 0d 00 c5` returns `52 cd 00 e1` followed by
+the same 12 bytes as the Secure BLE `d6` response after `60 d6 01`.
+Send these only to a newer idle loader. No addresses or lengths are accepted.
+
+| Offset | Contents, little endian |
+| --- | --- |
+| 0 | Schema 1 |
+| 1 | Bits 0–3 indicate valid application, erase utility, pending SoftDevice, size and CRC available |
+| 2 | Bit 7 indicates boot context available. Bits 0–4 record reset pin, watchdog, software, lockup and wake from off. Bits 5–6 count startup faults |
+| 3 | Bits 0–7 record double reset, DFU button, Bluetooth request, serial request, USB drive request, copy recovery, application unavailable and single tap |
+| 4–7 | Image size in bytes |
+| 8–11 | IEEE CRC32 of the image in flash |
+
+For older versions, [check CURRENT.UF2](https://mikecarper.github.io/meshfirmware/#check-uf2)
+from the USB drive before starting an unknown image. After factory erase, install
+the matching application with **Update**. Starting the eraser can erase settings again.
+
 On an idle radio, select **Start current firmware** to leave DFU.
 Under **Saved firmware & details**, a slot button requests a verified copy. Keep the radio
 powered until the application returns. The acknowledgement confirms receipt

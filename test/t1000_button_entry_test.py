@@ -42,6 +42,7 @@ static uint8_t superblocks[256];
 #include BOARD_HEADER
 #include "dfu_recovery.h"
 bool dfu_boot_loop;
+uint8_t dfu_boot_context[2];
 static bool bootloader_dfu_app_update_complete(void) { return false; }
 void board_dfu_status(dfu_ui_state_t state) { (void)state; }
 #include "dfu_entry.h"
@@ -187,12 +188,12 @@ int main(int argc, char **argv) {
   uint8_t const requested_entry = (uint8_t)power.GPREGRET;
   check_dfu_mode();
   if (atoi(argv[14])) serial_dfu_retry(requested_entry);
-  printf("{\"elapsed_ms\":%u,\"usb_calls\":%u,\"ble_calls\":%u,"
+  printf("{\"entry\":%u,\"elapsed_ms\":%u,\"usb_calls\":%u,\"ble_calls\":%u,"
          "\"dfu_calls\":%u,\"ota\":%u,\"timeout_ms\":%u,\"cancel\":%u,"
          "\"gpio_reads\":%u,\"pull\":%u,\"button\":%u,"
          "\"primary_reads\":%u,\"secondary_reads\":%u,"
          "\"recovery_magic\":%u,\"insert_watch\":%u,\"wait_for_phone\":%u}\n",
-         now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
+         dfu_boot_context[1], now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
          last_cancel, gpio_reads, BUTTON_PULL, BUTTON_DFU,
          primary_reads, secondary_reads, power.GPREGRET, insert_watch, wait_for_phone);
   return 0;
@@ -233,6 +234,16 @@ int main(int argc, char **argv) {
                                           str(int(restart)), str(int(vbus)), str(fail_start), str(faults),
                                           str(int(utility))])
         return json.loads(output)
+
+    def test_diagnostic_entry_flags_describe_the_selected_mode(self):
+        for board in ("t1000_e", *self.rak3401_boards):
+            with self.subTest(board=board):
+                entry = lambda **kw: self.run_entry(board=board, **kw)["entry"]
+                self.assertEqual(entry(double_reset=True), 1)
+                self.assertEqual(entry(magic=0xa8), 4)
+                self.assertEqual(entry(valid_app=False), 64)
+                self.assertEqual(entry(failed_copy=True), 32 | 64)
+                self.assertEqual(entry(double_reset=True, valid_app=False), 1 | 64)
 
     def test_erase_utility_only_runs_on_the_first_update_reset(self):
         for board in ("t1000_e", "pca10056", *self.rak3401_boards):

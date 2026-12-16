@@ -375,15 +375,18 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
           out[6] = MOTA_NRF52_BL_SIZE >> 8;
 #endif
         lengths[slot] = sizeof(status);
-      } else if (control && w->data[0] >= 0xd1 && w->data[0] <= 0xd5) {
+      } else if (control && w->data[0] >= 0xd1 && w->data[0] <= 0xd6) {
         out[0] = 0x60;
         out[1] = w->data[0];
         out[2] = 3; // invalid parameters
         lengths[slot] = 3;
-        if (out[1] != 0xd3 && out[1] != 0xd5 && w->len == 1) {
+        if (out[1] == 0xd6 && w->len == 1 && owner != DFU_UNCLAIMED) {
+          out[2] = 8; // No flash scan while a receiver owns the session.
+        } else if (out[1] != 0xd3 && out[1] != 0xd5 && w->len == 1) {
           out[2] = 1;
           if (out[1] == 0xd1) dfu_diagnostic_payload(out + 3);
           else if (out[1] == 0xd2) bootloader_dfu_info(out + 3);
+          else if (out[1] == 0xd6) bootloader_dfu_image_info(out + 3);
           else {
             bootloader_dfu_profile(out + 3);
             out[14] |= can_cancel();

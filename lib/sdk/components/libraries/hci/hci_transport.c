@@ -579,6 +579,14 @@ void slip_event_handle(hci_slip_evt_t event)
                         bootloader_dfu_profile(profile + 4);
                         UNUSED_VARIABLE(hci_slip_write(profile, sizeof(profile)));
                     }
+                    else if (event.packet_length == PKT_HDR_SIZE &&
+                             memcmp(event.packet, SERIAL_DFU_IMAGE_QUERY, PKT_HDR_SIZE) == 0 &&
+                             hci_slip_ready() && bootloader_dfu_capability_reply() != NULL)
+                    {
+                        static uint8_t image[16] = {0x52, 0xcd, 0, 0xe1};
+                        bootloader_dfu_image_info(image + 4);
+                        UNUSED_VARIABLE(hci_slip_write(image, sizeof(image)));
+                    }
                     // RX packet dropped: reset memory buffer to slip in order to avoid RX buffer
                     // overflow.
                     // If existing mem pool produced RX buffer exists reuse that one. If existing

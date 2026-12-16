@@ -116,6 +116,28 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(self.lib.test_ble_target(), 3)
         self.assertEqual(self.lib.test_ble_begins(), 0)
 
+    def test_image_info_only_scans_while_idle_and_does_not_claim_transport(self):
+        self.control(b'\xd6\x00', 3)
+        self.assertEqual(self.control(b'\xd6'), struct.pack('<BBBBII', 1, 9, 0, 0, 448, 0xdb030201))
+        self.assertFalse(self.lib.secure_dfu_ble_link_used())
+        self.assertEqual(self.lib.test_ble_activity(), 0)
+        self.assertTrue(self.lib.secure_dfu_ble_claim_legacy())
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.begin()
+        self.create(2, 4096)
+        self.write(4, self.image[:80])
+        before = self.select(2)
+        activity = self.lib.test_ble_activity()
+        self.assertEqual(self.control(b'\xd6', 8), b'')
+        self.lib.test_ble_connection(False)
+        self.connect()
+        self.assertEqual(self.control(b'\xd6', 8), b'')
+        self.assertEqual(self.select(2), before)
+        self.assertEqual(self.lib.test_ble_activity(), activity)
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+        self.assertEqual(self.lib.test_ble_writes(), 0)
+
     def test_lost_boot_receipt_and_partial_upload_do_not_boot(self):
         self.control(b'\xd3\x01\x00\xa5', deliver=False)
         self.lib.test_ble_connection(False)

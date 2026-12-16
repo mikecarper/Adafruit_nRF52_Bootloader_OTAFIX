@@ -15,6 +15,7 @@
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + TEST_BLE_FLASH_BYTES; }
 #define DUAL_BLE_DFU 1
 #include "../src/secure_dfu_ble.c"
+#include <assert.h>
 volatile dfu_result_t dfu_result;
 static bool cancel_permitted;
 void test_ble_cancel_permitted(bool value) { cancel_permitted = value; }
@@ -23,6 +24,10 @@ void bootloader_dfu_profile(uint8_t *out) {
   memset(out, 0, 12);
   out[0] = 1;
   out[8] = (dfu_result_read(&dfu_result) >> 8) & 15;
+}
+void bootloader_dfu_image_info(uint8_t *out) {
+  assert(owner == DFU_UNCLAIMED && !flash_started && !secure_dfu_ble_has_session());
+  memcpy(out, (uint8_t[]){1, 9, 0, 0, 0xc0, 1, 0, 0, 1, 2, 3, 0xdb}, 12);
 }
 static unsigned target_started;
 unsigned test_ble_target(void) { return target_started; }
@@ -45,7 +50,6 @@ void test_ble_status(uint8_t error, bool room) {
   dfu_previous = dfu_current;
 }
 #include "sha256.h"
-#include <assert.h>
 #include <setjmp.h>
 #include <stdlib.h>
 

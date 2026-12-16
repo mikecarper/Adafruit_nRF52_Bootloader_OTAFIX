@@ -8,6 +8,11 @@ dfu_diagnostic_t dfu_previous = {.transport = DFU_DIAG_SECURE, .received = 0xc0d
 dfu_ui_state_t board_dfu_last_error(void) { return DFU_UI_LINK_LOST; }
 void bootloader_dfu_profile(uint8_t *out) { out[0] = 1; out[4] = 0xdb; }
 void bootloader_dfu_info(uint8_t *out) { out[0] = 1; out[1] = DFU_SERIAL; }
+static unsigned image_reads;
+void bootloader_dfu_image_info(uint8_t *out) {
+  ++image_reads;
+  memcpy(out, (uint8_t[]){1, 9, 0, 0, 0xc0, 1, 0, 0, 1, 2, 3, 0xdb}, 12);
+}
 #include <string.h>
 
 static uint8_t input[64], output[64];
@@ -115,6 +120,14 @@ int main(void) {
   assert(output_size == 19 && output[1] == 0x51 && output[2] == 0xcd && output[4] == 0xe2);
   assert(output[5] == 1 && output[9] == 0xdb && output[10] == 0xdd && !controls && !delivered);
   output_size = 0;
+  const uint8_t image[] = {0x2e, 13, 0, 0xc5, 0};
+  const uint8_t image_reply[] = {0xc0, 0x52, 0xcd, 0, 0xe1, 1, 9, 0, 0, 0xdb, 0xdc, 1, 0, 0, 1, 2, 3, 0xdb, 0xdd, 0xc0};
+  feed(image, 4);
+  assert(output_size == sizeof(image_reply) && memcmp(output, image_reply, sizeof(image_reply)) == 0);
+  output_size = 0;
+  feed(image, 3);
+  feed(image, 5);
+  feed((const uint8_t[]){0x2e, 13, 0, 0xc4}, 4);
   feed(query, 3);
   feed(query, 5);
   for (unsigned i = 0; i < 4; ++i) {
@@ -125,6 +138,8 @@ int main(void) {
   // A different selector with a valid checksum must not reply with boot controls.
   feed((const uint8_t[]){0x2a, 13, 0, 0xc9}, 4);
   uf2_active = true;
+  feed(image, 4);
+  assert(image_reads == 1);
   feed(info, 4);
   feed(query, 4);
   uf2_active = false;
@@ -214,6 +229,8 @@ int main(void) {
   output_size = 0;
   vendor(3, false);
   assert(delivered == 11 && output_size == 0);
+  feed(image, 4);
+  assert(image_reads == 1 && output_size == 0);
   assert(hci_slip_write(host_ack, sizeof(host_ack)) == NRF_ERROR_NO_MEM);
   assert(hci_transport_close() == NRF_SUCCESS);
   return 0;

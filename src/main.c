@@ -281,6 +281,7 @@ static void serial_dfu_retry(uint8_t requested_entry) {
 //
 //--------------------------------------------------------------------+
 bool dfu_boot_loop;
+uint8_t dfu_boot_context[2];
 volatile dfu_result_t dfu_result __attribute__((section(".noinit")));
 
 int main(void) {
@@ -304,6 +305,9 @@ int main(void) {
   uint32_t const app_attempt = dfu_take_handoff(DFU_HANDOFF);
   unsigned const failures = dfu_app_failures(app_attempt, !requested_entry && (reason & faults) && !(reason & ~faults));
   dfu_boot_loop = failures >= 3;
+  // RESETREAS may contain multiple latched bits. Report the low four,
+  // wake from System OFF, and counted handoff faults without clearing them.
+  dfu_boot_context[0] = 0x80u | (reason & 15u) | ((reason >> 12) & 16u) | (failures << 5);
 #ifdef NRF52840_XXAA
   // A reset alone does not prove COPY_BL finished. Compare before staging
   // can be reused. Only the fixed, known source regions may be read.
@@ -638,6 +642,13 @@ static void check_dfu_mode(void) {
 #else
   bool const rollback_first = false;
 #endif
+  // Capture observed entry conditions before the automatic transport and
+  // recovery policies change dfu_start. No additional button sampling.
+  dfu_boot_context[1] = (double_reset ? 1 : 0) |
+                        (dfu_start && !double_reset && !explicit_ble && !serial_only_dfu && !uf2_dfu ? 2 : 0) |
+                        (explicit_ble ? 4 : 0) | (serial_only_dfu ? 8 : 0) | (uf2_dfu ? 16 : 0) |
+                        (copy_needs_recovery ? 32 : 0) | (!valid_app ? 64 : 0) |
+                        (!just_start_app && app_single_tap ? 128 : 0);
   // An already armed trial rollback always gets first chance to recover.
   if (!rollback_first && dfu_boot_loop) dfu_start = true;
   if (!rollback_first && !just_start_app && app_single_tap) {

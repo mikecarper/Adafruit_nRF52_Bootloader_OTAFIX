@@ -1139,6 +1139,44 @@ uint32_t bootloader_dfu_sd_update_finalize(void)
 }
 
 
+void bootloader_dfu_image_info(uint8_t *out) {
+  memset(out, 0, 12);
+  out[0] = 1;
+  if (!bootloader_dfu_control_idle()) return;
+  memcpy(out + 2, dfu_boot_context, 2);
+
+  bootloader_settings_t const *settings;
+  bootloader_util_settings_get(&settings);
+  uint32_t const size = settings->bank_0_size;
+  uint32_t base;
+  if (settings->bank_0 == BANK_VALID_SD) {
+    // During migration the live SoftDevice may already describe a different base.
+    out[1] = 4;
+    if (!bootloader_update_settings_valid(settings)) return;
+    base = settings->sd_image_start;
+  } else {
+    out[1] = bootloader_app_is_valid();
+    if (settings->bank_0 != BANK_VALID_APP || !bootloader_settings_integrity_valid(settings)) return;
+#ifdef DUALBANK_FW
+    if (app_copy_pending(settings)) return;
+#endif
+    base = DFU_BANK_0_REGION_START;
+  }
+
+  // Never fingerprint data storage using an unknown or torn image length.
+  uint32_t const end = BOOTLOADER_REGION_START - DFU_APP_DATA_RESERVED;
+  if (!size || base >= end || size > end - base) return;
+#if defined(NRF52840_XXAA)
+  if (out[1] != 1 && base + size > MOTA_NRF52_EXTRAFS_START) return;
+#endif
+  if (settings->bank_0 == BANK_VALID_APP && bootloader_app_is_utility()) out[1] |= 2;
+  uint32_t const crc = otafix_crc32_update(0, (uint8_t const *)(uintptr_t)base, size);
+  out[1] |= 8;
+  memcpy(out + 4, &size, 4);
+  memcpy(out + 8, &crc, 4);
+}
+
+
 void bootloader_settings_get(bootloader_settings_t * const p_settings)
 {
   bootloader_settings_t const * p_bootloader_settings;
