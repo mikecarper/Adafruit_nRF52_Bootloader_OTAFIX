@@ -105,7 +105,11 @@ static uint32_t nrf_gpio_pin_read(uint32_t pin) {
 #endif
 static void delay_ms(uint32_t milliseconds) { now_ms += milliseconds; }
 #define NRFX_DELAY_MS(x) delay_ms(x)
-static bool bootloader_app_is_valid(void) { return application_valid; }
+static bool utility;
+static bool bootloader_app_is_utility(void) { return utility; }
+static bool bootloader_app_is_valid(void) {
+  return application_valid && (!utility || power.GPREGRET == DFU_MAGIC_RUN_UTILITY);
+}
 static unsigned fail_start;
 static bool is_sd_existed(void) { return fail_start != 1; }
 static void otafix_system_reset(void) {
@@ -152,7 +156,8 @@ int main(int argc, char **argv) {
   // Only for the report below. The real RAK3401 entry path has no GPIO button.
   const unsigned BUTTON_DFU = 0, BUTTON_PULL = 0;
 #endif
-  if (argc != 18) return 2;
+  if (argc != 19) return 2;
+  utility = atoi(argv[18]);
   unsigned faults = atoi(argv[17]);
   uint32_t cookie = 0;
   for (unsigned n = 0; n <= faults; ++n) {
@@ -218,15 +223,26 @@ int main(int argc, char **argv) {
                   single_tap=False, double_reset=False, second_held=False,
                   board="t1000_e", repress=False, valid_app=True, rollback=False,
                   pin_reset=False, locked=False, failed_copy=False, restart=False, vbus=True,
-                  fail_start=0, faults=0):
+                  fail_start=0, faults=0, utility=False):
         output = subprocess.check_output([str(self.binaries[board]), str(held_ms), str(magic),
                                           str(int(host)), str(int(release)),
                                           str(int(single_tap)), str(int(double_reset)),
                                           str(int(second_held)), str(int(repress)),
                                           str(int(valid_app)), str(int(rollback)),
                                           str(int(pin_reset)), str(int(locked)), str(int(failed_copy)),
-                                          str(int(restart)), str(int(vbus)), str(fail_start), str(faults)])
+                                          str(int(restart)), str(int(vbus)), str(fail_start), str(faults),
+                                          str(int(utility))])
         return json.loads(output)
+
+    def test_erase_utility_only_runs_on_the_first_update_reset(self):
+        for board in ("t1000_e", "pca10056", *self.rak3401_boards):
+            with self.subTest(board=board):
+                run = lambda **kw: self.run_entry(board=board, utility=True, **kw)["dfu_calls"]
+                self.assertEqual(run(magic=0x6f), 0)
+                self.assertGreater(run(magic=0x6f, failed_copy=True), 0)
+                self.assertGreater(run(magic=0x6f, valid_app=False), 0)
+                self.assertGreater(run(), 0)
+                self.assertGreater(run(host=False), 0)
 
     def test_failed_copy_enters_recovery_even_with_valid_old_vectors_or_skip_hint(self):
         for board in ("t1000_e", "pca10056", "meshtracker_x1", "rak_recovery"):

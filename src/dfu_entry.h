@@ -8,6 +8,8 @@
 // longer covers the bootloader settings page.
 #define DFU_MAGIC_OTA_APPJUM 0xB1u
 #define DFU_MAGIC_OTA_RESET  0xA8u
+// One launch after an approved utility transfer. Consumed before app entry.
+#define DFU_MAGIC_RUN_UTILITY 0x6Fu
 // Internal transport handoff after USB is plugged into BLE recovery.
 #define DFU_MAGIC_OTA_USB    0xAAu
 // A Legacy link dropped and needs a clean stack. Let the phone return before USB.

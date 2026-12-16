@@ -40,6 +40,7 @@
 #include "dfu_timeout.h"
 #include "usb/dfu_write_owner.h"
 #include "dfu_entry.h"
+#include "dfu_utility.h"
 #include "dfu_recovery.h"
 #include "dfu_power.h"
 #include "ota_delta.h"
@@ -547,12 +548,19 @@ bool bootloader_app_is_valid(void)
                                 NULL);
     }
 
-    return (image_crc == p_bootloader_settings->bank_0_crc);
+    return image_crc == p_bootloader_settings->bank_0_crc &&
+           (NRF_POWER->GPREGRET == DFU_MAGIC_RUN_UTILITY || !bootloader_app_is_utility());
   }
 
   // Debugger-flashed apps can boot with a genuinely blank settings record.
   // Erased markers alone also occur midway through a geometry-first commit.
   return bootloader_settings_is_erased(p_bootloader_settings);
+}
+
+bool bootloader_app_is_utility(void) {
+  bootloader_settings_t const *settings;
+  bootloader_util_settings_get(&settings);
+  return dfu_is_utility((uint8_t const *)DFU_BANK_0_REGION_START, settings->bank_0_size);
 }
 
 

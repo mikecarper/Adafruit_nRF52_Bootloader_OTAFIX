@@ -426,6 +426,7 @@ int main(void) {
 #if defined(MOTA_HAS_RESTORE_RECORD)
     if (!ota_rollback_cancel()) entry = DFU_MAGIC_OTA_RESET;
 #endif
+    if (!entry && bootloader_app_is_utility()) entry = DFU_MAGIC_RUN_UTILITY;
     reboot_after_dfu(entry);
   }
 
@@ -470,6 +471,7 @@ int main(void) {
     NRF_POWER->EVENTS_POFWARN = 0;
 #endif
     dfu_arm_handoff(DFU_HANDOFF, dfu_boot_loop ? 0 : failures);
+    if (requested_entry == DFU_MAGIC_RUN_UTILITY) NRF_POWER->GPREGRET = 0;
     bootloader_app_start();
   }
 
@@ -493,6 +495,11 @@ int main(void) {
 static void check_dfu_mode(void) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
   bool const valid_app = !copy_needs_recovery && bootloader_app_is_valid();
+  if (gpregret == DFU_MAGIC_RUN_UTILITY) {
+    if (valid_app && bootloader_app_is_utility()) return;
+    NRF_POWER->GPREGRET = 0;
+    gpregret = 0;
+  }
   if (dfu_ble_start_interrupted(gpregret)) {
     // A stack fault, startup error or watchdog reset occurred before advertising.
     // Consume the hint before looking for an already approved app restore.
