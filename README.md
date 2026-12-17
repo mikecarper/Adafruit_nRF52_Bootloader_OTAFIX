@@ -1,8 +1,9 @@
 # Adafruit nRF52 Bootloader with Enhanced OTA DFU
 
-## OTAFIX 2.4.18
+## OTAFIX 2.4.18 (unpublished)
 
-[Download the standard bootloader](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.18)
+The [2.4.18 source tag](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/tree/v0.11.0-OTAFIX2.4.18) is available; its GitHub release remains a draft.
+Download the [published 2.4.17 bootloader](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17)
 or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
 See the [2.4.18 installer storage notes](docs/release-2.4.18.md) and the
 [2.4.17 compatibility notes](docs/release-2.4.17.md). See [RAK3401 recovery](docs/rak3401-legacy-handoff.md) for failed upgrades.
