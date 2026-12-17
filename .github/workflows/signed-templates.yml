@@ -1,0 +1,173 @@
+name: Signed-only templates
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OTAFIX_SOURCE_TAG: v0.11.0-OTAFIX2.4.18
+  OTAFIX_BOOT_VERSION: 0x020412FF
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  inventory:
+    runs-on: ubuntu-26.04
+    outputs:
+      boards: ${{ steps.boards.outputs.boards }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Require the exact clean 2.4.18 source tag
+        run: |
+          test "$GITHUB_REF_TYPE" = tag
+          test "$GITHUB_REF_NAME" = "$OTAFIX_SOURCE_TAG"
+          test "$(git describe --dirty --always --tags)" = "$OTAFIX_SOURCE_TAG"
+          test -z "$(git status --porcelain)"
+          test "$(python3 tools/derive_otafix_version.py "$OTAFIX_SOURCE_TAG" --signed-only --hex)" = "$OTAFIX_BOOT_VERSION"
+
+      - name: Select the qualified nRF52840 profiles
+        id: boards
+        run: |
+          boards=$(python3 - <<'PY'
+          import json
+          import sys
+          sys.path.insert(0, "tools")
+          from build_bootloader_mota_release import QUALIFIED_BOARDS
+          if len(QUALIFIED_BOARDS) != 23:
+              raise SystemExit(f"expected 23 qualified profiles, found {len(QUALIFIED_BOARDS)}")
+          print(json.dumps(QUALIFIED_BOARDS))
+          PY
+          )
+          echo "boards=$boards" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: inventory
+    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        board: ${{ fromJSON(needs.inventory.outputs.boards) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: true
+
+      - name: Select board-qualified ARM GCC
+        id: compiler
+        run: |
+          release=$(python3 tools/compiler_policy.py --board '${{ matrix.board }}')
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - name: Install ARM GCC
+        uses: carlosperate/arm-none-eabi-gcc-action@0edbb000a5a98e2292b051b463bff6f512547118 # v1.14.0
+        with:
+          release: ${{ steps.compiler.outputs.release }}
+
+      - name: Set reproducible build timestamp
+        run: echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+
+      - name: Install build and emulator tools
+        run: |
+          cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr
+          pip3 install adafruit-nrfutil cryptography uritemplate requests intelhex setuptools unicorn==2.1.4 -r tools/requirements-packed.txt
+
+      - name: Build and verify the signed-only template
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          test "$(git describe --dirty --always --tags)" = "$OTAFIX_SOURCE_TAG"
+          build="cmake-build-signed-$BOARD"
+          cmake -S . -B "$build" -DBOARD="$BOARD" -DSIGNED_FW=ON -DDFU_KEY_TEMPLATE=ON
+          grep -Fxq 'SIGNED_FW:BOOL=ON' "$build/CMakeCache.txt"
+          grep -Fxq 'DFU_KEY_TEMPLATE:BOOL=ON' "$build/CMakeCache.txt"
+          grep -Fxq 'FORCE_UF2:BOOL=OFF' "$build/CMakeCache.txt"
+          cmake --build "$build"
+          mkdir -p _signed-template
+          template="_signed-template/${BOARD}_bootloader-${OTAFIX_SOURCE_TAG}-secure-template.bin"
+          python3 tools/export_dfu_key_template.py "$build/bootloader.hex" "$template"
+          cmp "$build/bootloader.bin" "$template"
+          python3 - "$BOARD" "$build/bootloader.hex" "$template" <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import sys
+
+          from intelhex import IntelHex
+          sys.path.insert(0, "tools")
+          from otafix_bootloader import bootloader_name
+          from patch_bootloader_manifest import find_manifest
+
+          board, source, template = sys.argv[1:]
+          match = re.search(r"(?m)^set\(DEVICE_NAME\s+(\S+)\)",
+                            (Path("src/boards") / board / "board.cmake").read_text(encoding="ascii"))
+          if match is None:
+              raise SystemExit(f"{board}: missing device name")
+          data = Path(template).read_bytes()
+          name = bootloader_name(data)
+          manifest = find_manifest(IntelHex(source))
+          if len(data) != 0xA000 or name != match.group(1) or manifest[3] != name:
+              raise SystemExit(f"{board}: invalid template size or board identity")
+          if manifest[4][4] != int(os.environ["OTAFIX_BOOT_VERSION"], 16):
+              raise SystemExit(f"{board}: unexpected bootloader version")
+          PY
+          python3 test/packed_startup_test.py --elf "$build/bootloader.elf" --image "$template"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-template-board-${{ matrix.board }}
+          path: _signed-template/*.bin
+          if-no-files-found: error
+
+  bundle:
+    needs: build
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signed-template-board-*
+          path: _signed-release
+          merge-multiple: true
+
+      - name: Verify the complete template set and checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          import shutil
+          import sys
+
+          sys.path.insert(0, "tools")
+          from build_bootloader_mota_release import QUALIFIED_BOARDS
+
+          tag = "v0.11.0-OTAFIX2.4.18"
+          output = Path("_signed-release")
+          expected = {f"{board}_bootloader-{tag}-secure-template.bin" for board in QUALIFIED_BOARDS}
+          actual = {path.name for path in output.iterdir() if path.is_file()}
+          if len(expected) != 23 or actual != expected:
+              raise SystemExit(f"unexpected template set: missing={expected - actual}, extra={actual - expected}")
+          for name in expected:
+              if (output / name).stat().st_size != 0xA000:
+                  raise SystemExit(f"invalid template size: {name}")
+          shutil.copyfile("tools/otafix_bootloader.py", output / "otafix_bootloader.py")
+          files = sorted(output.iterdir())
+          (output / "SHA256SUMS.txt").write_text("".join(
+              f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+              for path in files), encoding="ascii")
+          print(f"Packaged {len(expected)} templates, CLI helper and checksums")
+          PY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-template-release
+          path: _signed-release/*
+          if-no-files-found: error
