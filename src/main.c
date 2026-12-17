@@ -474,6 +474,10 @@ int main(void) {
       disable_softdevice();
     }
 
+#if defined(NRF52840_XXAA) && defined(MOTA_BOOTLOADER_VERSION)
+    extern void bootloader_seal_tail(void);
+    if (requested_entry != DFU_MAGIC_RUN_UTILITY) bootloader_seal_tail();
+#endif
     // clear in case we kept DFU_DBL_RESET_APP there
     (*dbl_reset_mem) = 0;
 

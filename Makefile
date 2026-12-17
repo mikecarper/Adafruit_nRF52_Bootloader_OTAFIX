@@ -775,6 +775,13 @@ CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
 endif
 endif
 endif
+# Both adaptive RAKs execute from SRAM. Keep the larger instruction stream
+# that packs smaller, including the new split application verification.
+ifneq ($(filter wiscore_rak3401_auto wiscore_rak4631_auto,$(BOARD)),)
+ifeq ($(OTAFIX_PACKED_CODE),1)
+CFLAGS += -mslow-flash-data -fno-shrink-wrap -fno-reorder-blocks -fno-if-conversion2
+endif
+endif
 LDFLAGS += \
 	-Wl,--sort-section=alignment \
 	$(CFLAGS) \

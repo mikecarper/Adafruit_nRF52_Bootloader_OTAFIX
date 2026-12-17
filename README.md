@@ -1,11 +1,11 @@
 # Adafruit nRF52 Bootloader with Enhanced OTA DFU
 
-## OTAFIX 2.4.17
+## OTAFIX 2.4.18
 
-[Download the standard bootloader](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17)
+[Download the standard bootloader](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.18)
 or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
-The [release notes](docs/release-2.4.17.md) compare 2.4.17 with 2.4.16
-and oltaco OTAFIX 2.3. See [RAK3401 recovery](docs/rak3401-legacy-handoff.md) for failed upgrades.
+See the [2.4.18 installer storage notes](docs/release-2.4.18.md) and the
+[2.4.17 compatibility notes](docs/release-2.4.17.md). See [RAK3401 recovery](docs/rak3401-legacy-handoff.md) for failed upgrades.
 
 For the first upgrade from 2.4.15 or earlier, use a supported USB or LoRa
 bootloader update. Standard 2.4.17 can receive future bootloader updates

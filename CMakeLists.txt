@@ -489,6 +489,12 @@ if (BOARD IN_LIST secure_bl_boards AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AN
   target_link_options(bootloader PRIVATE ${secure_bl_size_options})
 endif ()
 
+if (OTAFIX_PACKED_CODE AND BOARD MATCHES "^(wiscore_rak3401_auto|wiscore_rak4631_auto)$")
+  set(tail_size_options -mslow-flash-data -fno-shrink-wrap -fno-reorder-blocks -fno-if-conversion2)
+  target_compile_options(bootloader PRIVATE ${tail_size_options})
+  target_link_options(bootloader PRIVATE ${tail_size_options})
+endif ()
+
 target_compile_definitions(bootloader PUBLIC
   DETOOLS_CONFIG_IN_PLACE_RESUME=0
   DETOOLS_CONFIG_COMPRESSION_NONE=0

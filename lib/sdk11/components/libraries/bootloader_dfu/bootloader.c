@@ -27,6 +27,10 @@
 #include "pstorage.h"
 #include "app_scheduler.h"
 #include "bootloader_settings_guard.h"
+#if defined(NRF52840_XXAA) && defined(MOTA_BOOTLOADER_VERSION)
+#include "bootloader_tail.h"
+#define MCTAIL_SEAL ((volatile uint32_t *)(BOOTLOADER_SETTINGS_ADDRESS + MCTAIL_SEAL_OFFSET))
+#endif
 #include "flash_nrf5x.h"
 
 #include <stddef.h>
@@ -537,6 +541,17 @@ bool bootloader_app_is_valid(void)
       return false;
     }
 
+#ifdef MCTAIL_SEAL
+    // Only a complete complementary word can supersede the whole-bank
+    // checksum. A torn write leaves the unmodified original authoritative.
+    uint32_t const seal = *MCTAIL_SEAL;
+    if (seal == mctail_seal((uint16_t)seal)) {
+      uint32_t const n = mctail_prefix((const uint8_t *)app_addr, image_size);
+      if (n) return reset_code_addr < app_addr + n &&
+                    crc16_compute((const uint8_t *)app_addr, n, NULL) == (uint16_t)seal &&
+                    !bootloader_app_is_utility();
+    }
+#endif
     uint16_t image_crc = 0;
 
     // Legacy UF2 settings used CRC=0,size=0 as a no-check sentinel. Sealed
@@ -867,6 +882,21 @@ uint32_t bootloader_dfu_start(bool ota, uint32_t timeout_ms, bool cancel_timeout
 
   return err_code;
 }
+
+#ifdef MCTAIL_SEAL
+// Called solely on the normal jump path after validating the entire bank,
+// with SoftDevice off and before protecting settings. Never erase a page.
+void bootloader_seal_tail(void) {
+  const bootloader_settings_t *s;
+  bootloader_util_settings_get(&s);
+  if (*MCTAIL_SEAL != UINT32_MAX || s->bank_0 != BANK_VALID_APP || dfu_power_low()) return;
+  const uint8_t *app = (const uint8_t *)DFU_BANK_0_REGION_START;
+  uint32_t n = mctail_prefix(app, s->bank_0_size);
+  if (!n || (*(const uint32_t *)(app + 4) & ~1u) >= (uintptr_t)app + n) return;
+  uint32_t seal = mctail_seal(crc16_compute(app, n, NULL));
+  flash_nrf5x_write_erased((uint32_t)MCTAIL_SEAL, &seal, sizeof(seal));
+}
+#endif
 
 void bootloader_app_start(void)
 {

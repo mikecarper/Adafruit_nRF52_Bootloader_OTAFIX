@@ -62,6 +62,15 @@ int main(void) {
 #include "dfu_utility.h"
 #define DFU_BANK_0_REGION_START 0x26000u
 #define MOTA_APP_BASE DFU_BANK_0_REGION_START
+#include "bootloader_tail.h"
+static uint32_t seal_word = UINT32_MAX;
+#define MCTAIL_SEAL (&seal_word)
+static bool power_low;
+static bool dfu_power_low(void) { return power_low; }
+static void flash_nrf5x_write_erased(uintptr_t address, void *value, unsigned size) {
+  assert(address == (uintptr_t)MCTAIL_SEAL && size == 4 && seal_word == UINT32_MAX);
+  memcpy(&seal_word, value, size);
+}
 #define SOFTDEVICE_REGION_START 0x1000u
 #define BOOTLOADER_REGION_START 0xf4000u
 #define DFU_APP_DATA_RESERVED 0xa000u
@@ -86,7 +95,12 @@ static void bootloader_util_settings_get(bootloader_settings_t const **s) { *s =
         source += function(boot, "bool bootloader_app_is_valid(").replace(
             "(uint32_t*)app_addr", "(uint32_t*)(flash + app_addr)").replace(
             "(uint32_t*)(app_addr + 4)", "(uint32_t*)(flash + app_addr + 4)").replace(
-            "(uint8_t*) app_addr", "flash + app_addr")
+            "(uint8_t*) app_addr", "flash + app_addr").replace(
+            "(const uint8_t *)app_addr", "flash + app_addr")
+        source += function(boot, "void bootloader_seal_tail(").replace(
+            "(const uint8_t *)DFU_BANK_0_REGION_START", "flash + DFU_BANK_0_REGION_START").replace(
+            "(uintptr_t)app + n", "DFU_BANK_0_REGION_START + n").replace(
+            "(uint32_t)MCTAIL_SEAL", "(uintptr_t)MCTAIL_SEAL")
         source += function(boot, "static bool bootloader_update_settings_valid(")
         source += function(boot, "void bootloader_dfu_image_info(").replace(
             "(uint8_t const *)(uintptr_t)base", "flash + base")
@@ -131,6 +145,52 @@ int main(void) {
   bank.bank_0_size = MOTA_NRF52_EXTRAFS_START - DFU_BANK_0_REGION_START + 4;
   bootloader_settings_seal(&bank);
   check(0, 0, 0);
+
+  // Combined DFU: no mutation until normal validation, then exactly one
+  // word makes update-only space disposable. Every torn write falls back.
+  const uint32_t total = 65536, prefix = total - MCTAIL_BYTES;
+  memset(app, 0xff, total);
+  memcpy(app, vectors, sizeof(vectors));
+  bank = (bootloader_settings_t){.bank_0=BANK_VALID_APP, .bank_0_size=total};
+  bank.bank_0_crc = crc16_compute(app, total, NULL);
+  bootloader_settings_seal(&bank);
+  assert(bootloader_app_is_valid());
+  bootloader_seal_tail();
+  assert(seal_word == UINT32_MAX); // untagged
+  memcpy(app + prefix - 88, "MCTail18", 8);
+  memcpy(app + prefix - 56, "EndF", 4);
+  uint32_t len = prefix - 56;
+  memcpy(app + prefix - 52, &len, 4);
+  assert(!bootloader_app_is_valid()); // old whole-image CRC
+  bank.bank_0_crc = crc16_compute(app, total, NULL);
+  bootloader_settings_seal(&bank);
+  assert(bootloader_app_is_valid());
+  power_low = true;
+  bootloader_seal_tail();
+  assert(seal_word == UINT32_MAX);
+  power_low = false;
+  bootloader_seal_tail();
+  const uint32_t committed = seal_word;
+  assert(committed == mctail_seal(crc16_compute(app, prefix, NULL)));
+  assert(bootloader_app_is_valid());
+  for (unsigned bit=0; bit<32; ++bit) {
+    seal_word = committed | (1u << bit);
+    if (seal_word == committed) continue;
+    assert(bootloader_app_is_valid());
+    app[prefix] ^= 1;
+    assert(!bootloader_app_is_valid());
+    app[prefix] ^= 1;
+  }
+  seal_word = committed;
+  memset(app + prefix, 0x55, MCTAIL_BYTES);
+  assert(bootloader_app_is_valid());
+  app[127] ^= 1;
+  assert(!bootloader_app_is_valid());
+  app[127] ^= 1;
+  app[prefix-88] ^= 1;
+  assert(!bootloader_app_is_valid());
+  seal_word = UINT32_MAX;
+  assert(!mctail_prefix(app, 0) && !mctail_prefix(app, total-1));
 
   // The live SoftDevice can have moved. Use only the recorded staging area.
   bank = (bootloader_settings_t){.bank_0=BANK_VALID_SD, .bank_1=BANK_INVALID_APP,
