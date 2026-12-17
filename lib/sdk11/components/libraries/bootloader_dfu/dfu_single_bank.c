@@ -397,17 +397,21 @@ uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootload
     // A new COMMAND may follow an interrupted transfer of either kind.
     m_storage_handle_app.block_id = DFU_BANK_0_REGION_START;
     if (bootloader) {
-        if (size != DFU_BL_IMAGE_MAX_SIZE || !bootloader_staging_available()) {
+        if (size != DFU_BL_IMAGE_MAX_SIZE || !bootloader_staging_begin()) {
             board_dfu_status(DFU_UI_SPACE);
             return NRF_ERROR_FORBIDDEN;
         }
-        m_storage_handle_app.block_id = BOOTLOADER_ADDR_NEW_RECEIVED;
+        m_storage_handle_app.block_id = bootloader_staging_address();
         start = (dfu_start_packet_t){.dfu_update_mode = DFU_UPDATE_BL, .bl_image_size = size};
     }
 #else
     if (bootloader) return NRF_ERROR_FORBIDDEN;
 #endif
-    return start_packet(&start, true);
+    uint32_t const result = start_packet(&start, true);
+#ifdef SECURE_DFU_BOOTLOADER
+    if (result == NRF_SUCCESS && !bootloader) bootloader_staging_reset();
+#endif
+    return result;
 }
 #endif
 

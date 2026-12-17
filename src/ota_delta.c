@@ -297,6 +297,7 @@ static int hybrid_ram_read(uint32_t offset, void *dst, uint32_t len) {
   #include "bootloader_types.h"
   #include "bootloader_settings.h"
   #include "bootloader_settings_guard.h"
+  #include "bootloader.h"
   #include "dfu_types.h"
   #if defined(MOTA_BOOTLOADER_UPDATE_ENABLED)
     #include "usb/uf2/uf2cfg.h"
@@ -1205,11 +1206,9 @@ bool ota_delta_live_app_fits_below(uint32_t limit) {
     return 0;
   }
 
-  // A CRC-bound bootloader setting can cover bytes beyond the first valid
-  // EndF (for example padding in a full DFU image). Those bytes are part of the
-  // live application even though EndF itself is earlier, so scratch must stay
-  // above the complete recorded bank or a power cut would make the old app
-  // fail its next boot CRC.
+  // A CRC-bound bank can cover bytes beyond the first EndF, including full
+  // DFU padding. Keep those bytes until a verified permanent-image seal
+  // specifically makes a disposable installer safe to overwrite.
   uint32_t recorded_size = 0u;
 #ifdef OTA_DELTA_HOST_TEST
   const int crc_bound = otah_crc_bound_app_size(&recorded_size);
@@ -1219,7 +1218,7 @@ bool ota_delta_live_app_fits_below(uint32_t limit) {
   const int crc_bound = settings && bootloader_settings_integrity_valid(settings) &&
                         settings->bank_0 == BANK_VALID_APP_V &&
                         settings->bank_0_size != 0u;
-  recorded_size = crc_bound ? settings->bank_0_size : 0u;
+  recorded_size = crc_bound ? bootloader_app_size(settings->bank_0_size) : 0u;
 #endif
   const uint32_t endf_size = body_len + ENDF_LEN;
   return !crc_bound || (recorded_size >= endf_size && recorded_size <= limit - APP_BASE);

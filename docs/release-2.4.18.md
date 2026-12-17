@@ -1,11 +1,21 @@
 # OTAFIX 2.4.18
 
-This release adds support for MeshCore installers that carry a disposable copy of the bootloader. On compatible builds, the permanent application can use the same LoRa update as its ordinary application-only counterpart.
+- Fast double RESET presses now reach the USB drive, including presses during bootloader startup.
+- Compatible MeshCore installers can reclaim their embedded bootloader after the permanent application is verified.
+- RAK3401 Auto and RAK4631 Auto can use an erased upper staging slot for a later bootloader update when the live app is too large for the usual slot.
+- Firmware reports and `CURRENT.UF2` describe the permanent app after installer space is reclaimed.
 
-- The bootloader validates the full install before it records the permanent application's checksum. It writes one previously unused word in the settings page. It never erases that page or rewrites the application to reclaim storage.
-- A low supply, interrupted write or missing marker leaves the original whole-bank checksum in force. MeshCore must verify the new record before reusing any installer space.
-- Only matching MeshCore builds can take advantage of this. Installing 2.4.18 alone does not shrink an existing 2.4.17 image. After reusing that space, reinstall an ordinary application before reverting to an older bootloader.
+<details>
+<summary>Compatibility and recovery details</summary>
 
-Use the exact board profile. Back up settings first. For older bootloaders up to 2.4.15, use the supported USB or compatible LoRa update path. A SoftDevice plus bootloader DFU ZIP still needs a separate application install.
+The bootloader seals the permanent app with one previously unused settings word after checking the full install. An incomplete seal keeps the original full image checksum. Only matching MeshCore builds can reuse installer space. Installing this bootloader alone does not shrink an existing app.
 
-Qualification covers builds, emulated startup, and host tests for checksum verification, interrupted writes, and reusing the installer bytes. Physical upgrade and power-interruption tests remain outstanding.
+After reusing installer space, reinstall an ordinary application before reverting to an older bootloader. Use the exact board profile. Back up settings first. A SoftDevice plus bootloader DFU ZIP still needs a separate application install.
+
+The upper staging slot is used only when its entire 40 KiB range is erased and the verified app ends before it. An interrupted transfer can retry during the same boot. After power loss with a partial upper slot, use another supported update path.
+
+Reset causes containing both a pin event and a fault are ambiguous. Two further RESET presses are required to enter USB mode.
+
+</details>
+
+Builds, emulated startup, and host tests cover these changes. Physical upgrade and power interruption tests remain outstanding.

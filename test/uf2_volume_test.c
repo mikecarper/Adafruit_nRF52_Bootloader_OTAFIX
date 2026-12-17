@@ -24,6 +24,10 @@ static uint8_t flash_image[1024u * 1024u];
 static unsigned erases, programs, invalidations, bootloader_writes, bootloader_validations;
 static bool live_app_fits = true;
 static bool app_valid = true;
+static uint32_t permanent_app_size;
+uint32_t bootloader_app_size(uint32_t recorded_size) {
+  return permanent_app_size && app_valid ? permanent_app_size : recorded_size;
+}
 static bool serial_active, fault_on_program;
 static unsigned progress_calls, progress_written, progress_total;
 
@@ -59,6 +63,21 @@ static int flash_memcmp(const void *left, const void *right, size_t len) {
 #define memcpy flash_memcpy
 #define memcmp flash_memcmp
 #include "../src/usb/uf2/ghostfat.c"
+#if defined(MOTA_RAK_AUTO_STORE)
+#define ALTERNATE_BOOTLOADER_STAGE MOTA_NRF52_INTERNAL_BL_SLOT_START
+static bool stage_write_range(uint32_t dst, uint32_t len) {
+  uint32_t const end = dst + len;
+  return (dst >= BOOTLOADER_ADDR_NEW_RECEIVED &&
+          end <= BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE) ||
+         (dst >= ALTERNATE_BOOTLOADER_STAGE &&
+          end <= ALTERNATE_BOOTLOADER_STAGE + DFU_BL_IMAGE_MAX_SIZE);
+}
+#else
+static bool stage_write_range(uint32_t dst, uint32_t len) {
+  return dst >= BOOTLOADER_ADDR_NEW_RECEIVED &&
+         dst + len <= BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE;
+}
+#endif
 #undef memcpy
 #undef memcmp
 
@@ -72,7 +91,8 @@ void bootloader_util_settings_get(const bootloader_settings_t** settings) {
 void flash_nrf5x_erase(uint32_t dst, uint32_t len) {
   assert(len == CODE_PAGE_SIZE);
   dst &= ~(CODE_PAGE_SIZE - 1u);
-  assert(dst >= DFU_BANK_0_REGION_START && dst + len <= USER_FLASH_END);
+  assert(dst >= DFU_BANK_0_REGION_START &&
+         (dst + len <= USER_FLASH_END || stage_write_range(dst, len)));
   memset(flash_image + dst, 0xFF, len);
   erases++;
 }
@@ -87,15 +107,13 @@ bool flash_nrf5x_write_erased(uint32_t dst, const void *src, uint32_t len) {
   return memcmp(flash_image + dst, src, len) == 0;
 }
 bool flash_nrf5x_write(uint32_t dst, const void *src, uint32_t len, bool need_erase) {
-  assert(!need_erase && dst >= BOOTLOADER_ADDR_NEW_RECEIVED &&
-         dst + len <= BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE);
+  assert(!need_erase && stage_write_range(dst, len));
   memcpy(flash_image + dst, src, len);
   bootloader_writes++;
   return true;
 }
 bool flash_nrf5x_matches(uint32_t dst, const void *src, uint32_t len) {
-  assert(dst >= BOOTLOADER_ADDR_NEW_RECEIVED &&
-         dst + len <= BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE);
+  assert(stage_write_range(dst, len));
   return memcmp(flash_image + dst, src, len) == 0;
 }
 bool flash_nrf5x_flush(bool need_erase) { (void)need_erase; return true; }
@@ -111,7 +129,7 @@ bool ota_delta_live_app_fits_below(uint32_t ceiling) {
 }
 uint32_t dfu_image_policy_validate(const uint8_t *image, uint32_t size,
                                    const dfu_start_packet_t *packet) {
-  assert((uintptr_t)image == BOOTLOADER_ADDR_NEW_RECEIVED);
+  assert((uintptr_t)image == bootloader_staging_address());
   assert(size == DFU_BL_IMAGE_MAX_SIZE && packet->dfu_update_mode == DFU_UPDATE_BL &&
          packet->bl_image_size == size && packet->sd_image_size == 0 &&
          packet->app_image_size == 0);
@@ -442,9 +460,90 @@ static void test_bootloader_writes(void) {
   app_valid = true;
 }
 
+#if defined(MOTA_RAK_AUTO_STORE)
+static void test_alternate_bootloader_staging(void) {
+  WriteState state = {0};
+  UF2_Block first = bootloader_block(0, 2);
+  app_valid = true;
+  live_app_fits = false;
+  permanent_app_size = 0;
+  app_settings.bank_0 = BANK_VALID_APP;
+  app_settings.bank_0_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START + 4u;
+  app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
+  bootloader_staging_reset();
+
+  // The shared E2000 slot can contain an authenticated mOTA transfer.
+  // Never erase even one occupied byte.
+  memset(flash_image + ALTERNATE_BOOTLOADER_STAGE, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  flash_image[ALTERNATE_BOOTLOADER_STAGE] = 0x4du;
+  assert(!bootloader_staging_available());
+  unsigned const before = erases;
+  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
+  assert(state.aborted && erases == before);
+
+  // With the complete alternate slot blank, a large valid app can keep
+  // running while UF2 uses the same 40 KiB MBR source as MeshCore mOTA.
+  flash_image[ALTERNATE_BOOTLOADER_STAGE] = 0xffu;
+  state = (WriteState){0};
+  uint8_t const primary_byte = flash_image[BOOTLOADER_ADDR_NEW_RECEIVED];
+  send_bootloader_block(&first, &state);
+  assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
+  assert(state.numWritten == 1u && flash_image[BOOTLOADER_ADDR_NEW_RECEIVED] == primary_byte);
+
+  // A failed MSC session can retry in the same boot after its stage is no
+  // longer blank. A power cycle loses ownership and safely refuses it.
+  state = (WriteState){0};
+  send_bootloader_block(&first, &state);
+  assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
+  bootloader_staging_reset();
+  assert(!bootloader_staging_available());
+
+  // The recorded DFU image can include a disposable installer. Its
+  // validated permanent prefix determines whether the primary slot fits.
+  permanent_app_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START;
+  memset(flash_image + ALTERNATE_BOOTLOADER_STAGE, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  flash_image[BOOTLOADER_ADDR_NEW_RECEIVED] = 0x4du;
+  assert(bootloader_staging_begin());
+  assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
+  assert(flash_image[BOOTLOADER_ADDR_NEW_RECEIVED] == 0x4du);
+  bootloader_staging_reset();
+  memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  assert(bootloader_staging_begin());
+  assert(bootloader_staging_address() == BOOTLOADER_ADDR_NEW_RECEIVED);
+  bootloader_staging_reset();
+  permanent_app_size = 0;
+  live_app_fits = true;
+}
+#endif
+
+static void test_reclaimed_backup(void) {
+  uint8_t sector[512];
+  uint32_t const app_start = DFU_BANK_0_REGION_START;
+  app_valid = true;
+  app_settings.bank_0 = BANK_VALID_APP;
+  app_settings.bank_0_size = CODE_PAGE_SIZE + 256u + 80u;
+  permanent_app_size = CODE_PAGE_SIZE + 17u;
+  memset(flash_image + app_start + permanent_app_size, 0x55, 256u);
+  uf2_init();
+  uint32_t const expected_blocks =
+    (app_start - USER_FLASH_START + permanent_app_size + 255u) / 256u;
+  assert(current_blocks == expected_blocks);
+  read_block(CURRENT_FIRST_LBA + current_blocks - 1u, sector);
+  uint32_t const address = USER_FLASH_START + (current_blocks - 1u) * 256u;
+  uint32_t const live_bytes = app_start + permanent_app_size - address;
+  assert(live_bytes == 17u);
+  assert(memcmp(sector + 32u, flash_image + address, live_bytes) == 0);
+  for (uint32_t i = live_bytes; i < 256u; ++i) assert(sector[32u + i] == 0xff);
+  permanent_app_size = 0;
+}
+
 int main(void) {
   test_volume();
+  test_reclaimed_backup();
   test_bootloader_writes();
+#if defined(MOTA_RAK_AUTO_STORE)
+  test_alternate_bootloader_staging();
+#endif
   puts("UF2 CURRENT readback, read-only FAT extent and firmware writes PASS");
   return 0;
 }

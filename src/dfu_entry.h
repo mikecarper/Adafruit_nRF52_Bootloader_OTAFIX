@@ -6,9 +6,21 @@
 // One retained word immediately below the BLE peer record. Only MAGIC is a
 // completed double reset at the point where check_dfu_mode reads the word.
 #define DFU_DBL_RESET_MEM   0x20007F7Cu
+#define DFU_DBL_RESET_FRESH 0x005A1AD2u
+#define DFU_DBL_RESET_MIXED 0x005A1AD3u
 #define DFU_DBL_RESET_EARLY 0x005A1AD4u
 #define DFU_DBL_RESET_MAGIC 0x005A1AD5u
 #define DFU_DBL_RESET_APP   0x4EE5677Eu
+
+static inline bool dfu_packed_pin_reset_seen(uint32_t marker) {
+#ifdef OTAFIX_PACKED_CODE
+  return marker == DFU_DBL_RESET_MIXED || marker == DFU_DBL_RESET_FRESH ||
+         marker == DFU_DBL_RESET_MAGIC;
+#else
+  (void)marker;
+  return false;
+#endif
+}
 
 // Adafruit BLEDfu direct-jumps from the application with this magic. A hardware
 // reset is required before DFU so bootloader-installed ACL/BPROT protection no

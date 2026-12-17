@@ -23,6 +23,10 @@
 #define BOOTLOADER_ADDR_NEW_RECEIVED (MOTA_NRF52_EXTRAFS_START - DFU_BL_IMAGE_MAX_SIZE)
 static bool room;
 static bool bootloader_staging_available(void) { return room; }
+static bool bootloader_staging_begin(void) { return bootloader_staging_available(); }
+static uint32_t bootloader_staging_address(void) { return BOOTLOADER_ADDR_NEW_RECEIVED; }
+static unsigned staging_resets;
+static void bootloader_staging_reset(void) { ++staging_resets; }
 #endif
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + DFU_IMAGE_MAX_SIZE_FULL; }
 #define VERIFY_SUCCESS(code) do { if (code) return code; } while (0)
@@ -232,6 +236,9 @@ int main(void) {
     assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE, digest, true) == NRF_ERROR_FORBIDDEN);
 #endif
     assert(dfu_secure_start(sizeof(words), digest, false) == NRF_SUCCESS);
+#ifdef SECURE_DFU_BOOTLOADER
+    assert(staging_resets == 1);
+#endif
     assert(pending_clear && pending_clear->block_id == DFU_BANK_0_REGION_START);
     assert(erases == 1 && callbacks == 0);
     assert(dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);

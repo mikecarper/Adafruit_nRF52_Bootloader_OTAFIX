@@ -324,13 +324,15 @@ void bootloader_copy_staged(void)
 {
   sd_mbr_command_t command = {
     .command = SD_MBR_COMMAND_COPY_BL,
-    .params.copy_bl.bl_src = (uint32_t *)BOOTLOADER_ADDR_NEW_RECEIVED,
+    .params.copy_bl.bl_src = (uint32_t *)(uintptr_t)bootloader_staging_address(),
     .params.copy_bl.bl_len = DFU_BL_IMAGE_MAX_SIZE / 4
   };
   uint8_t transport = is_ota() ? DFU_DIAG_SECURE : DFU_DIAG_USB;
   // A warning can arrive while the final BLE receipt or USB status drains.
   if (!dfu_power_low()) {
-    dfu_record(transport, DFU_COPY_REQUESTED, 0);
+    uint8_t const stage_page = bootloader_staging_address() == BOOTLOADER_ADDR_NEW_RECEIVED ? 0 :
+                               bootloader_staging_address() / CODE_PAGE_SIZE;
+    dfu_record(transport, DFU_COPY_REQUESTED, stage_page);
     sd_mbr_command(&command);
   }
   dfu_record(transport, DFU_REJECTED, DFU_UI_FAILED);
@@ -372,7 +374,7 @@ void tud_msc_write10_complete_cb(uint8_t lun)
         update_status.restart_into_bootloader = false;
 
         // Location of current stored new bootloader
-        uint32_t * new_bootloader = (uint32_t *) BOOTLOADER_ADDR_NEW_RECEIVED;
+        uint32_t * new_bootloader = (uint32_t *)(uintptr_t)bootloader_staging_address();
 
         PRINT_HEX(new_bootloader);
 

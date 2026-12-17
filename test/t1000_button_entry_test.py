@@ -175,7 +175,7 @@ int main(int argc, char **argv) {
   // Only for the report below. The real RAK3401 entry path has no GPIO button.
   const unsigned BUTTON_DFU = 0, BUTTON_PULL = 0;
 #endif
-  if (argc != 20) return 2;
+  if (argc != 22) return 2;
   low_power = atoi(argv[19]);
   utility = atoi(argv[18]);
   unsigned faults = atoi(argv[17]);
@@ -207,6 +207,8 @@ int main(int argc, char **argv) {
     dbl_reset_word = DFU_DBL_RESET_MAGIC;
     power.RESETREAS = POWER_RESETREAS_RESETPIN_Msk;
   }
+  if (atoi(argv[20]) >= 0) dbl_reset_word = (uint32_t)atoi(argv[20]);
+  if (atoi(argv[21]) >= 0) power.RESETREAS = (uint32_t)atoi(argv[21]);
   uint8_t const requested_entry = (uint8_t)power.GPREGRET;
 '''
         harness += pending_copy
@@ -239,7 +241,8 @@ int main(int argc, char **argv) {
         for name, (board, flags) in profiles.items():
             binary = Path(cls.temp.name) / (f"{name}.exe" if os.name == "nt" else name)
             subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
-                            "-DNRF_USBD", *flags, f'-DBOARD_HEADER="boards/{board}/board.h"',
+                            "-DNRF_USBD", "-DOTAFIX_PACKED_CODE=1", *flags,
+                            f'-DBOARD_HEADER="boards/{board}/board.h"',
                             "-x", "c", "-", "-I", str(ROOT / "src"),
                             "-o", str(binary)], input=harness, text=True,
                            check=True, capture_output=True)
@@ -253,7 +256,8 @@ int main(int argc, char **argv) {
                   single_tap=False, double_reset=False, second_held=False,
                   board="t1000_e", repress=False, valid_app=True, rollback=False,
                   pin_reset=False, locked=False, pending_copy=None, restart=False, vbus=True,
-                  fail_start=0, faults=0, utility=False, low_power=False):
+                  fail_start=0, faults=0, utility=False, low_power=False,
+                  reset_marker=-1, reset_reason=-1):
         pending = {None: 0, "rejected": 1, "finalize_failed": 2, "accepted": 3}[pending_copy]
         output = subprocess.check_output([str(self.binaries[board]), str(held_ms), str(magic),
                                           str(int(host)), str(int(release)),
@@ -262,7 +266,8 @@ int main(int argc, char **argv) {
                                           str(int(valid_app)), str(int(rollback)),
                                           str(int(pin_reset)), str(int(locked)), str(pending),
                                           str(int(restart)), str(int(vbus)), str(fail_start), str(faults),
-                                          str(int(utility)), str(int(low_power))])
+                                          str(int(utility)), str(int(low_power)),
+                                          str(reset_marker), str(reset_reason)])
         return json.loads(output)
 
     def test_diagnostic_entry_flags_describe_the_selected_mode(self):
@@ -384,6 +389,22 @@ int main(int argc, char **argv) {
             with self.subTest(board=board):
                 state = self.run_entry(board=board, pin_reset=True)
                 self.assertEqual((state["dfu_calls"], state["elapsed_ms"], state["reset_word"]), (0, 500, 0))
+
+    def test_ambiguous_pin_reason_needs_two_fresh_edges(self):
+        for board in ("heltec_t096", "heltec_t114", *self.rak3401_boards):
+            for marker in (0x5A1AD3, 0x5A1AD2, 0x5A1AD5):
+                with self.subTest(board=board, marker=marker):
+                    # The packed startup consumed the sticky pin bit. It
+                    # retains the real fault reason for diagnostics.
+                    state = self.run_entry(board=board, reset_marker=marker,
+                                           reset_reason=2, host=True)
+                    if marker == 0x5A1AD5:
+                        self.assertEqual((state["entry"], state["usb_calls"],
+                                          state["dfu_calls"], state["reset_word"]), (1, 1, 1, 0))
+                    else:
+                        self.assertEqual((state["entry"], state["usb_calls"],
+                                          state["dfu_calls"], state["elapsed_ms"],
+                                          state["reset_word"]), (0, 0, 0, 500, 0))
 
     def test_double_reset_probes_usb_then_falls_back_to_ble(self):
         for board in self.binaries:

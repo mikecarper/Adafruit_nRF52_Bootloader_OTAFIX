@@ -224,6 +224,7 @@ STATIC_ASSERT(BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52
 STATIC_ASSERT(CURRENT_FIRST_CLUSTER + CURRENT_MAX_BLOCKS <= CLUSTER_COUNT + 2u);
 
 static uint32_t current_blocks;
+static uint8_t current_padding;
 
 #if defined(UF2_COMPACT_RECOVERY_VOLUME)
 // Emit fixed FAT metadata as bytes instead of synthesizing many packed-field
@@ -309,15 +310,24 @@ void uf2_init(void) {
   bootloader_settings_t const* settings;
   bootloader_util_settings_get(&settings);
   uint32_t const app_start = DFU_BANK_0_REGION_START;
-  uint32_t const app_size = settings->bank_0_size;
+  uint32_t const recorded_size = settings->bank_0_size;
+#if defined(NRF52840_XXAA)
+  uint32_t const app_size = settings->bank_0 == BANK_VALID_APP ?
+                            bootloader_app_size(recorded_size) : recorded_size;
+#else
+  uint32_t const app_size = recorded_size;
+#endif
 
   // Freeze the allocation when USB starts. Settings can be invalidated by a
   // new copy, but the host still has the old read-only cluster chain cached.
   current_blocks = CURRENT_MAX_BLOCKS;
+  current_padding = 0;
   if (app_start - USER_FLASH_START < USER_FLASH_END - USER_FLASH_START &&
       app_size - 1u < USER_FLASH_END - app_start) {
     current_blocks = (app_start - USER_FLASH_START + app_size + UF2_FIRMWARE_BYTES_PER_SECTOR - 1u) /
                      UF2_FIRMWARE_BYTES_PER_SECTOR;
+    // Reclaimed installer bytes may start inside the last UF2 sector.
+    if (app_size < recorded_size) current_padding = (uint8_t)(0u - app_size);
   }
 }
 
@@ -438,7 +448,9 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
         block->blockNo = index;
         block->numBlocks = current_blocks;
         block->familyID = CFG_UF2_BOARD_APP_ID;
-        memcpy(block->data, (void const*)(uintptr_t)block->targetAddr, block->payloadSize);
+        uint32_t const pad = index + 1u == current_blocks ? current_padding : 0u;
+        memcpy(block->data, (void const*)(uintptr_t)block->targetAddr, block->payloadSize - pad);
+        if (pad) memset(block->data + block->payloadSize - pad, 0xff, pad);
     }
 }
 
@@ -447,29 +459,87 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
  *------------------------------------------------------------------*/
 
 #if defined(NRF52840_XXAA)
-bool bootloader_staging_available(void) {
-  const uint32_t start = BOOTLOADER_ADDR_NEW_RECEIVED;
-  bool room;
-  if (bootloader_app_is_valid()) {
-    const bootloader_settings_t *settings;
-    bootloader_util_settings_get(&settings);
-    uint32_t const base = DFU_BANK_0_REGION_START;
-    room = settings->bank_0 == BANK_VALID_APP && base < start &&
-           settings->bank_0_size - 1u < start - base;
-#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
-    // Stock apps may have no EndF trailer. Their validated, sealed DFU record
-    // bounds the app. Reuse only blank space or a copy of the installed loader.
-    room = ota_delta_live_app_fits_below(start) ||
-           (room && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
-            (bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE) ||
-             memcmp((const void*)(uintptr_t)start, (const void*)BOOTLOADER_ADDR_START,
-                    DFU_BL_IMAGE_MAX_SIZE) == 0));
-#endif
-  } else {
+STATIC_ASSERT(MOTA_NRF52_INTERNAL_BL_SLOT_START + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52_APP_END);
+static uint32_t selected_bootloader_stage;
+static bool selected_bootloader_app_valid;
+
+uint32_t bootloader_staging_address(void) {
+  return selected_bootloader_stage ? selected_bootloader_stage : BOOTLOADER_ADDR_NEW_RECEIVED;
+}
+
+void bootloader_staging_reset(void) {
+  selected_bootloader_stage = 0;
+  selected_bootloader_app_valid = false;
+}
+
+static bool bootloader_staging_safe(uint32_t start, bool alternate) {
+  if (!bootloader_app_is_valid()) {
     // A missing first app page does not make other programmed pages free.
-    room = bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
+    return bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
   }
-  return room;
+
+  const bootloader_settings_t *settings;
+  bootloader_util_settings_get(&settings);
+  uint32_t const base = DFU_BANK_0_REGION_START;
+  uint32_t const effective_size = bootloader_app_size(settings->bank_0_size);
+  bool const bounded = settings->bank_0 == BANK_VALID_APP && base < start &&
+                       effective_size - 1u < start - base;
+#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
+  // The alternate slot is shared with MeshCore's internal mOTA staging.
+  // Require its whole range to be blank, including for EndF applications.
+  if (alternate) return bounded &&
+      bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
+  // A sealed installer can still occupy the old DFU bank after its prefix
+  // became authoritative. Its bytes are disposable, but new mOTA data in
+  // the same pages is not. Use this range only after it is blank.
+  if (effective_size < settings->bank_0_size &&
+      settings->bank_0_size - 1u >= start - base &&
+      !bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE)) return false;
+  // Stock apps may have no EndF trailer. Their validated, sealed DFU record
+  // bounds the app. Reuse only blank space or a copy of the installed loader.
+  return ota_delta_live_app_fits_below(start) ||
+         (bounded && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
+          (bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE) ||
+           memcmp((const void*)(uintptr_t)start, (const void*)BOOTLOADER_ADDR_START,
+                  DFU_BL_IMAGE_MAX_SIZE) == 0));
+#else
+  (void)alternate;
+  return bounded;
+#endif
+}
+
+static uint32_t bootloader_staging_candidate(void) {
+  if (bootloader_staging_safe(BOOTLOADER_ADDR_NEW_RECEIVED, false))
+    return BOOTLOADER_ADDR_NEW_RECEIVED;
+#if defined(MOTA_RAK_AUTO_STORE)
+  if (bootloader_app_is_valid() &&
+      bootloader_staging_safe(MOTA_NRF52_INTERNAL_BL_SLOT_START, true))
+    return MOTA_NRF52_INTERNAL_BL_SLOT_START;
+#endif
+  return 0;
+}
+
+static bool bootloader_staging_selected_safe(void) {
+  if (!selected_bootloader_stage || !selected_bootloader_app_valid)
+    return selected_bootloader_stage && !bootloader_app_is_valid();
+  if (!bootloader_app_is_valid()) return false;
+  const bootloader_settings_t *settings;
+  bootloader_util_settings_get(&settings);
+  uint32_t const base = DFU_BANK_0_REGION_START;
+  return settings->bank_0 == BANK_VALID_APP && base < selected_bootloader_stage &&
+         bootloader_app_size(settings->bank_0_size) - 1u < selected_bootloader_stage - base;
+}
+
+bool bootloader_staging_available(void) {
+  return bootloader_staging_selected_safe() || bootloader_staging_candidate();
+}
+
+bool bootloader_staging_begin(void) {
+  if (selected_bootloader_stage && bootloader_staging_selected_safe()) return true;
+  bootloader_staging_reset();
+  selected_bootloader_stage = bootloader_staging_candidate();
+  selected_bootloader_app_valid = selected_bootloader_stage && bootloader_app_is_valid();
+  return selected_bootloader_stage != 0;
 }
 #endif
 
@@ -479,7 +549,7 @@ static bool erase_bootloader_staging(WriteState* state) {
   }
 
 #if defined(NRF52840_XXAA)
-  if (!state->bootloaderEraseOffset && !bootloader_staging_available()) {
+  if (!state->bootloaderEraseOffset && !bootloader_staging_begin()) {
     state->aborted = true;
     return false;
   }
@@ -488,7 +558,7 @@ static bool erase_bootloader_staging(WriteState* state) {
   if (!state->bootloaderEraseOffset) {
     board_dfu_status(DFU_UI_ERASE);
   }
-  uint32_t const page_addr = BOOTLOADER_ADDR_NEW_RECEIVED + state->bootloaderEraseOffset;
+  uint32_t const page_addr = bootloader_staging_address() + state->bootloaderEraseOffset;
   flash_nrf5x_erase(page_addr, CODE_PAGE_SIZE);
   state->bootloaderEraseOffset += CODE_PAGE_SIZE;
   state->bootloaderStagingErased = state->bootloaderEraseOffset >= DFU_BL_IMAGE_MAX_SIZE;
@@ -631,7 +701,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
     if (update_kind == UF2_UPDATE_KIND_BOOTLOADER) {
       if (in_bootloader_space(block->targetAddr)) {
         uint32_t const staging_addr =
-          BOOTLOADER_ADDR_NEW_RECEIVED + (block->targetAddr - BOOTLOADER_ADDR_START);
+          bootloader_staging_address() + (block->targetAddr - BOOTLOADER_ADDR_START);
         destination_matches = flash_nrf5x_matches(staging_addr, block->data, block->payloadSize);
       } else if (in_uicr_space(block->targetAddr)) {
         destination_matches = state->has_uicr;
@@ -669,6 +739,9 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
                                         app_start, state->appWriteLimit);
 
       if (target_kind == UF2_APPLICATION_TARGET_PROGRAM) {
+#if defined(NRF52840_XXAA)
+        if (!state->appSettingsInvalidated) bootloader_staging_reset();
+#endif
         if (!prepare_app_block(block, state)) {
           return 0;
         }
@@ -708,7 +781,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
         }
 
         uint32_t const staging_addr =
-          BOOTLOADER_ADDR_NEW_RECEIVED + (block->targetAddr - BOOTLOADER_ADDR_START);
+          bootloader_staging_address() + (block->targetAddr - BOOTLOADER_ADDR_START);
         if (!flash_nrf5x_write(staging_addr, block->data, block->payloadSize, false)) {
           state->aborted = true;
           return -1;
@@ -750,7 +823,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
         state->aborted = true;
         return -1;
       }
-      uint8_t const* staged_image = (uint8_t const*)(uintptr_t)BOOTLOADER_ADDR_NEW_RECEIVED;
+      uint8_t const* staged_image = (uint8_t const*)(uintptr_t)bootloader_staging_address();
       dfu_start_packet_t const start_packet = {
         .dfu_update_mode = DFU_UPDATE_BL,
         .bl_image_size = DFU_BL_IMAGE_MAX_SIZE,

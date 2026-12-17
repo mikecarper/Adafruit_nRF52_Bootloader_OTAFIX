@@ -159,13 +159,29 @@ harness += "\nstatic void try_pending_copy(void) {\n" + copy_block.replace(
 ) + "\n}\n"
 harness += r"""
 int main(void) {
-    const uintptr_t sources[] = {BOOTLOADER_ADDR_NEW_RECEIVED, BOOTLOADER_ADDR_NEW_RECEIVED,
-                                 MOTA_NRF52_BL_SCRATCH_START, MOTA_NRF52_INTERNAL_BL_SLOT_START, 0};
-    for (unsigned i = 0; i < 5; ++i) {
-        unsigned transport = i == 0 ? DFU_DIAG_SECURE : i == 1 ? DFU_DIAG_USB : DFU_DIAG_MOTA;
-        expected = sources[i];
+    struct {
+        uintptr_t source;
+        unsigned transport;
+        unsigned page;
+    } const sources[] = {
+        {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_SECURE, 0},
+        {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_USB, 0},
+        {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_SECURE,
+         MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
+        {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_USB,
+         MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
+        {MOTA_NRF52_BL_SCRATCH_START, DFU_DIAG_MOTA,
+         MOTA_NRF52_BL_SCRATCH_START / MOTA_NRF52_FLASH_PAGE},
+        {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_MOTA,
+         MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
+        {0, DFU_DIAG_MOTA, 0},
+        {0, DFU_DIAG_USB, MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE - 1},
+    };
+    for (unsigned i = 0; i < sizeof(sources) / sizeof(sources[0]); ++i) {
+        unsigned transport = sources[i].transport;
+        expected = sources[i].source;
         for (different = 0; different <= 1; ++different) {
-            dfu_record(transport, DFU_COPY_REQUESTED, i < 2 ? 0 : expected / MOTA_NRF52_FLASH_PAGE);
+            dfu_record(transport, DFU_COPY_REQUESTED, sources[i].page);
             check_copy();
             unsigned outcome = different || !expected ? DFU_REJECTED : DFU_LOADER_INSTALLED;
             assert(((dfu_result_read(&dfu_result) >> 8) & 255) == ((transport << 4) | outcome));

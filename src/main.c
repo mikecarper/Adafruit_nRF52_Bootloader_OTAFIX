@@ -308,7 +308,9 @@ int main(void) {
 #ifdef NRF52840_XXAA
   monitor_supply();
 #endif
-  uint32_t const reason = NRF_POWER->RESETREAS;
+  uint32_t const reset_marker = *dbl_reset_mem;
+  uint32_t const reason = NRF_POWER->RESETREAS |
+                          (dfu_packed_pin_reset_seen(reset_marker) ? POWER_RESETREAS_RESETPIN_Msk : 0u);
   uint32_t const faults = POWER_RESETREAS_DOG_Msk | POWER_RESETREAS_LOCKUP_Msk;
   uint32_t const app_attempt = dfu_take_handoff(DFU_HANDOFF);
   unsigned const failures = dfu_app_failures(app_attempt, !requested_entry && (reason & faults) && !(reason & ~faults));
@@ -326,6 +328,9 @@ int main(void) {
     if (transport == DFU_DIAG_MOTA) {
       stage = (uint8_t)prior * MOTA_NRF52_FLASH_PAGE;
       if (stage != MOTA_NRF52_INTERNAL_BL_SLOT_START && stage != MOTA_NRF52_BL_SCRATCH_START) stage = 0;
+    } else if ((uint8_t)prior) {
+      stage = (uint8_t)prior * MOTA_NRF52_FLASH_PAGE;
+      if (stage != MOTA_NRF52_INTERNAL_BL_SLOT_START) stage = 0;
     }
     bool copied = stage && memcmp((void const *)BOOTLOADER_ADDR_START, (void const *)stage, DFU_BL_IMAGE_MAX_SIZE) == 0;
     dfu_record(transport, copied ? DFU_LOADER_INSTALLED : DFU_REJECTED, copied ? 0 : DFU_UI_INTEGRITY);
@@ -570,8 +575,9 @@ static void check_dfu_mode(uint8_t requested_entry) {
   bool const uf2_dfu         = (gpregret == DFU_MAGIC_UF2_RESET) || ble_usb;
   bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP) && valid_app;
 
-  bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
   uint32_t const reset_word = *dbl_reset_mem;
+  bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ||
+                                dfu_packed_pin_reset_seen(reset_word);
   bool const double_reset = reset_word == DFU_DBL_RESET_MAGIC && reason_reset_pin;
 
   // start either serial, uf2 or ble
@@ -701,7 +707,8 @@ static void check_dfu_mode(uint8_t requested_entry) {
     // Note: RESETREAS is not clear by bootloader, it should be cleared by application upon init()
     if (reason_reset_pin) {
       // Keep accepting the second press through the normal 500 ms window.
-      *dbl_reset_mem = DFU_DBL_RESET_MAGIC;
+      if (reset_word != DFU_DBL_RESET_MIXED && reset_word != DFU_DBL_RESET_FRESH)
+        *dbl_reset_mem = DFU_DBL_RESET_MAGIC;
       NRFX_DELAY_MS(DFU_DBL_RESET_DELAY);
     }
 #endif

@@ -42,6 +42,9 @@ AIRCR = 0xE000ED0C
 RESETREAS = 0x40000400
 GPREGRET = 0x4000051C
 RESET_WORD = 0x20007F7C
+FRESH_RESET = 0x5A1AD2
+MIXED_RESET = 0x5A1AD3
+EARLY_RESET = 0x5A1AD4
 DOUBLE_RESET = 0x5A1AD5
 START_APP = 0x4EE5677E
 SENTINEL = bytes(range(256)) * ((SRAM_END - SRAM) // 256)
@@ -136,7 +139,7 @@ class PackedStartup(unittest.TestCase):
         cpu.emu_start(self.vectors[1], main, count=1_000_000, timeout=2_000_000)
         self.assertNotEqual(cpu.reg_read(UC_ARM_REG_PC), main)
         pending = bytes(cpu.mem_read(RESET_WORD, 4))
-        self.assertNotIn(pending, (word(0), word(DOUBLE_RESET), word(START_APP)))
+        self.assertEqual(pending, word(EARLY_RESET))
         # A pin reset preserves SRAM but restarts the CPU and peripherals.
         second = self.machine(self.image)
         second.mem_write(SRAM, bytes(cpu.mem_read(SRAM, SRAM_END - SRAM)))
@@ -149,18 +152,42 @@ class PackedStartup(unittest.TestCase):
             self.assertEqual(retained[:RESET_WORD - SRAM], SENTINEL[:RESET_WORD - SRAM])
             self.assertEqual(retained[RESET_WORD + 4 - SRAM:], SENTINEL[RESET_WORD + 4 - SRAM:WORK - SRAM])
 
-        # A stale pin bit can coexist with a watchdog or software reset.
-        # Neither those nor explicit handoffs may turn a first tap into two.
-        for reason, request, marker in ((0, 0, pending), (3, 0, pending), (5, 0, pending),
-                                        (1, 0xB1, pending), (1, 0x6D, pending),
-                                        (1, 0, word(START_APP)), (1, 0, word(DOUBLE_RESET))):
+        # Sticky pin plus a new fault is ambiguous. It is not a second tap.
+        # Once its pin bit is cleared, two further fresh pin edges are needed.
+        for reason in (3, 5):
+            for initial in (0, EARLY_RESET, DOUBLE_RESET):
+                with self.subTest(reason=reason, initial=initial):
+                    markers = (MIXED_RESET, FRESH_RESET, DOUBLE_RESET)
+                    previous = initial
+                    for expected in markers:
+                        emu = self.machine(self.image)
+                        emu.mem_write(RESETREAS, word(reason))
+                        emu.mem_write(RESET_WORD, word(previous))
+                        writes = []
+                        emu.hook_add(UC_HOOK_MEM_WRITE,
+                                     lambda _cpu, _access, _address, _size, value, _: writes.append(value),
+                                     begin=RESETREAS, end=RESETREAS + 3)
+                        emu.emu_start(self.vectors[1], main, count=250_000, timeout=1_000_000)
+                        self.assertEqual(emu.mem_read(RESET_WORD, 4), word(expected))
+                        if expected in (MIXED_RESET, FRESH_RESET, DOUBLE_RESET):
+                            self.assertEqual(writes, [1])
+                        previous = expected
+
+        # A software reset or explicit handoff disarms the pending first tap.
+        for reason, request, marker, expected in ((0, 0, pending, 0),
+                                                   (2, 0, pending, 0),
+                                                   (4, 0, pending, 0),
+                                                   (1, 0xB1, pending, 0),
+                                                   (1, 0x6D, pending, 0),
+                                                   (1, 0, word(START_APP), START_APP),
+                                                   (1, 0, word(DOUBLE_RESET), DOUBLE_RESET)):
             with self.subTest(reason=reason, request=request, marker=marker):
                 emu = self.machine(self.image)
                 emu.mem_write(RESETREAS, word(reason))
                 emu.mem_write(GPREGRET, word(request))
                 emu.mem_write(RESET_WORD, marker)
                 emu.emu_start(self.vectors[1], main, count=250_000, timeout=1_000_000)
-                self.assertEqual(emu.mem_read(RESET_WORD, 4), marker)
+                self.assertEqual(emu.mem_read(RESET_WORD, 4), word(expected))
 
     def test_reset_expands_the_program(self):
         cpu = self.machine(self.image)

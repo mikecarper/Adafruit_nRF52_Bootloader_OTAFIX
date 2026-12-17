@@ -255,10 +255,11 @@ uf2_write_state_test: uf2_write_state_test.c $(SRC)/usb/uf2/uf2_app_flash.h \
 	$(CC) $(CFLAGS) -I $(SRC)/usb/uf2 uf2_write_state_test.c -o $@
 
 uf2_volume_test: UF2_VOLUME_FLAGS = -DMOTA_QSPI_BOOTLOADER_UPDATE
+uf2_volume_auto_test: UF2_VOLUME_FLAGS = -DMOTA_INTERNAL_BOOTLOADER_UPDATE -DMOTA_RAK_AUTO_STORE
 uf2_volume_empty_test: UF2_VOLUME_FLAGS = -DDFU_COMPACT_UI
 uf2_volume_signed_test: UF2_VOLUME_FLAGS = -DSIGNED_FW -DFORCE_UF2 -DDFU_COMPACT_UI
 uf2_volume_signed_cdc_test: UF2_VOLUME_FLAGS = -DSIGNED_FW
-UF2_VOLUME_TESTS = uf2_volume_test uf2_volume_standard_test uf2_volume_empty_test uf2_volume_signed_test uf2_volume_signed_cdc_test
+UF2_VOLUME_TESTS = uf2_volume_test uf2_volume_auto_test uf2_volume_standard_test uf2_volume_empty_test uf2_volume_signed_test uf2_volume_signed_cdc_test
 $(UF2_VOLUME_TESTS): uf2_volume_test.c $(SRC)/dfu_status.h $(SRC)/usb/tusb_config.h $(SRC)/usb/dfu_write_owner.h $(SRC)/usb/uf2/ghostfat.c $(wildcard uf2_stubs/*.h) \
                  $(wildcard $(SRC)/usb/uf2/*.h)
 	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -DNRF52840_XXAA $(UF2_VOLUME_FLAGS) \
@@ -479,6 +480,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test bootloade
 	@echo
 	./uf2_write_state_test
 	./uf2_volume_test
+	./uf2_volume_auto_test
 	./uf2_volume_standard_test
 	./uf2_volume_empty_test
 	./uf2_volume_signed_test

@@ -97,6 +97,8 @@ static void bootloader_util_settings_get(bootloader_settings_t const **s) { *s =
             "(uint32_t*)(app_addr + 4)", "(uint32_t*)(flash + app_addr + 4)").replace(
             "(uint8_t*) app_addr", "flash + app_addr").replace(
             "(const uint8_t *)app_addr", "flash + app_addr")
+        source += function(boot, "uint32_t bootloader_app_size(").replace(
+            "(const uint8_t *)base", "flash + base")
         source += function(boot, "void bootloader_seal_tail(").replace(
             "(const uint8_t *)DFU_BANK_0_REGION_START", "flash + DFU_BANK_0_REGION_START").replace(
             "(uintptr_t)app + n", "DFU_BANK_0_REGION_START + n").replace(
@@ -165,6 +167,7 @@ int main(void) {
   bank.bank_0_crc = crc16_compute(app, total, NULL);
   bootloader_settings_seal(&bank);
   assert(bootloader_app_is_valid());
+  assert(bootloader_app_size(total) == total);
   power_low = true;
   bootloader_seal_tail();
   assert(seal_word == UINT32_MAX);
@@ -173,10 +176,14 @@ int main(void) {
   const uint32_t committed = seal_word;
   assert(committed == mctail_seal(crc16_compute(app, prefix, NULL)));
   assert(bootloader_app_is_valid());
+  assert(bootloader_app_size(total) == prefix);
+  const uint32_t permanent_crc = otafix_crc32_update(0, app, prefix);
+  check(9, prefix, permanent_crc);
   for (unsigned bit=0; bit<32; ++bit) {
     seal_word = committed | (1u << bit);
     if (seal_word == committed) continue;
     assert(bootloader_app_is_valid());
+    assert(bootloader_app_size(total) == total);
     app[prefix] ^= 1;
     assert(!bootloader_app_is_valid());
     app[prefix] ^= 1;
@@ -184,12 +191,17 @@ int main(void) {
   seal_word = committed;
   memset(app + prefix, 0x55, MCTAIL_BYTES);
   assert(bootloader_app_is_valid());
+  assert(bootloader_app_size(total) == prefix);
+  check(9, prefix, permanent_crc);
   app[127] ^= 1;
   assert(!bootloader_app_is_valid());
+  assert(bootloader_app_size(total) == total);
   app[127] ^= 1;
   app[prefix-88] ^= 1;
   assert(!bootloader_app_is_valid());
+  assert(bootloader_app_size(total) == total);
   seal_word = UINT32_MAX;
+  assert(bootloader_app_size(total) == total);
   assert(!mctail_prefix(app, 0) && !mctail_prefix(app, total-1));
 
   // The live SoftDevice can have moved. Use only the recorded staging area.

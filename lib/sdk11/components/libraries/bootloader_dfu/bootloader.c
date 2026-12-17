@@ -572,6 +572,24 @@ bool bootloader_app_is_valid(void)
   return bootloader_settings_is_erased(p_bootloader_settings);
 }
 
+uint32_t bootloader_app_size(uint32_t recorded_size) {
+#ifdef MCTAIL_SEAL
+  bootloader_settings_t const *settings;
+  bootloader_util_settings_get(&settings);
+  uint32_t const base = DFU_BANK_0_REGION_START;
+  if (settings->bank_0 == BANK_VALID_APP && settings->bank_0_size == recorded_size &&
+      bootloader_settings_integrity_valid(settings) &&
+      base < BOOTLOADER_REGION_START && recorded_size <= BOOTLOADER_REGION_START - base) {
+    uint32_t const seal = *MCTAIL_SEAL;
+    if (seal == mctail_seal((uint16_t)seal)) {
+      uint32_t const prefix = mctail_prefix((const uint8_t *)base, recorded_size);
+      if (prefix && bootloader_app_is_valid()) return prefix;
+    }
+  }
+#endif
+  return recorded_size;
+}
+
 bool bootloader_app_is_utility(void) {
   bootloader_settings_t const *settings;
   bootloader_util_settings_get(&settings);
@@ -1180,7 +1198,7 @@ void bootloader_dfu_image_info(uint8_t *out) {
 
   bootloader_settings_t const *settings;
   bootloader_util_settings_get(&settings);
-  uint32_t const size = settings->bank_0_size;
+  uint32_t size = settings->bank_0_size;
   uint32_t base;
   if (settings->bank_0 == BANK_VALID_SD) {
     // During migration the live SoftDevice may already describe a different base.
@@ -1194,6 +1212,7 @@ void bootloader_dfu_image_info(uint8_t *out) {
     if (app_copy_pending(settings)) return;
 #endif
     base = DFU_BANK_0_REGION_START;
+    if (out[1]) size = bootloader_app_size(size);
   }
 
   // Never fingerprint data storage using an unknown or torn image length.
