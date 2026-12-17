@@ -12,6 +12,7 @@ class SignedTemplatesWorkflowTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("  workflow_dispatch:\n", workflow)
         self.assertIn("OTAFIX_SOURCE_TAG: v0.11.0-OTAFIX2.4.18", workflow)
+        self.assertIn("OTAFIX_BOOT_VERSION: '0x020412FF'", workflow)
         self.assertIn('test "$GITHUB_REF_TYPE" = tag', workflow)
         self.assertIn('test "$(git describe --dirty --always --tags)" = "$OTAFIX_SOURCE_TAG"', workflow)
         self.assertIn("if len(QUALIFIED_BOARDS) != 23:", workflow)

@@ -8,7 +8,7 @@ permissions:
 
 env:
   OTAFIX_SOURCE_TAG: v0.11.0-OTAFIX2.4.18
-  OTAFIX_BOOT_VERSION: 0x020412FF
+  OTAFIX_BOOT_VERSION: '0x020412FF'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
