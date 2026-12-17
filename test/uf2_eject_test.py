@@ -188,7 +188,9 @@ enum { STATE_USB_MOUNTED, STATE_WRITING_STARTED, STATE_WRITING_FINISHED };
 #define PRINTF(...) ((void)0)
 #define PRINT_HEX(...) ((void)0)
 static uint32_t current[4], staged[4];
-#define BOOTLOADER_ADDR_NEW_RECEIVED staged
+#define BOOTLOADER_ADDR_NEW_RECEIVED ((uintptr_t)staged)
+#define bootloader_staging_address() BOOTLOADER_ADDR_NEW_RECEIVED
+#define CODE_PAGE_SIZE 4096u
 #define BOOTLOADER_ADDR_START current
 #define DFU_BL_IMAGE_MAX_SIZE sizeof(staged)
 typedef struct { int status_code; bool restart_into_bootloader; } dfu_update_status_t;
@@ -378,7 +380,9 @@ enum { UF2_UPDATE_KIND_BOOTLOADER = 2, DFU_RESET = 4,
 #define PRINT_HEX(...) ((void)0)
 enum { STATE_USB_MOUNTED, STATE_WRITING_STARTED, STATE_WRITING_FINISHED, SD_MBR_COMMAND_COPY_BL };
 static uint32_t current[2], staged[2];
-#define BOOTLOADER_ADDR_NEW_RECEIVED staged
+#define BOOTLOADER_ADDR_NEW_RECEIVED ((uintptr_t)staged)
+#define bootloader_staging_address() BOOTLOADER_ADDR_NEW_RECEIVED
+#define CODE_PAGE_SIZE 4096u
 #define BOOTLOADER_ADDR_START current
 #define DFU_BL_IMAGE_MAX_SIZE sizeof(staged)
 typedef struct {

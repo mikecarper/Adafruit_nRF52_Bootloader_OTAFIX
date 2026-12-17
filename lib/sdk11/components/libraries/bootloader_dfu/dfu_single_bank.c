@@ -351,6 +351,12 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
         m_functions.activate = dfu_activate_app;
     }
 
+#ifdef SECURE_DFU_BOOTLOADER
+    // Any accepted non-bootloader transfer releases a staging slot selected
+    // by an interrupted Secure or UF2 bootloader update this boot.
+    if (!IS_UPDATING_BL(m_start_packet)) bootloader_staging_reset();
+#endif
+
 #ifdef DUAL_BLE_DFU
     m_secure_transfer = secure_command;
 #else
@@ -407,11 +413,7 @@ uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootload
 #else
     if (bootloader) return NRF_ERROR_FORBIDDEN;
 #endif
-    uint32_t const result = start_packet(&start, true);
-#ifdef SECURE_DFU_BOOTLOADER
-    if (result == NRF_SUCCESS && !bootloader) bootloader_staging_reset();
-#endif
-    return result;
+    return start_packet(&start, true);
 }
 #endif
 

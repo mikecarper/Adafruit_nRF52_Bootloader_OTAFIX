@@ -31,7 +31,7 @@ def encode_thumb_calls(raw):
     return bytes(encoded)
 
 
-def pack(raw, *, thumb_calls=False):
+def pack(raw, *, thumb_calls=False, level=10):
     filtered = encode_thumb_calls(raw) if thumb_calls else raw
     upkr = shutil.which("upkr")
     if not upkr:
@@ -39,7 +39,7 @@ def pack(raw, *, thumb_calls=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "code").write_bytes(filtered)
-        for args in (["-l", "10", "code", "packed"], ["-u", "packed", "decoded"]):
+        for args in (["-l", str(level), "code", "packed"], ["-u", "packed", "decoded"]):
             result = subprocess.run([upkr, "--nrf52", *args], cwd=root, capture_output=True)
             if result.returncode:
                 raise RuntimeError(f"Upkr {args[0]} failed: {result.stderr.decode(errors='replace')}")
@@ -74,6 +74,9 @@ def pack_elf(path, objcopy):
         boot = elf.get_section_by_name(".flash_entry")["sh_addr"]
     payload = pack(raw, thumb_calls=thumb_calls)
     end = start + len(payload)
+    if raw and end > limit:
+        payload = pack(raw, thumb_calls=thumb_calls, level=11)
+        end = start + len(payload)
     if not raw or end > limit:
         raise ValueError(f"invalid packed image: {len(raw)} code bytes, {end - boot} flash bytes "
                          f"used, {limit - boot} available")

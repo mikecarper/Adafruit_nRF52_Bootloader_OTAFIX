@@ -147,33 +147,43 @@ class Sender:
         receipt = asyncio.create_task(self.response(4, timeout=FINAL_EXECUTE_TIMEOUT))
         write = None
         attempts = 0
+
+        async def exchange():
+            nonlocal write, attempts
+            while self.client.is_connected and not receipt.done():
+                attempts += 1
+                log('FINAL_EXECUTE_ATTEMPT', attempt=attempts)
+                write = asyncio.create_task(self.client.write_gatt_char(CONTROL, b'\x04', response=True))
+                done, _ = await asyncio.wait({write, receipt}, return_when=asyncio.FIRST_COMPLETED)
+                if receipt in done:
+                    # The protocol receipt is authoritative even if the ATT
+                    # write fails or hangs as the peer activates/disconnects.
+                    break
+                try:
+                    await write
+                except Exception as exc:
+                    log('FINAL_EXECUTE_WRITE_ERROR', error=str(exc), attempts=attempts)
+                    # Never retry an uncertain ATT write. A receipt already
+                    # in flight may still arrive within the original deadline.
+                    break
+                await asyncio.wait({receipt}, timeout=FINAL_EXECUTE_RETRY_INTERVAL)
+            # A receipt can still be queued for dispatch when the disconnect
+            # callback runs. Allow it within the same deadline, but send no
+            # more writes on a closed link and never infer success from it.
+            if await receipt:
+                raise RuntimeError('invalid EXECUTE response length')
+
         try:
             # Includes GATT writes: a stalled ATT write must not extend the
             # overall deadline. Never overlap or retry an uncertain ATT write.
-            async with asyncio.timeout(FINAL_EXECUTE_TIMEOUT):
-                while self.client.is_connected and not receipt.done():
-                    attempts += 1
-                    log('FINAL_EXECUTE_ATTEMPT', attempt=attempts)
-                    write = asyncio.create_task(self.client.write_gatt_char(CONTROL, b'\x04', response=True))
-                    done, _ = await asyncio.wait({write, receipt}, return_when=asyncio.FIRST_COMPLETED)
-                    if receipt in done:
-                        # The protocol receipt is authoritative even if the ATT
-                        # write fails or hangs as the peer activates/disconnects.
-                        break
-                    try:
-                        await write
-                    except Exception as exc:
-                        log('FINAL_EXECUTE_WRITE_ERROR', error=str(exc), attempts=attempts)
-                        # Never retry an uncertain ATT write. A receipt already
-                        # in flight may still arrive within the original deadline.
-                        break
-                    await asyncio.wait({receipt}, timeout=FINAL_EXECUTE_RETRY_INTERVAL)
-                # A receipt can still be queued for dispatch when the disconnect
-                # callback runs. Allow it within the same deadline, but send no
-                # more writes on a closed link and never infer success from it.
-                if await receipt:
-                    raise RuntimeError('invalid EXECUTE response length')
-        except TimeoutError:
+            if hasattr(asyncio, 'timeout'):
+                async with asyncio.timeout(FINAL_EXECUTE_TIMEOUT):
+                    await exchange()
+            else:
+                # asyncio.timeout was added in Python 3.11. wait_for gives the
+                # whole exchange one deadline and propagates caller cancellation.
+                await asyncio.wait_for(exchange(), timeout=FINAL_EXECUTE_TIMEOUT)
+        except (TimeoutError, asyncio.TimeoutError):
             unconfirmed(f'no valid receipt within {FINAL_EXECUTE_TIMEOUT:g} seconds', attempts=attempts)
         finally:
             tasks = [task for task in (receipt, write) if task is not None]

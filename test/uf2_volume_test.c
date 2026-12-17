@@ -418,6 +418,8 @@ static void test_bootloader_writes(void) {
   assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&uicr, &state) == -1);
   assert(state.aborted);
 
+  // The completed bootloader update reboots before this independent image.
+  bootloader_staging_reset();
   state = (WriteState){0};
   live_app_fits = false;
   app_settings.bank_0_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START + 4u;
@@ -426,6 +428,8 @@ static void test_bootloader_writes(void) {
   assert(state.aborted && erases == previous_erases);
 #if defined(MOTA_QSPI_BOOTLOADER_UPDATE)
   // A stock app lacks EndF. Its sealed size alone cannot authorize unknown scratch.
+  // A fresh boot forgets ownership of the previous transfer's staging pages.
+  bootloader_staging_reset();
   app_settings.bank_0_size = CODE_PAGE_SIZE;
   app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
   memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
@@ -441,13 +445,25 @@ static void test_bootloader_writes(void) {
   app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
   state = (WriteState){0};
   send_bootloader_block(&first, &state);
+  // Erasing a stage inside the recorded bank can break its full-bank CRC.
+  // A retry still owns the selected slot until reset or an app update.
+  app_valid = false;
+  state = (WriteState){0};
+  send_bootloader_block(&first, &state);
+  bootloader_staging_reset();
+  state = (WriteState){0};
+  unsigned const before_retry = erases;
+  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
+  assert(state.aborted && erases == before_retry);
   // A subsequent bootloader update can reuse a byte-identical prior staging copy.
+  app_valid = true;
   memcpy(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, flash_image + BOOTLOADER_ADDR_START,
          DFU_BL_IMAGE_MAX_SIZE);
   state = (WriteState){0};
   send_bootloader_block(&first, &state);
 #endif
   live_app_fits = true;
+  bootloader_staging_reset();
   app_valid = false;
   unsigned const before_damaged = erases;
   state = (WriteState){0};
@@ -490,13 +506,15 @@ static void test_alternate_bootloader_staging(void) {
   assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
   assert(state.numWritten == 1u && flash_image[BOOTLOADER_ADDR_NEW_RECEIVED] == primary_byte);
 
-  // A failed MSC session can retry in the same boot after its stage is no
-  // longer blank. A power cycle loses ownership and safely refuses it.
+  // An erased page may invalidate the recorded full-bank app CRC. The
+  // selected slot still belongs to this boot, but not to a later boot.
+  app_valid = false;
   state = (WriteState){0};
   send_bootloader_block(&first, &state);
   assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
   bootloader_staging_reset();
   assert(!bootloader_staging_available());
+  app_valid = true;
 
   // The recorded DFU image can include a disposable installer. Its
   // validated permanent prefix determines whether the primary slot fits.

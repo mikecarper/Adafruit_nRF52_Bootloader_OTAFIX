@@ -72,35 +72,9 @@ static uint32_t dfu_ble_peer_data_set(dfu_ble_peer_data_t * p_peer_data)
         return NRF_ERROR_NULL;
     }
 
-    uint32_t src = (uint32_t)p_peer_data;
-    uint32_t dst = (uint32_t)&m_peer_data;
-    // Calculating length in order to check if destination is residing inside source.
-    // Source inside the the destination (calculation underflow) is safe a source is read before
-    // written to destination so that when destination grows into source, the source data is no
-    // longer needed.
-    uint32_t len = dst - src;
-
-    if (src == dst)
-    {
-        // Do nothing as source and destination are identical, just calculate crc below.
-    }
-    else if (len < sizeof(dfu_ble_peer_data_t))
-    {
-        uint32_t i = 0;
-
-        dst += sizeof(dfu_ble_peer_data_t);
-        src += sizeof(dfu_ble_peer_data_t);
-
-        // Copy byte wise backwards when facing overlapping structures.
-        while (i++ <= sizeof(dfu_ble_peer_data_t))
-        {
-            *((uint8_t *)dst--) = *((uint8_t *)src--);
-        }
-    }
-    else
-    {
-        memcpy((void *)dst, (void *)src, sizeof(dfu_ble_peer_data_t));
-    }
+    // The application may point into the retained record. Copy exactly the
+    // peer data and leave its adjacent CRC word untouched until recalculation.
+    memmove(&m_peer_data, p_peer_data, sizeof(m_peer_data));
 
     m_peer_data_crc = crc16_compute((uint8_t *)&m_peer_data, sizeof(m_peer_data), NULL);
 

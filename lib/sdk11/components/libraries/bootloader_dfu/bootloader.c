@@ -545,7 +545,7 @@ bool bootloader_app_is_valid(void)
     // Only a complete complementary word can supersede the whole-bank
     // checksum. A torn write leaves the unmodified original authoritative.
     uint32_t const seal = *MCTAIL_SEAL;
-    if (seal == mctail_seal((uint16_t)seal)) {
+    if ((uint16_t)(seal ^ (seal >> 16)) == UINT16_MAX) {
       uint32_t const n = mctail_prefix((const uint8_t *)app_addr, image_size);
       if (n) return reset_code_addr < app_addr + n &&
                     crc16_compute((const uint8_t *)app_addr, n, NULL) == (uint16_t)seal &&
@@ -578,10 +578,9 @@ uint32_t bootloader_app_size(uint32_t recorded_size) {
   bootloader_util_settings_get(&settings);
   uint32_t const base = DFU_BANK_0_REGION_START;
   if (settings->bank_0 == BANK_VALID_APP && settings->bank_0_size == recorded_size &&
-      bootloader_settings_integrity_valid(settings) &&
       base < BOOTLOADER_REGION_START && recorded_size <= BOOTLOADER_REGION_START - base) {
     uint32_t const seal = *MCTAIL_SEAL;
-    if (seal == mctail_seal((uint16_t)seal)) {
+    if ((uint16_t)(seal ^ (seal >> 16)) == UINT16_MAX) {
       uint32_t const prefix = mctail_prefix((const uint8_t *)base, recorded_size);
       if (prefix && bootloader_app_is_valid()) return prefix;
     }

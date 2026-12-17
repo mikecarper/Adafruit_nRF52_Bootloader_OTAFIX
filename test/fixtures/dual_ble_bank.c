@@ -23,10 +23,15 @@
 #define BOOTLOADER_ADDR_NEW_RECEIVED (MOTA_NRF52_EXTRAFS_START - DFU_BL_IMAGE_MAX_SIZE)
 static bool room;
 static bool bootloader_staging_available(void) { return room; }
-static bool bootloader_staging_begin(void) { return bootloader_staging_available(); }
+static bool stage_selected;
+static bool bootloader_staging_begin(void) {
+    if (!bootloader_staging_available()) return false;
+    stage_selected = true;
+    return true;
+}
 static uint32_t bootloader_staging_address(void) { return BOOTLOADER_ADDR_NEW_RECEIVED; }
 static unsigned staging_resets;
-static void bootloader_staging_reset(void) { ++staging_resets; }
+static void bootloader_staging_reset(void) { ++staging_resets; stage_selected = false; }
 #endif
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + DFU_IMAGE_MAX_SIZE_FULL; }
 #define VERIFY_SUCCESS(code) do { if (code) return code; } while (0)
@@ -225,6 +230,7 @@ int main(void) {
     assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE - 4, digest, true) == NRF_ERROR_FORBIDDEN);
     assert(!erases && !invalidations);
     assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE, digest, true) == NRF_SUCCESS);
+    assert(stage_selected);
     assert(pending_clear && pending_clear->block_id == BOOTLOADER_ADDR_NEW_RECEIVED);
     assert(dfu_base_address + DFU_BL_IMAGE_MAX_SIZE == MOTA_NRF52_EXTRAFS_START);
     complete_erase();
@@ -237,7 +243,7 @@ int main(void) {
 #endif
     assert(dfu_secure_start(sizeof(words), digest, false) == NRF_SUCCESS);
 #ifdef SECURE_DFU_BOOTLOADER
-    assert(staging_resets == 1);
+    assert(staging_resets == 1 && !stage_selected);
 #endif
     assert(pending_clear && pending_clear->block_id == DFU_BANK_0_REGION_START);
     assert(erases == 1 && callbacks == 0);
@@ -255,7 +261,20 @@ int main(void) {
     dfu_register_callback(callback);
     init_accepted = false;
     callbacks = erases = stores = 0;
+#ifdef SECURE_DFU_BOOTLOADER
+    // A failed Legacy start preserves the selected bootloader stage. Once the
+    // application start is accepted, that same-boot selection must be released.
+    assert(bootloader_staging_begin());
+    unsigned const resets_before_legacy = staging_resets;
+    low_power = true;
+    assert(dfu_start_pkt_handle(&start) == NRF_ERROR_FORBIDDEN);
+    assert(stage_selected && staging_resets == resets_before_legacy);
+    low_power = false;
+#endif
     assert(dfu_start_pkt_handle(&start) == NRF_SUCCESS && callbacks == 1 && last_packet == START_PACKET);
+#ifdef SECURE_DFU_BOOTLOADER
+    assert(!stage_selected && staging_resets == resets_before_legacy + 1);
+#endif
     assert(dfu_data_pkt_handle(&data) == NRF_ERROR_INVALID_STATE);
     uint8_t const signed_init[] = {@SIGNED_INIT@};
     uint32_t init_words[sizeof(signed_init) / sizeof(uint32_t)];

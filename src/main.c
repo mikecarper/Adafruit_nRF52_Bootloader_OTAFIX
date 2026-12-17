@@ -324,14 +324,27 @@ int main(void) {
   uint32_t const prior = dfu_result_read(&dfu_result);
   if (((prior >> 8) & 15) == DFU_COPY_REQUESTED) {
     uint8_t const transport = (prior >> 12) & 15;
+    uint8_t const stage_page = (uint8_t)prior;
     uintptr_t stage = BOOTLOADER_ADDR_NEW_RECEIVED;
     if (transport == DFU_DIAG_MOTA) {
-      stage = (uint8_t)prior * MOTA_NRF52_FLASH_PAGE;
-      if (stage != MOTA_NRF52_INTERNAL_BL_SLOT_START && stage != MOTA_NRF52_BL_SCRATCH_START) stage = 0;
-    } else if ((uint8_t)prior) {
-      stage = (uint8_t)prior * MOTA_NRF52_FLASH_PAGE;
-      if (stage != MOTA_NRF52_INTERNAL_BL_SLOT_START) stage = 0;
+#if defined(MOTA_QSPI_BOOTLOADER_UPDATE) && !defined(MOTA_RAK_AUTO_STORE)
+      stage = stage_page == MOTA_NRF52_BL_SCRATCH_START / MOTA_NRF52_FLASH_PAGE ?
+              MOTA_NRF52_BL_SCRATCH_START : 0;
+#else
+      stage = stage_page == MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE ?
+              MOTA_NRF52_INTERNAL_BL_SLOT_START :
+              stage_page == MOTA_NRF52_BL_SCRATCH_START / MOTA_NRF52_FLASH_PAGE ?
+              MOTA_NRF52_BL_SCRATCH_START : 0;
+#endif
     }
+#if defined(MOTA_RAK_AUTO_STORE)
+    else if (stage_page) {
+      stage = stage_page == MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE ?
+              MOTA_NRF52_INTERNAL_BL_SLOT_START : 0;
+    }
+#else
+    else if (stage_page) stage = 0;
+#endif
     bool copied = stage && memcmp((void const *)BOOTLOADER_ADDR_START, (void const *)stage, DFU_BL_IMAGE_MAX_SIZE) == 0;
     dfu_record(transport, copied ? DFU_LOADER_INSTALLED : DFU_REJECTED, copied ? 0 : DFU_UI_INTEGRITY);
   }
@@ -576,9 +589,12 @@ static void check_dfu_mode(uint8_t requested_entry) {
   bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP) && valid_app;
 
   uint32_t const reset_word = *dbl_reset_mem;
-  bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ||
-                                dfu_packed_pin_reset_seen(reset_word);
+  bool const reason_reset_pin = (dfu_boot_context[0] & POWER_RESETREAS_RESETPIN_Msk) != 0;
+#ifdef OTAFIX_PACKED_CODE
+  bool const double_reset = reset_word == DFU_DBL_RESET_MAGIC;
+#else
   bool const double_reset = reset_word == DFU_DBL_RESET_MAGIC && reason_reset_pin;
+#endif
 
   // start either serial, uf2 or ble
   bool dfu_start = _ota_dfu || serial_only_dfu || uf2_dfu || double_reset;
@@ -668,11 +684,13 @@ static void check_dfu_mode(uint8_t requested_entry) {
 #endif
   // Capture observed entry conditions before the automatic transport and
   // recovery policies change dfu_start. No additional button sampling.
-  dfu_boot_context[1] = (double_reset ? 1 : 0) |
-                        (dfu_start && !double_reset && !explicit_ble && !serial_only_dfu && !uf2_dfu ? 2 : 0) |
-                        (explicit_ble ? 4 : 0) | (serial_only_dfu ? 8 : 0) | (uf2_dfu ? 16 : 0) |
-                        (copy_needs_recovery ? 32 : 0) | (!valid_app ? 64 : 0) |
-                        (!just_start_app && app_single_tap ? 128 : 0);
+  dfu_boot_context[1] = (uint8_t)double_reset |
+                        ((uint8_t)(dfu_start && !double_reset && !explicit_ble &&
+                                   !serial_only_dfu && !uf2_dfu) << 1) |
+                        ((uint8_t)explicit_ble << 2) | ((uint8_t)serial_only_dfu << 3) |
+                        ((uint8_t)uf2_dfu << 4) | ((uint8_t)copy_needs_recovery << 5) |
+                        ((uint8_t)!valid_app << 6) |
+                        ((uint8_t)(!just_start_app && app_single_tap) << 7);
   // An already armed trial rollback always gets first chance to recover.
   if (!rollback_first && dfu_boot_loop) dfu_start = true;
   if (!rollback_first && !just_start_app && app_single_tap) {

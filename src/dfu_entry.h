@@ -12,10 +12,14 @@
 #define DFU_DBL_RESET_MAGIC 0x005A1AD5u
 #define DFU_DBL_RESET_APP   0x4EE5677Eu
 
+_Static_assert(DFU_DBL_RESET_MIXED == DFU_DBL_RESET_FRESH + 1u &&
+                   DFU_DBL_RESET_EARLY == DFU_DBL_RESET_MIXED + 1u &&
+                   DFU_DBL_RESET_MAGIC == DFU_DBL_RESET_EARLY + 1u,
+               "packed reset markers must remain contiguous");
+
 static inline bool dfu_packed_pin_reset_seen(uint32_t marker) {
 #ifdef OTAFIX_PACKED_CODE
-  return marker == DFU_DBL_RESET_MIXED || marker == DFU_DBL_RESET_FRESH ||
-         marker == DFU_DBL_RESET_MAGIC;
+  return marker - DFU_DBL_RESET_FRESH <= DFU_DBL_RESET_MAGIC - DFU_DBL_RESET_FRESH;
 #else
   (void)marker;
   return false;
@@ -48,7 +52,7 @@ static inline uint32_t dfu_ble_start_marker(uint32_t magic) {
   return (magic & ~DFU_MAGIC_OTA_PHASE_BITS) == DFU_MAGIC_OTA_RESET ? magic | DFU_MAGIC_OTA_START_BIT : magic;
 }
 
-static inline bool dfu_ble_start_interrupted(uint32_t magic) {
+static __attribute__((noinline, unused)) bool dfu_ble_start_interrupted(uint32_t magic) {
   return magic == DFU_MAGIC_OTA_START_APP ||
          (magic & ~DFU_MAGIC_OTA_PHASE_BITS) == (DFU_MAGIC_OTA_RESET | DFU_MAGIC_OTA_START_BIT);
 }

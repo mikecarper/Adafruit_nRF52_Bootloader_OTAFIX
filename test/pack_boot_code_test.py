@@ -60,6 +60,11 @@ class PackedBootCodeTest(unittest.TestCase):
         self.assertEqual(stored, len(payload) - 6)
         self.assertEqual(self.decode(payload[6:], len(raw)), raw)
 
+    def test_level_11_stream_decodes_with_firmware(self):
+        raw = random.Random(4631).randbytes(8500)
+        payload = pack_boot_code.pack(raw, level=11)
+        self.assertEqual(self.decode(payload[6:], len(raw)), raw)
+
     def test_long_match_and_exact_lengths(self):
         raw = b'ABC' * 8192
         stream = pack_boot_code.pack(raw)[6:]

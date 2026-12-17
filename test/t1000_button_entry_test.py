@@ -27,6 +27,10 @@ class T1000ButtonTests(unittest.TestCase):
         watchdog = (ROOT / "src/watchdog.c").read_text()
         constants = main[main.index("#define DFU_MAGIC_SERIAL_ONLY_RESET"):
                          main.index("#define BOOTLOADER_VERSION_REGISTER")]
+        reset_context_start = main.index("uint32_t const reset_marker = *dbl_reset_mem;")
+        reset_context = main[reset_context_start:main.index("  uint32_t const faults =", reset_context_start)]
+        context_start = main.index("dfu_boot_context[0] =", reset_context_start)
+        context_assignment = main[context_start:main.index(";", context_start) + 1]
         pending_start = main.index("if (bootloader_dfu_sd_in_progress())")
         pending_copy = main[pending_start:main.index("\n#ifdef MOTA_DUAL_BOOT_ENABLED", pending_start)]
         harness = r'''
@@ -96,6 +100,7 @@ static struct { uint32_t RUNSTATUS, CONFIG, CRV, RREN, TASKS_START; } watchdog;
 #define __WFE() abort()
 static void otafix_watchdog_feed(void) { abort(); }
 static uint32_t now_ms, held_until, gpio_reads, usb_calls, ble_calls, dfu_calls;
+static uint32_t reset_wait_marker = UINT32_MAX;
 static uint32_t primary_reads, secondary_reads;
 static uint32_t last_timeout;
 static bool last_ota, last_cancel, release_after_qualification, second_held;
@@ -121,7 +126,10 @@ static uint32_t nrf_gpio_pin_read(uint32_t pin) {
   return BUTTON_PULL == NRF_GPIO_PIN_PULLDOWN ? pressed : !pressed;
 }
 #endif
-static void delay_ms(uint32_t milliseconds) { now_ms += milliseconds; }
+static void delay_ms(uint32_t milliseconds) {
+  if (milliseconds == 500u) reset_wait_marker = dbl_reset_word;
+  now_ms += milliseconds;
+}
 #define NRFX_DELAY_MS(x) delay_ms(x)
 static bool utility;
 static bool bootloader_app_is_utility(void) { return utility; }
@@ -211,6 +219,7 @@ int main(int argc, char **argv) {
   if (atoi(argv[21]) >= 0) power.RESETREAS = (uint32_t)atoi(argv[21]);
   uint8_t const requested_entry = (uint8_t)power.GPREGRET;
 '''
+        harness += reset_context + "  unsigned const failures = 0;\n  " + context_assignment + "\n"
         harness += pending_copy
         harness += r'''
   check_dfu_mode(requested_entry);
@@ -220,11 +229,12 @@ int main(int argc, char **argv) {
          "\"gpio_reads\":%u,\"pull\":%u,\"button\":%u,"
          "\"primary_reads\":%u,\"secondary_reads\":%u,"
          "\"recovery_magic\":%u,\"insert_watch\":%u,\"wait_for_phone\":%u,"
-         "\"serial_only\":%u,\"reset_word\":%u}\n",
+         "\"serial_only\":%u,\"reset_word\":%u,\"reset_wait_marker\":%u,"
+         "\"reset_context\":%u}\n",
          dfu_boot_context[1], now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
          last_cancel, gpio_reads, BUTTON_PULL, BUTTON_DFU,
          primary_reads, secondary_reads, power.GPREGRET, insert_watch, wait_for_phone,
-         serial_only, dbl_reset_word);
+         serial_only, dbl_reset_word, reset_wait_marker, dfu_boot_context[0]);
   return 0;
 }
 '''
@@ -393,18 +403,21 @@ int main(int argc, char **argv) {
     def test_ambiguous_pin_reason_needs_two_fresh_edges(self):
         for board in ("heltec_t096", "heltec_t114", *self.rak3401_boards):
             for marker in (0x5A1AD3, 0x5A1AD2, 0x5A1AD5):
-                with self.subTest(board=board, marker=marker):
-                    # The packed startup consumed the sticky pin bit. It
-                    # retains the real fault reason for diagnostics.
-                    state = self.run_entry(board=board, reset_marker=marker,
-                                           reset_reason=2, host=True)
-                    if marker == 0x5A1AD5:
-                        self.assertEqual((state["entry"], state["usb_calls"],
-                                          state["dfu_calls"], state["reset_word"]), (1, 1, 1, 0))
-                    else:
-                        self.assertEqual((state["entry"], state["usb_calls"],
-                                          state["dfu_calls"], state["elapsed_ms"],
-                                          state["reset_word"]), (0, 0, 0, 500, 0))
+                for reason in (0, 2):
+                    with self.subTest(board=board, marker=marker, reason=reason):
+                        # The packed startup cleared the sticky pin bit. The
+                        # retained marker restores pin context through main.
+                        state = self.run_entry(board=board, reset_marker=marker,
+                                               reset_reason=reason, host=True)
+                        self.assertEqual(state["reset_context"] & 1, 1)
+                        if marker == 0x5A1AD5:
+                            self.assertEqual((state["entry"], state["usb_calls"],
+                                              state["dfu_calls"], state["reset_word"]), (1, 1, 1, 0))
+                        else:
+                            self.assertEqual((state["entry"], state["usb_calls"],
+                                              state["dfu_calls"], state["elapsed_ms"],
+                                              state["reset_wait_marker"], state["reset_word"]),
+                                             (0, 0, 0, 500, marker, 0))
 
     def test_double_reset_probes_usb_then_falls_back_to_ble(self):
         for board in self.binaries:

@@ -169,7 +169,8 @@ class SecureDfuUploaderTest(unittest.TestCase):
                 mock.patch.object(asyncio, 'wait_for', side_effect=bounded_wait), \
                 mock.patch.object(uploader, 'log') as log:
             if expect_failure:
-                with self.assertRaises((RuntimeError, ConnectionError, TimeoutError)) as failure:
+                with self.assertRaises((RuntimeError, ConnectionError, TimeoutError,
+                                        asyncio.TimeoutError)) as failure:
                     asyncio.run(run())
                 self.assertFalse(any(call.args[0] == 'PASS' for call in log.call_args_list))
                 if fault in ('low_power_at_boundary', 'reject_full_page'):
@@ -335,12 +336,23 @@ class SecureDfuUploaderTest(unittest.TestCase):
             client = types.SimpleNamespace(is_connected=True, write_gatt_char=mock.AsyncMock(side_effect=write))
             sender = uploader.Sender(client)
             task = asyncio.create_task(sender.execute(final=True))
-            await wrote.wait()
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
-            client.write_gatt_char.assert_awaited_once()
-            self.assertEqual(asyncio.all_tasks(), {asyncio.current_task()})
+            write_started = asyncio.create_task(wrote.wait())
+            try:
+                done, _ = await asyncio.wait({task, write_started}, timeout=1,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if task in done:
+                    await task  # Surface an early error instead of waiting forever for a write.
+                    self.fail('final EXECUTE completed before starting a GATT write')
+                self.assertIn(write_started, done, 'final EXECUTE did not start a GATT write')
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                client.write_gatt_char.assert_awaited_once()
+                self.assertEqual(asyncio.all_tasks(), {asyncio.current_task()})
+            finally:
+                task.cancel()
+                write_started.cancel()
+                await asyncio.gather(task, write_started, return_exceptions=True)
         with mock.patch.object(uploader, 'log') as log:
             asyncio.run(run())
             self.assertFalse(any(call.args[0] in ('PASS', 'UNCONFIRMED') for call in log.call_args_list))

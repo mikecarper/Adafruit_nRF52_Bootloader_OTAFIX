@@ -460,19 +460,26 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
 
 #if defined(NRF52840_XXAA)
 STATIC_ASSERT(MOTA_NRF52_INTERNAL_BL_SLOT_START + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52_APP_END);
+#if defined(MOTA_RAK_AUTO_STORE)
 static uint32_t selected_bootloader_stage;
-static bool selected_bootloader_app_valid;
 
 uint32_t bootloader_staging_address(void) {
   return selected_bootloader_stage ? selected_bootloader_stage : BOOTLOADER_ADDR_NEW_RECEIVED;
 }
+#else
+// The other boards have one fixed scratch address.
+static bool fixed_stage_selected;
+#endif
 
 void bootloader_staging_reset(void) {
+#if defined(MOTA_RAK_AUTO_STORE)
   selected_bootloader_stage = 0;
-  selected_bootloader_app_valid = false;
+#else
+  fixed_stage_selected = false;
+#endif
 }
 
-static bool bootloader_staging_safe(uint32_t start, bool alternate) {
+static __attribute__((cold)) bool bootloader_staging_safe(uint32_t start, bool alternate) {
   if (!bootloader_app_is_valid()) {
     // A missing first app page does not make other programmed pages free.
     return bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
@@ -482,8 +489,10 @@ static bool bootloader_staging_safe(uint32_t start, bool alternate) {
   bootloader_util_settings_get(&settings);
   uint32_t const base = DFU_BANK_0_REGION_START;
   uint32_t const effective_size = bootloader_app_size(settings->bank_0_size);
-  bool const bounded = settings->bank_0 == BANK_VALID_APP && base < start &&
-                       effective_size - 1u < start - base;
+  // app_is_valid() already requires BANK_VALID_APP for a recorded image.
+  // A debugger-flashed image with blank settings has an unbounded erased
+  // size, which also fails this range check.
+  bool const bounded = base < start && effective_size - 1u < start - base;
 #if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
   // The alternate slot is shared with MeshCore's internal mOTA staging.
   // Require its whole range to be blank, including for EndF applications.
@@ -508,39 +517,38 @@ static bool bootloader_staging_safe(uint32_t start, bool alternate) {
 #endif
 }
 
+#if defined(MOTA_RAK_AUTO_STORE)
 static uint32_t bootloader_staging_candidate(void) {
   if (bootloader_staging_safe(BOOTLOADER_ADDR_NEW_RECEIVED, false))
     return BOOTLOADER_ADDR_NEW_RECEIVED;
-#if defined(MOTA_RAK_AUTO_STORE)
   if (bootloader_app_is_valid() &&
       bootloader_staging_safe(MOTA_NRF52_INTERNAL_BL_SLOT_START, true))
     return MOTA_NRF52_INTERNAL_BL_SLOT_START;
-#endif
   return 0;
 }
 
-static bool bootloader_staging_selected_safe(void) {
-  if (!selected_bootloader_stage || !selected_bootloader_app_valid)
-    return selected_bootloader_stage && !bootloader_app_is_valid();
-  if (!bootloader_app_is_valid()) return false;
-  const bootloader_settings_t *settings;
-  bootloader_util_settings_get(&settings);
-  uint32_t const base = DFU_BANK_0_REGION_START;
-  return settings->bank_0 == BANK_VALID_APP && base < selected_bootloader_stage &&
-         bootloader_app_size(settings->bank_0_size) - 1u < selected_bootloader_stage - base;
+__attribute__((cold)) bool bootloader_staging_available(void) {
+  return selected_bootloader_stage || bootloader_staging_candidate();
 }
 
-bool bootloader_staging_available(void) {
-  return bootloader_staging_selected_safe() || bootloader_staging_candidate();
-}
-
-bool bootloader_staging_begin(void) {
-  if (selected_bootloader_stage && bootloader_staging_selected_safe()) return true;
-  bootloader_staging_reset();
+__attribute__((cold)) bool bootloader_staging_begin(void) {
+  // Selection owns this slot until reset or an application update. Erasing a
+  // full-bank staging page can invalidate the old app CRC during this boot.
+  if (selected_bootloader_stage) return true;
   selected_bootloader_stage = bootloader_staging_candidate();
-  selected_bootloader_app_valid = selected_bootloader_stage && bootloader_app_is_valid();
   return selected_bootloader_stage != 0;
 }
+#else
+__attribute__((cold)) bool bootloader_staging_available(void) {
+  return fixed_stage_selected || bootloader_staging_safe(BOOTLOADER_ADDR_NEW_RECEIVED, false);
+}
+
+__attribute__((cold)) bool bootloader_staging_begin(void) {
+  if (fixed_stage_selected) return true;
+  fixed_stage_selected = bootloader_staging_safe(BOOTLOADER_ADDR_NEW_RECEIVED, false);
+  return fixed_stage_selected;
+}
+#endif
 #endif
 
 static bool erase_bootloader_staging(WriteState* state) {

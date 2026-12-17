@@ -149,7 +149,8 @@ static int compare_staged(const void *a, const void *b, size_t n) {
 static void check_copy(void) {
 """
 start = source.index("uint32_t const prior = dfu_result_read(&dfu_result);")
-harness += source[start:source.index("\n#endif", start)].replace("memcmp(", "compare_staged(") + "\n}\n"
+harness += source[start:source.index("\n#endif\n\n  // Populate Boot Address", start)].replace(
+    "memcmp(", "compare_staged(") + "\n}\n"
 harness += function(core, "uint32_t bootloader_dfu_sd_update_continue(void)")
 harness += function((crc / "crc16.c").read_text(), "uint16_t crc16_compute(") + "\n"
 harness += function(source, "static uint8_t pending_copy_transport(void)")
@@ -166,16 +167,31 @@ int main(void) {
     } const sources[] = {
         {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_SECURE, 0},
         {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_USB, 0},
+        {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_LEGACY, 0},
+#if defined(MOTA_RAK_AUTO_STORE)
         {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_SECURE,
          MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
         {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_USB,
          MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
+#else
+        // Non-RAK transports have one fixed source. A retained page hint must
+        // never redirect their verification to another region.
+        {0, DFU_DIAG_SECURE, MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
+        {0, DFU_DIAG_USB, MOTA_NRF52_BL_SCRATCH_START / MOTA_NRF52_FLASH_PAGE},
+        {0, DFU_DIAG_LEGACY, 0xff},
+#endif
         {MOTA_NRF52_BL_SCRATCH_START, DFU_DIAG_MOTA,
          MOTA_NRF52_BL_SCRATCH_START / MOTA_NRF52_FLASH_PAGE},
+#if defined(MOTA_RAK_AUTO_STORE) || !defined(MOTA_QSPI_BOOTLOADER_UPDATE)
         {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_MOTA,
          MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
+#else
+        // QSPI-only boards produce E0000 and reject an E2000 mOTA hint.
+        {0, DFU_DIAG_MOTA, MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
+#endif
         {0, DFU_DIAG_MOTA, 0},
         {0, DFU_DIAG_USB, MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE - 1},
+        {0, DFU_DIAG_MOTA, 0xff},
     };
     for (unsigned i = 0; i < sizeof(sources) / sizeof(sources[0]); ++i) {
         unsigned transport = sources[i].transport;
@@ -238,12 +254,15 @@ int main(void) {
 }
 """
 with tempfile.TemporaryDirectory() as temp:
-    binary = Path(temp) / ("copy.exe" if os.name == "nt" else "copy")
-    subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
-                    "-I", str(src), "-I", str(libraries / "bootloader_dfu"),
-                    "-I", str(crc),
-                    str(src / "bootloader_settings_guard.c"), "-x", "c", "-", "-o", str(binary)],
-                   input=harness, text=True, check=True)
-    subprocess.run([str(binary)], check=True)
+    for profile, flag in (("rak", "-DMOTA_RAK_AUTO_STORE=1"),
+                          ("qspi", "-DMOTA_QSPI_BOOTLOADER_UPDATE=1"),
+                          ("internal", "-DMOTA_INTERNAL_BOOTLOADER_UPDATE=1")):
+        binary = Path(temp) / (f"copy-{profile}.exe" if os.name == "nt" else f"copy-{profile}")
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        flag, "-I", str(src), "-I", str(libraries / "bootloader_dfu"),
+                        "-I", str(crc),
+                        str(src / "bootloader_settings_guard.c"), "-x", "c", "-", "-o", str(binary)],
+                       input=harness, text=True, check=True)
+        subprocess.run([str(binary)], check=True)
 
 print("bootloader handoff reset checks passed")
