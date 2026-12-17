@@ -141,7 +141,8 @@ static void mbr_init_sd(void) {
       !dfu_ble_start_interrupted(power.GPREGRET)) abort();
 }
 static void led_state(int state) { (void)state; }
-static void usb_init(bool cdc_only) { (void)cdc_only; usb_calls++; }
+static bool serial_only;
+static void usb_init(bool cdc_only) { serial_only = cdc_only; usb_calls++; }
 static void usb_teardown(void) {}
 bool usb_wait_for_mount(uint32_t timeout_ms) {
   if (timeout_ms != DFU_USB_ENUMERATION_TIMEOUT_MS) abort();
@@ -198,7 +199,10 @@ int main(int argc, char **argv) {
   repress_after_release = atoi(argv[8]);
   application_valid = atoi(argv[9]);
   rollback_pending = atoi(argv[10]);
-  if (atoi(argv[11])) power.RESETREAS = POWER_RESETREAS_RESETPIN_Msk;
+  if (atoi(argv[11])) {
+    power.RESETREAS = POWER_RESETREAS_RESETPIN_Msk;
+    dbl_reset_word = DFU_DBL_RESET_EARLY;
+  }
   if (atoi(argv[6])) {
     dbl_reset_word = DFU_DBL_RESET_MAGIC;
     power.RESETREAS = POWER_RESETREAS_RESETPIN_Msk;
@@ -213,14 +217,18 @@ int main(int argc, char **argv) {
          "\"dfu_calls\":%u,\"ota\":%u,\"timeout_ms\":%u,\"cancel\":%u,"
          "\"gpio_reads\":%u,\"pull\":%u,\"button\":%u,"
          "\"primary_reads\":%u,\"secondary_reads\":%u,"
-         "\"recovery_magic\":%u,\"insert_watch\":%u,\"wait_for_phone\":%u}\n",
+         "\"recovery_magic\":%u,\"insert_watch\":%u,\"wait_for_phone\":%u,"
+         "\"serial_only\":%u,\"reset_word\":%u}\n",
          dfu_boot_context[1], now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
          last_cancel, gpio_reads, BUTTON_PULL, BUTTON_DFU,
-         primary_reads, secondary_reads, power.GPREGRET, insert_watch, wait_for_phone);
+         primary_reads, secondary_reads, power.GPREGRET, insert_watch, wait_for_phone,
+         serial_only, dbl_reset_word);
   return 0;
 }
 '''
         profiles = {
+            "heltec_t096": ("heltec_t096", ["-DDUAL_BLE_DFU=1"]),
+            "heltec_t114": ("heltec_t114", ["-DDUAL_BLE_DFU=1"]),
             "t1000_e": ("t1000_e", ["-DREQUIRE_SINGLE_BUTTON=1", "-DDUAL_BLE_DFU=1"]),
             "pca10056": ("pca10056", ["-DMOTA_ROLLBACK_ENABLED=1"]),
             "wismesh_tag": ("wismesh_tag", []),
@@ -371,12 +379,19 @@ int main(int argc, char **argv) {
 
     rak3401_boards = ("wiscore_rak3401", "wiscore_rak3401_auto", "wiscore_rak3401_rak13302_w25q16")
 
+    def test_first_pin_reset_waits_then_disarms(self):
+        for board in self.binaries:
+            with self.subTest(board=board):
+                state = self.run_entry(board=board, pin_reset=True)
+                self.assertEqual((state["dfu_calls"], state["elapsed_ms"], state["reset_word"]), (0, 500, 0))
+
     def test_double_reset_probes_usb_then_falls_back_to_ble(self):
-        for board in ("t1000_e", "meshtracker_x1", "wismesh_tag", "rak_recovery", *self.rak3401_boards):
+        for board in self.binaries:
             for app_valid in (False, True):
                 for host in (False, True):
                     with self.subTest(board=board, app_valid=app_valid, host=host):
                         state = self.run_entry(board=board, double_reset=True, valid_app=app_valid, host=host)
+                        self.assertEqual((state["serial_only"], state["reset_word"]), (0, 0))
                         self.assertEqual((state["usb_calls"], state["dfu_calls"], state["ble_calls"],
                                           state["ota"], state["cancel"], state["timeout_ms"]),
                                          (1, 1, not host, not host, 1, 0))
@@ -399,6 +414,7 @@ int main(int argc, char **argv) {
         for magic in (0x4e, 0x57):
             with self.subTest(magic=magic):
                 state = self.run_entry(double_reset=True, magic=magic, host=False)
+                self.assertEqual(state["serial_only"], magic == 0x4e)
                 self.assertEqual((state["usb_calls"], state["ble_calls"], state["ota"], state["timeout_ms"]),
                                  (1, 0, 0, 30000))
 

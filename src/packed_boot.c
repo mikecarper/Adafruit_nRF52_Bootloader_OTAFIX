@@ -2,6 +2,7 @@
  * The application and staging media never supply compressed executable code. */
 #define OTAFIX_CRC32_IMPLEMENTATION
 #include "crc32.h"
+#include "dfu_entry.h"
 #include "watchdog.h"
 #include "packed_upkr.h"
 #include "nrf.h"
@@ -31,6 +32,19 @@ void packed_boot_init(void) {
   uint32_t expected_crc;
   uint16_t stored;
   otafix_watchdog_feed();
+
+  // A second press can interrupt unpacking or the application CRC check.
+  // EARLY records the first press without selecting DFU on this boot. Only
+  // a fresh pin reset may promote it, never a handoff or a latched pin bit
+  // accompanying a watchdog or software reset.
+  if (NRF_POWER->RESETREAS == POWER_RESETREAS_RESETPIN_Msk && !NRF_POWER->GPREGRET) {
+    volatile uint32_t *const tap = (volatile uint32_t *)DFU_DBL_RESET_MEM;
+    uint32_t const previous = *tap;
+    if (previous != DFU_DBL_RESET_APP && previous != DFU_DBL_RESET_MAGIC) {
+      *tap = previous == DFU_DBL_RESET_EARLY ? DFU_DBL_RESET_MAGIC : DFU_DBL_RESET_EARLY;
+    }
+  }
+
   if ((uintptr_t)__packed_limit - (uintptr_t)input < sizeof(expected_crc) + sizeof(stored)) goto invalid;
   __builtin_memcpy(&expected_crc, input, sizeof(expected_crc));
   input += sizeof(expected_crc);

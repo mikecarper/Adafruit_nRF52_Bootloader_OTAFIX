@@ -129,10 +129,7 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 #define DFU_MAGIC_SLOT_A                0x70u
 #define DFU_MAGIC_SLOT_B                0x71u
 
-#define DFU_DBL_RESET_MAGIC             0x5A1AD5      // SALADS
-#define DFU_DBL_RESET_APP               0x4ee5677e
 #define DFU_DBL_RESET_DELAY             500
-#define DFU_DBL_RESET_MEM               0x20007F7C
 
 #define BOOTLOADER_VERSION_REGISTER     NRF_TIMER2->CC[0]
 #define DFU_SERIAL_STARTUP_INTERVAL     1000
@@ -151,7 +148,7 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 //--------------------------------------------------------------------+
 //
 //--------------------------------------------------------------------+
-uint32_t* dbl_reset_mem = ((uint32_t*) DFU_DBL_RESET_MEM);
+static volatile uint32_t *const dbl_reset_mem = (volatile uint32_t *)DFU_DBL_RESET_MEM;
 
 // true if ble, false if serial
 bool _ota_dfu = false;
@@ -574,11 +571,11 @@ static void check_dfu_mode(uint8_t requested_entry) {
   bool const dfu_skip        = (gpregret == DFU_MAGIC_SKIP) && valid_app;
 
   bool const reason_reset_pin = (NRF_POWER->RESETREAS & POWER_RESETREAS_RESETPIN_Msk) ? true : false;
-  bool const double_reset = ((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin;
+  uint32_t const reset_word = *dbl_reset_mem;
+  bool const double_reset = reset_word == DFU_DBL_RESET_MAGIC && reason_reset_pin;
 
   // start either serial, uf2 or ble
-  bool dfu_start = _ota_dfu || serial_only_dfu || uf2_dfu ||
-                   (((*dbl_reset_mem) == DFU_DBL_RESET_MAGIC) && reason_reset_pin);
+  bool dfu_start = _ota_dfu || serial_only_dfu || uf2_dfu || double_reset;
 
   // Clear GPREGRET if it is our values
   if ((dfu_start || gpregret == DFU_MAGIC_SKIP) && !dfu_ble_recovery_magic(gpregret)) {
@@ -652,7 +649,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
   _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_DFU_OTA));
 #endif
 
-  bool const just_start_app = valid_app && !dfu_start && (*dbl_reset_mem) == DFU_DBL_RESET_APP;
+  bool const just_start_app = valid_app && !dfu_start && reset_word == DFU_DBL_RESET_APP;
   bool const app_single_tap = APP_ASKS_FOR_SINGLE_TAP_RESET();
 
 #if defined(MOTA_HAS_RESTORE_RECORD)
@@ -703,10 +700,8 @@ static void check_dfu_mode(uint8_t requested_entry) {
 #else
     // Note: RESETREAS is not clear by bootloader, it should be cleared by application upon init()
     if (reason_reset_pin) {
-      // Register our first reset for double reset detection
-      (*dbl_reset_mem) = DFU_DBL_RESET_MAGIC;
-
-      // if RST is pressed during this delay (double reset)--> if will enter dfu
+      // Keep accepting the second press through the normal 500 ms window.
+      *dbl_reset_mem = DFU_DBL_RESET_MAGIC;
       NRFX_DELAY_MS(DFU_DBL_RESET_DELAY);
     }
 #endif

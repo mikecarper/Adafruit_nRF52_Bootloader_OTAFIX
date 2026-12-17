@@ -39,6 +39,11 @@ SRAM = 0x20000000
 WORK = 0x20008000
 SRAM_END = 0x20040000
 AIRCR = 0xE000ED0C
+RESETREAS = 0x40000400
+GPREGRET = 0x4000051C
+RESET_WORD = 0x20007F7C
+DOUBLE_RESET = 0x5A1AD5
+START_APP = 0x4EE5677E
 SENTINEL = bytes(range(256)) * ((SRAM_END - SRAM) // 256)
 
 
@@ -120,6 +125,42 @@ class PackedStartup(unittest.TestCase):
         cpu.hook_add(UC_HOOK_MEM_WRITE, reset_or_retained_write, begin=AIRCR, end=AIRCR)
         cpu.emu_start(self.vectors[1], 0, timeout=10_000_000, count=35_000_000)
         return events
+
+    def test_two_pin_resets_during_unpack(self):
+        # Reset again while the first boot is still decoding, well before
+        # main and the whole-application CRC. Only the tap word may change.
+        cpu = self.machine(self.image)
+        cpu.mem_write(RESETREAS, word(1))
+        cpu.mem_write(RESET_WORD, word(0))
+        main = self.symbols["main"] & ~1
+        cpu.emu_start(self.vectors[1], main, count=1_000_000, timeout=2_000_000)
+        self.assertNotEqual(cpu.reg_read(UC_ARM_REG_PC), main)
+        pending = bytes(cpu.mem_read(RESET_WORD, 4))
+        self.assertNotIn(pending, (word(0), word(DOUBLE_RESET), word(START_APP)))
+        # A pin reset preserves SRAM but restarts the CPU and peripherals.
+        second = self.machine(self.image)
+        second.mem_write(SRAM, bytes(cpu.mem_read(SRAM, SRAM_END - SRAM)))
+        second.mem_write(RESETREAS, word(1))
+        second.emu_start(self.vectors[1], main, count=35_000_000, timeout=10_000_000)
+        self.assertEqual(second.reg_read(UC_ARM_REG_PC), main)
+        self.assertEqual(second.mem_read(RESET_WORD, 4), word(DOUBLE_RESET))
+        for emu in (cpu, second):
+            retained = bytes(emu.mem_read(SRAM, WORK - SRAM))
+            self.assertEqual(retained[:RESET_WORD - SRAM], SENTINEL[:RESET_WORD - SRAM])
+            self.assertEqual(retained[RESET_WORD + 4 - SRAM:], SENTINEL[RESET_WORD + 4 - SRAM:WORK - SRAM])
+
+        # A stale pin bit can coexist with a watchdog or software reset.
+        # Neither those nor explicit handoffs may turn a first tap into two.
+        for reason, request, marker in ((0, 0, pending), (3, 0, pending), (5, 0, pending),
+                                        (1, 0xB1, pending), (1, 0x6D, pending),
+                                        (1, 0, word(START_APP)), (1, 0, word(DOUBLE_RESET))):
+            with self.subTest(reason=reason, request=request, marker=marker):
+                emu = self.machine(self.image)
+                emu.mem_write(RESETREAS, word(reason))
+                emu.mem_write(GPREGRET, word(request))
+                emu.mem_write(RESET_WORD, marker)
+                emu.emu_start(self.vectors[1], main, count=250_000, timeout=1_000_000)
+                self.assertEqual(emu.mem_read(RESET_WORD, 4), marker)
 
     def test_reset_expands_the_program(self):
         cpu = self.machine(self.image)

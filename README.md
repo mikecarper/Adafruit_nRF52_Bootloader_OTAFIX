@@ -933,7 +933,11 @@ signed bootloader `.mota` path and an accepted exact-board bootloader-update UF2
 do not perform that erase during a same-layout update.
 
 The recommended way to install the bootloader is using the UF2 file.  
-Download the UF2 file for your board (they can be found in the releases with filenames beginning with `update-` and ending in `_mbr.uf2`), enter UF2 mode (usually by double pressing the reset button within 0.5s) and copy the UF2 file across. The `_mbr` artifact contains the MBR and bootloader; internal, SD-card, and QSPI apply support are determined by the exact board target. Packages ending in `_s140_<version>.zip` additionally contain the SoftDevice.
+1. Download the `update-…_mbr.uf2` release file for your exact board.
+2. Connect to a computer with a USB data cable. On boards with a **RESET** button, press it twice within half a second. If the drive doesn't appear, try MeshCore's `uf2reset` command where supported.
+3. Copy the UF2 file to the drive.
+
+The `_mbr` file contains the MBR and bootloader. The exact board target determines internal, SD-card, and QSPI apply support. Packages ending in `_s140_<version>.zip` also contain the SoftDevice.
 
 For Bluetooth updates with a client that selects **Legacy DFU**, choose the
 exact-board Legacy application or combined SoftDevice+bootloader ZIP.
