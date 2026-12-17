@@ -933,7 +933,7 @@ signed bootloader `.mota` path and an accepted exact-board bootloader-update UF2
 do not perform that erase during a same-layout update.
 
 The recommended way to install the bootloader is using the UF2 file.  
-1. Download the `update-…_mbr.uf2` release file for your exact board.
+1. Download the `update-*_mbr.uf2` release file for your exact board.
 2. Connect to a computer with a USB data cable. On boards with a **RESET** button, press it twice within half a second. If the drive doesn't appear, try MeshCore's `uf2reset` command where supported.
 3. Copy the UF2 file to the drive.
 
