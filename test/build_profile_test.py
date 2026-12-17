@@ -54,6 +54,20 @@ with Path(os.environ["OTAFIX_FAKE_CC_LOG"]).open("a", encoding="utf-8") as strea
 """
 
 
+class CiReleaseWorkflowTest(unittest.TestCase):
+    def test_ci_releases_only_after_publication_and_dispatch_stays_build_only(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        events, jobs = workflow.split("\njobs:\n", 1)
+        self.assertIn("  release:\n    types:\n      - published\n", events)
+        self.assertIn("workflow_dispatch:\n    inputs:\n      release_build:", events)
+        self.assertIn('test "$GITHUB_REF_TYPE" = tag', jobs)
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.release_build", jobs)
+        release_job = jobs.split("\n  release:\n", 1)[1]
+        release_gate = release_job.split("\n    needs:", 1)[0]
+        self.assertIn("github.event_name == 'release'", release_gate)
+        self.assertNotIn("workflow_dispatch", release_gate)
+
+
 class BuildProfileTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tempdir = tempfile.TemporaryDirectory(prefix="otafix-profile-")
