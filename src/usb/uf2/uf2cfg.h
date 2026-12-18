@@ -36,7 +36,7 @@
 #include "ota_layout.h"
 #define BOOTLOADER_ADDR_NEW_RECEIVED  (MOTA_NRF52_EXTRAFS_START-DFU_BL_IMAGE_MAX_SIZE)
 bool bootloader_staging_available(void);
-bool bootloader_staging_begin(void);
+bool bootloader_staging_begin(bool allow_endf_scan);
 uint32_t bootloader_staging_address(void);
 void bootloader_staging_reset(void);
 void bootloader_copy_staged(uintptr_t source);

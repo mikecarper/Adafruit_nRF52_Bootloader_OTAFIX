@@ -359,7 +359,7 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
     // the normal single-bank install, preserving the data partitions.
     m_staged = m_start_packet.bl_image_size == DFU_BL_IMAGE_MAX_SIZE &&
                m_start_packet.sd_image_size <= base - MBR_SIZE &&
-               (!m_start_packet.sd_image_size || bootloader_app_is_valid()) && bootloader_staging_begin();
+               (!m_start_packet.sd_image_size || bootloader_app_is_valid()) && bootloader_staging_begin(secure_command);
     m_sd_prefix = 0;
     m_storage_handle_app.block_id = base;
     if (m_staged)

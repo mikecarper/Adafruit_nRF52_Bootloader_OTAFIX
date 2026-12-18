@@ -2,6 +2,7 @@
 
 - On supported boards, the DFU screen explains how to switch between USB and Bluetooth. A manual USB request allows 30 seconds to connect a cable.
 - Nordic BLE and serial bootloader updates can preserve the application when the installed loader finds a suitable staging area. Back up settings and keep the exact application available. Older loaders or a lack of space can require reinstalling the application.
+- Legacy serial and Bluetooth updates skip a slow application hash during startup. If the bootloader cannot confirm a safe staging area in time, a separate application install may be needed.
 - T1000-E retains both Bluetooth update protocols and USB within the existing flash layout.
 - Fast double RESET presses now reach the USB drive, including presses during bootloader startup.
 - Compatible MeshCore installers can reclaim their embedded bootloader after the permanent application is verified.

@@ -29,8 +29,9 @@ bool bootloader_app_is_valid(void) { return true; }
 #define BOOTLOADER_ADDR_NEW_RECEIVED (MOTA_NRF52_EXTRAFS_START - DFU_BL_IMAGE_MAX_SIZE)
 static bool room;
 static bool bootloader_staging_available(void) { return room; }
-static bool stage_selected;
-static bool bootloader_staging_begin(void) {
+static bool stage_selected, stage_allows_endf;
+static bool bootloader_staging_begin(bool allow_endf_scan) {
+    stage_allows_endf = allow_endf_scan;
     if (!bootloader_staging_available()) return false;
     stage_selected = true;
     return true;
@@ -243,7 +244,9 @@ static void check_loader(bool ble, bool available, unsigned prefix, bool corrupt
     memset(stack_image, 0x55, sizeof(stack_image));
     assert(!dfu_init());
     dfu_register_callback(callback);
+    stage_allows_endf = true;
     assert(!dfu_start_pkt_handle(&start));
+    assert(!stage_allows_endf);
     assert(!dfu_init_bytes_handle(prefix ? combined : plain, sizeof(plain)) && !dfu_init_pkt_complete());
     unsigned total = prefix + sizeof(staged);
     for (unsigned pos = 0; pos < total;) {
@@ -326,7 +329,7 @@ int main(void) {
 #ifdef SECURE_DFU_BOOTLOADER
     // A failed Legacy start preserves the selected bootloader stage. Once the
     // application start is accepted, that same-boot selection must be released.
-    assert(bootloader_staging_begin());
+    assert(bootloader_staging_begin(true));
     unsigned const resets_before_legacy = staging_resets;
     low_power = true;
     assert(dfu_start_pkt_handle(&start) == NRF_ERROR_FORBIDDEN);

@@ -470,7 +470,7 @@ void bootloader_staging_reset(void) {
   selected_bootloader_stage = 0;
 }
 
-static __attribute__((cold)) uint32_t bootloader_staging_candidate(void) {
+static __attribute__((cold)) uint32_t bootloader_staging_candidate(bool allow_endf_scan) {
   uint32_t const start = BOOTLOADER_ADDR_NEW_RECEIVED;
   // Validate the installed image once. Repeating its full CRC or searching
   // for an EndF beyond a known boundary can miss the serial START deadline.
@@ -492,10 +492,14 @@ static __attribute__((cold)) uint32_t bootloader_staging_candidate(void) {
       if (bounded && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
           (blank || memcmp((const void *)(uintptr_t)start, (const void *)BOOTLOADER_ADDR_START,
                            DFU_BL_IMAGE_MAX_SIZE) == 0)) return start;
-      if (ota_delta_live_app_fits_below(start)) return start;
+      // Legacy DFU needs its START acknowledgement within one second.
+      // Hashing a large app can take several seconds. Leave uncertain
+      // scratch untouched and look for an erased alternate slot instead.
+      if (allow_endf_scan && ota_delta_live_app_fits_below(start)) return start;
     }
   }
 #else
+  (void)allow_endf_scan;
   if (bounded) return start;
 #endif
   // The app can prepare a free span before DFU. Check every word in ten
@@ -512,14 +516,14 @@ static __attribute__((cold)) uint32_t bootloader_staging_candidate(void) {
 }
 
 __attribute__((cold)) bool bootloader_staging_available(void) {
-  return selected_bootloader_stage || bootloader_staging_candidate();
+  return selected_bootloader_stage || bootloader_staging_candidate(true);
 }
 
-__attribute__((cold)) bool bootloader_staging_begin(void) {
+__attribute__((cold)) bool bootloader_staging_begin(bool allow_endf_scan) {
   // Selection owns this slot until reset or an application update. Erasing a
   // full-bank staging page can invalidate the old app CRC during this boot.
   if (selected_bootloader_stage) return true;
-  selected_bootloader_stage = bootloader_staging_candidate();
+  selected_bootloader_stage = bootloader_staging_candidate(allow_endf_scan);
   return selected_bootloader_stage != 0;
 }
 #endif
@@ -530,7 +534,7 @@ static bool erase_bootloader_staging(WriteState* state) {
   }
 
 #if defined(NRF52840_XXAA)
-  if (!state->bootloaderEraseOffset && !bootloader_staging_begin()) {
+  if (!state->bootloaderEraseOffset && !bootloader_staging_begin(true)) {
     state->aborted = true;
     return false;
   }

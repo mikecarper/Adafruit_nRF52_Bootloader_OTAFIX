@@ -23,6 +23,7 @@ _Static_assert(CFG_TUD_MSC == 1, "Expected a UF2 volume");
 static uint8_t flash_image[1024u * 1024u];
 static unsigned erases, programs, invalidations, bootloader_writes, bootloader_validations;
 static bool live_app_fits = true;
+static unsigned endf_checks;
 static bool app_valid = true;
 static uint32_t permanent_app_size;
 uint32_t bootloader_app_size(uint32_t recorded_size) {
@@ -125,6 +126,7 @@ bool bootloader_flash_is_erased(uint32_t start, uint32_t end) {
 }
 bool ota_delta_live_app_fits_below(uint32_t ceiling) {
   assert(ceiling == BOOTLOADER_ADDR_NEW_RECEIVED);
+  endf_checks++;
   return live_app_fits;
 }
 uint32_t dfu_image_policy_validate(const uint8_t *image, uint32_t size,
@@ -434,6 +436,16 @@ static void test_bootloader_writes(void) {
   app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
   memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
   flash_image[BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE - 1] = 0x55;
+  // A valid MeshCore app followed by dirty scratch triggered a 4.4 s
+  // serial START on GAT562. Legacy cannot wait for the EndF hash.
+  unsigned const checks = endf_checks;
+  live_app_fits = true;
+  assert(!bootloader_staging_begin(false));
+  assert(endf_checks == checks && erases == previous_erases);
+  assert(bootloader_staging_begin(true));
+  assert(endf_checks == checks + 1 && erases == previous_erases);
+  bootloader_staging_reset();
+  live_app_fits = false;
   state = (WriteState){0};
   assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
   assert(state.aborted && erases == previous_erases);
@@ -521,12 +533,12 @@ static void test_alternate_bootloader_staging(void) {
   permanent_app_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START;
   memset(flash_image + ALTERNATE_BOOTLOADER_STAGE, 0xff, DFU_BL_IMAGE_MAX_SIZE);
   flash_image[BOOTLOADER_ADDR_NEW_RECEIVED] = 0x4du;
-  assert(bootloader_staging_begin());
+  assert(bootloader_staging_begin(false));
   assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
   assert(flash_image[BOOTLOADER_ADDR_NEW_RECEIVED] == 0x4du);
   bootloader_staging_reset();
   memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
-  assert(bootloader_staging_begin());
+  assert(bootloader_staging_begin(false));
   assert(bootloader_staging_address() == BOOTLOADER_ADDR_NEW_RECEIVED);
   bootloader_staging_reset();
   permanent_app_size = 0;
@@ -549,13 +561,13 @@ static void test_blank_page_scan(void) {
   flash_image[first + DFU_BL_IMAGE_MAX_SIZE - 1] = 0;
   assert(!bootloader_staging_available());
   flash_image[first + DFU_BL_IMAGE_MAX_SIZE - 1] = 0xff;
-  assert(bootloader_staging_begin() && bootloader_staging_address() == first);
+  assert(bootloader_staging_begin(false) && bootloader_staging_address() == first);
   bootloader_staging_reset();
   // One word in the installed application must disqualify the whole span.
   app_settings.bank_0_size = first - DFU_BANK_0_REGION_START + 4;
   assert(!bootloader_staging_available());
   memset(flash_image + MOTA_NRF52_APP_END - DFU_BL_IMAGE_MAX_SIZE, 0xff, DFU_BL_IMAGE_MAX_SIZE);
-  assert(bootloader_staging_begin());
+  assert(bootloader_staging_begin(false));
   assert(bootloader_staging_address() + DFU_BL_IMAGE_MAX_SIZE == MOTA_NRF52_APP_END);
   bootloader_staging_reset();
   live_app_fits = true;
