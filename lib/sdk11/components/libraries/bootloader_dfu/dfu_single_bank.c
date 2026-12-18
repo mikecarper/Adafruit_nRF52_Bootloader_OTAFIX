@@ -31,11 +31,12 @@
 #include "legacy_serial_write.h"
 
 #include "boards.h"
-#ifdef DUAL_BLE_DFU
-#include "secure_dfu_ble.h"
-#ifdef SECURE_DFU_BOOTLOADER
+#ifdef DFU_STAGED_BOOTLOADER
 #include "usb/uf2/uf2cfg.h"
 #endif
+#ifdef DUAL_BLE_DFU
+#include "secure_dfu_ble.h"
+
 #include "sha256.h"
 #include "crc16.h"
 static bool m_secure_transfer;
@@ -46,6 +47,17 @@ static dfu_state_t                  m_dfu_state;                /**< Current DFU
 static uint32_t                     m_image_size;               /**< Size of the image that will be transmitted. */
 static uint8_t                      m_first_page[CODE_PAGE_SIZE] __attribute__((aligned(4)));
 static bool                         m_waiting_for_first_page;
+#ifdef DFU_STAGED_BOOTLOADER
+static bool m_staged;
+static uint32_t m_sd_prefix;
+
+bool dfu_staged_bootloader_ready(void)
+{
+    return m_staged && m_dfu_state == DFU_STATE_ACTIVATING;
+}
+#else
+#define m_sd_prefix 0u
+#endif
 
 static dfu_start_packet_t           m_start_packet;             /**< Start packet received for this update procedure. Contains update mode and image sizes information to be used for image transfer. */
 static uint8_t                      m_init_packet[128];         /**< Init packet, can hold CRC, Hash, Signed Hash and similar, for image validation, integrety check and authorization checking. */
@@ -94,7 +106,7 @@ static void pstorage_callback_handler(pstorage_handle_t * p_handle,
                     dfu_page_erased[0] = 1;
                 }
 
-                m_data_written = 0;
+                m_data_written = m_sd_prefix;
                 m_functions.cleared();
                 m_dfu_state = DFU_STATE_RX_DATA_PKT;
                 // Secure DFU awaits its bank-open callback. Legacy already
@@ -142,7 +154,7 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
     if ( is_ota() )
     {
         // Setup for lazy erase
-        dfu_image_page_count = NRFX_CEIL_DIV(m_image_size, CODE_PAGE_SIZE);
+        dfu_image_page_count = NRFX_CEIL_DIV(image_size, CODE_PAGE_SIZE);
 
         if (dfu_image_page_count < 1) dfu_image_page_count = 1; // This should not happen
 
@@ -155,7 +167,7 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
     }
     else
     {
-        flash_nrf5x_erase(DFU_BANK_0_REGION_START, CODE_PAGE_SIZE);
+        flash_nrf5x_erase(dfu_base_address, CODE_PAGE_SIZE);
 
         // invoke complete callback
         pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE, dfu_power_low() ? NRF_ERROR_FORBIDDEN : NRF_SUCCESS, NULL, 0);
@@ -167,9 +179,9 @@ static void dfu_prepare_func_app_erase(uint32_t image_size)
  */
 static void dfu_cleared_func_app(void)
 {
-#ifdef SECURE_DFU_BOOTLOADER
+#ifdef DFU_STAGED_BOOTLOADER
     // Staging never changes the installed application's boot record.
-    if (m_secure_transfer && IS_UPDATING_BL(m_start_packet)) return;
+    if (m_staged) return;
 #endif
     dfu_update_status_t update_status = { 0 };
     update_status.status_code = DFU_BANK_0_ERASED;
@@ -263,6 +275,10 @@ static uint32_t dfu_activate_app(void)
  */
 static uint32_t dfu_activate_bl(void)
 {
+#ifdef DFU_STAGED_BOOTLOADER
+    // The main loop issues COPY_BL after the transport has released flash.
+    if (m_staged) return NRF_SUCCESS;
+#endif
     dfu_update_status_t update_status = {0};
 
     update_status.status_code = DFU_UPDATE_BOOT_COMPLETE;
@@ -338,6 +354,22 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
     m_functions.prepare  = dfu_prepare_func_app_erase;
     m_functions.cleared  = dfu_cleared_func_app;
 
+#ifdef DFU_STAGED_BOOTLOADER
+    // Prefer a separate slot for a full bootloader. If none fits, use
+    // the normal single-bank install, preserving the data partitions.
+    m_staged = m_start_packet.bl_image_size == DFU_BL_IMAGE_MAX_SIZE &&
+               m_start_packet.sd_image_size <= base - MBR_SIZE &&
+               (!m_start_packet.sd_image_size || bootloader_app_is_valid()) && bootloader_staging_begin();
+    m_sd_prefix = 0;
+    m_storage_handle_app.block_id = base;
+    if (m_staged)
+    {
+        m_storage_handle_app.block_id = bootloader_staging_address();
+        m_sd_prefix = m_start_packet.sd_image_size;
+        m_functions.activate = dfu_activate_bl;
+    }
+    else
+#endif
     if (IS_UPDATING_SD(m_start_packet))
     {
         m_functions.activate = dfu_activate_sd;
@@ -351,10 +383,8 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
         m_functions.activate = dfu_activate_app;
     }
 
-#ifdef SECURE_DFU_BOOTLOADER
-    // Any accepted non-bootloader transfer releases a staging slot selected
-    // by an interrupted Secure or UF2 bootloader update this boot.
-    if (!IS_UPDATING_BL(m_start_packet)) bootloader_staging_reset();
+#ifdef DFU_STAGED_BOOTLOADER
+    if (!m_staged) bootloader_staging_reset();
 #endif
 
 #ifdef DUAL_BLE_DFU
@@ -400,14 +430,8 @@ uint32_t dfu_secure_start(uint32_t size, const uint8_t digest[32], bool bootload
     memcpy(m_secure_digest, digest, sizeof(m_secure_digest));
     dfu_start_packet_t start = {.dfu_update_mode = DFU_UPDATE_APP, .app_image_size = size};
 #ifdef SECURE_DFU_BOOTLOADER
-    // A new COMMAND may follow an interrupted transfer of either kind.
-    m_storage_handle_app.block_id = DFU_BANK_0_REGION_START;
     if (bootloader) {
-        if (size != DFU_BL_IMAGE_MAX_SIZE || !bootloader_staging_begin()) {
-            board_dfu_status(DFU_UI_SPACE);
-            return NRF_ERROR_FORBIDDEN;
-        }
-        m_storage_handle_app.block_id = bootloader_staging_address();
+        if (size != DFU_BL_IMAGE_MAX_SIZE) return NRF_ERROR_FORBIDDEN;
         start = (dfu_start_packet_t){.dfu_update_mode = DFU_UPDATE_BL, .bl_image_size = size};
     }
 #else
@@ -430,7 +454,7 @@ static uint32_t store_data(uint8_t *data, uint32_t length, uint32_t offset)
         return result;
     }
 
-    if (!serial_dfu_write(DFU_BANK_0_REGION_START, offset, data, length)) return NRF_ERROR_INTERNAL;
+    if (!serial_dfu_write(dfu_base_address, offset, data, length)) return NRF_ERROR_INTERNAL;
     pstorage_callback_handler(mp_storage_handle_active, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, data, length);
     return NRF_SUCCESS;
 }
@@ -477,12 +501,33 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
 
             p_data = (uint32_t *)p_packet->params.data_packet.p_data_packet;
 
+#ifdef DFU_STAGED_BOOTLOADER
+            if (m_data_received < m_sd_prefix)
+            {
+                uint32_t take = MIN(data_length, m_sd_prefix - m_data_received);
+                if (memcmp((const void *)(uintptr_t)(MBR_SIZE + m_data_received), p_data, take))
+                {
+                    m_dfu_state = DFU_STATE_INIT_ERROR;
+                    return NRF_ERROR_INVALID_DATA;
+                }
+                m_data_received += take;
+                data_length -= take;
+                if (!data_length)
+                {
+                    if (m_data_pkt_cb) m_data_pkt_cb(DATA_PACKET, NRF_SUCCESS, (uint8_t *)p_data);
+                    return NRF_ERROR_INVALID_LENGTH;
+                }
+                // Keep the original pointer for the BLE completion callback.
+                memmove(p_data, (uint8_t *)p_data + take, data_length);
+            }
+#endif
+            uint32_t const offset = m_data_received - m_sd_prefix;
             if (m_waiting_for_first_page)
             {
-                const uint32_t required = MIN(m_image_size, CODE_PAGE_SIZE);
-                const uint32_t take = MIN(data_length, required - m_data_received);
-                memcpy(m_first_page + m_data_received, p_data, take);
-                if (m_data_received + take < required)
+                const uint32_t required = MIN(m_image_size - m_sd_prefix, CODE_PAGE_SIZE);
+                const uint32_t take = MIN(data_length, required - offset);
+                memcpy(m_first_page + offset, p_data, take);
+                if (offset + take < required)
                 {
                     m_data_received += data_length;
                     if (m_data_pkt_cb != NULL)
@@ -497,7 +542,7 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
                 }
                 // The rail may have dropped while the first page was buffered.
                 if (dfu_power_low()) return NRF_ERROR_FORBIDDEN;
-                m_functions.prepare(m_image_size);
+                m_functions.prepare(m_image_size - m_sd_prefix);
                 uint32_t started = board_millis();
                 while (m_dfu_state == DFU_STATE_PREPARING)
                 {
@@ -506,16 +551,16 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
                         otafix_system_reset();
                 }
                 m_waiting_for_first_page = false;
-                if (m_data_received != 0)
+                if (offset != 0)
                 {
-                    err_code = store_data(m_first_page, m_data_received, 0);
+                    err_code = store_data(m_first_page, offset, 0);
                     VERIFY_SUCCESS(err_code);
                 }
             }
 
             // Keep the crossing packet in its original transport buffer until
             // pstorage finishes. Legacy BLE identifies the last packet by pointer.
-            err_code = store_data((uint8_t *)p_data, data_length, m_data_received);
+            err_code = store_data((uint8_t *)p_data, data_length, offset);
             VERIFY_SUCCESS(err_code);
 
             m_data_received += data_length;
@@ -652,15 +697,23 @@ uint32_t dfu_image_validate()
 #endif
                 } else
 #endif
-                err_code = dfu_init_postvalidate((uint8_t *)mp_storage_handle_active->block_id,
-                                                 m_image_size,
-                                                 &m_image_crc);
+                err_code = dfu_init_postvalidate_parts((const uint8_t *)MBR_SIZE, m_sd_prefix,
+                                                       (const uint8_t *)mp_storage_handle_active->block_id,
+                                                       m_image_size - m_sd_prefix, &m_image_crc);
                 bool integrity_failure = err_code == NRF_ERROR_INVALID_DATA;
                 if (err_code == NRF_SUCCESS)
                 {
+#ifdef DFU_STAGED_BOOTLOADER
+                    if (m_sd_prefix)
+                    {
+                        // Check board, ABI and FWID against the live stack.
+                        m_start_packet.dfu_update_mode = DFU_UPDATE_BL;
+                        m_start_packet.sd_image_size = 0;
+                    }
+#endif
                     err_code = dfu_image_policy_validate(
                         (uint8_t *)mp_storage_handle_active->block_id,
-                        m_image_size,
+                        m_image_size - m_sd_prefix,
                         &m_start_packet);
                 }
                 if (err_code == NRF_SUCCESS)

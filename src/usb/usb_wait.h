@@ -47,7 +47,7 @@ static inline uint32_t dfu_buttonless_timeout_ms(bool serial_only_dfu,
                                       : DFU_SINGLE_TAP_TIMEOUT_MS;
 }
 
-bool usb_wait_for_mount(uint32_t timeout_ms);
+bool usb_wait_for_mount(uint32_t timeout_ms, bool manual);
 void usb_wait_watch_insert(bool after_probe, bool expect_phone, bool reconnecting);
 void usb_wait_ble_disconnected(void);
 bool usb_wait_inserted(void);

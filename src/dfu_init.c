@@ -116,10 +116,12 @@
 
 #define DFU_INIT_PACKET_USES_ECDS  (2)
 
-static void dfu_sha256(const uint8_t *data, size_t size, uint8_t digest[DFU_SHA256_DIGEST_LENGTH])
+static void dfu_sha256(const uint8_t *prefix, uint32_t prefix_len, const uint8_t *data, size_t size,
+                       uint8_t digest[DFU_SHA256_DIGEST_LENGTH])
 {
   sha256_ctx_t state;
   sha256_init(&state);
+  if (prefix_len) sha256_update(&state, prefix, prefix_len);
   sha256_update(&state, data, size);
   sha256_final(&state, digest);
 }
@@ -152,7 +154,7 @@ _Static_assert(sizeof((uint8_t[]){SIGNED_FW_QY}) == 32, "Public key Y coordinate
 bool dfu_signature_verify(const uint8_t *data, size_t size, const uint8_t signature[64])
 {
   uint8_t digest[DFU_SHA256_DIGEST_LENGTH];
-  dfu_sha256(data, size, digest);
+  dfu_sha256(NULL, 0, data, size, digest);
   const struct uECC_Curve_t *curve = uECC_secp256r1();
   const uint8_t *key = pk;
 #ifdef DFU_KEY_TEMPLATE
@@ -325,6 +327,12 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
 
 uint32_t dfu_init_postvalidate(uint8_t * p_image, uint32_t image_len, uint16_t * p_crc_out)
 {
+  return dfu_init_postvalidate_parts(NULL, 0, p_image, image_len, p_crc_out);
+}
+
+uint32_t dfu_init_postvalidate_parts(const uint8_t *prefix, uint32_t prefix_len,
+                                    const uint8_t *p_image, uint32_t image_len, uint16_t *p_crc_out)
+{
   uint16_t image_crc;
 
   if (p_crc_out == NULL)
@@ -338,16 +346,17 @@ uint32_t dfu_init_postvalidate(uint8_t * p_image, uint32_t image_len, uint16_t *
   }
 
   // The bootloader stores a CRC even when the package authenticates the image with SHA-256.
-  image_crc = crc16_compute(p_image, image_len, NULL);
+  if (prefix_len) image_crc = crc16_compute(prefix, prefix_len, NULL);
+  image_crc = crc16_compute(p_image, image_len, prefix_len ? &image_crc : NULL);
 #ifdef DFU_ACCEPT_SIGNED_FORMAT
   if (m_validated_extension_length == DFU_INIT_PACKET_EXT_LENGTH_MAX)
   {
-    if (image_len != m_expected.signed_image.size)
+    if (image_len + prefix_len != m_expected.signed_image.size)
     {
       return NRF_ERROR_INVALID_DATA;
     }
     uint8_t image_digest[DFU_SHA256_DIGEST_LENGTH];
-    dfu_sha256(p_image, image_len, image_digest);
+    dfu_sha256(prefix, prefix_len, p_image, image_len, image_digest);
     if (memcmp(image_digest, m_expected.signed_image.digest, sizeof(image_digest)) != 0)
     {
       return NRF_ERROR_INVALID_DATA;

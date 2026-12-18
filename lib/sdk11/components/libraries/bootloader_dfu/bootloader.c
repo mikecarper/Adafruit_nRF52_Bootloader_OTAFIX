@@ -473,6 +473,9 @@ static void wait_for_events(void)
 #ifdef SECURE_DFU_BOOTLOADER
            || secure_dfu_ble_bootloader_ready()
 #endif
+#ifdef DFU_STAGED_BOOTLOADER
+           || dfu_staged_bootloader_ready()
+#endif
            )
 #ifdef DUAL_BLE_DFU
           && !secure_dfu_ble_waiting_for_receipt()

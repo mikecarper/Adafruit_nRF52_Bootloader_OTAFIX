@@ -745,10 +745,10 @@ CFLAGS += -DDFU_COMPACT_UI=1 -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -
 endif
 endif
 endif
-ifeq ($(filter heltec_t096 heltec_t114,$(BOARD)):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),$(BOARD):1:1:1)
+ifeq ($(filter heltec_t096 heltec_t114 heltec_rc52,$(BOARD)):$(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(DFU_VERIFY_SIGNATURES),$(BOARD):1:1:1)
 ifneq ($(SIGNED_FW),1)
 CFLAGS += -DOTAFIX_SHARED_DELAY=1
-ifeq ($(BOARD),heltec_t114)
+ifneq ($(filter heltec_t114 heltec_rc52,$(BOARD)),)
 CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -fno-ipa-modref -fno-builtin-memcmp -mslow-flash-data
 endif
 endif

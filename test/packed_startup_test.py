@@ -236,11 +236,11 @@ class PackedStartup(unittest.TestCase):
                 self.assertEqual(masks, [1])
                 self.assertEqual(cpu.reg_read(UC_ARM_REG_PRIMASK), inherited)
 
-    def call_firmware(self, cpu, name, *args):
+    def call_firmware(self, cpu, name, *args, count=3_000_000):
         for register, value in zip((UC_ARM_REG_R0, UC_ARM_REG_R1, UC_ARM_REG_R2, UC_ARM_REG_R3), args):
             cpu.reg_write(register, value)
         cpu.reg_write(UC_ARM_REG_LR, WORK | 1)
-        cpu.emu_start(self.symbols[name] | 1, WORK, count=3_000_000, timeout=3_000_000)
+        cpu.emu_start(self.symbols[name] | 1, WORK, count=count, timeout=3_000_000)
         self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), WORK)
         return cpu.reg_read(UC_ARM_REG_R0)
 
@@ -291,12 +291,102 @@ class PackedStartup(unittest.TestCase):
                     duty = int.from_bytes(cpu.mem_read(self.symbols["led_duty_cycles"], 2), "little")
                     self.assertEqual(duty, samples[0] if lit == "1" else 255 - samples[0])
 
+    def glyphs(self, cpu, text, width):
+        data = b"".join(cpu.mem_read(self.symbols["font8"] + (ord(c) - 32) * 6, 6) for c in text)
+        self.assertLessEqual(len(data), width)
+        return data.center(width, b"\0")
+
+    def idle_modes(self, cpu):
+        # A USB probe can switch to BLE without changing the DFU state.
+        cpu.mem_map(0xed000, 0x1000, UC_PROT_READ)
+        for ble, locked in ((0, False), (1, False), (0, False), (1, True)):
+            if locked:
+                cpu.mem_write(0xed000 + 52, b"MCULOCK1")
+            cpu.mem_write(self.symbols["_ota_dfu"], bytes([ble]))
+            yield ble, locked
+
+    def test_oled_mode_hints(self):
+        required = {"oled_twim_transfer", "present", "_ota_dfu", "board_display_poll", "font8"}
+        if not required <= self.symbols.keys():
+            self.skipTest("requires a status OLED")
+        cpu = self.machine(self.image)
+        self.assertEqual(self.reset(cpu), ["main"])
+        cpu.mem_write(self.symbols["present"], b"\x01")
+        writes = []
+
+        def transfer(emu, address, size, context):
+            writes.append(emu.mem_read(emu.reg_read(UC_ARM_REG_R0), emu.reg_read(UC_ARM_REG_R1)))
+            emu.reg_write(UC_ARM_REG_R0, 1)
+            emu.reg_write(UC_ARM_REG_PC, emu.reg_read(UC_ARM_REG_LR))
+
+        address = self.symbols["oled_twim_transfer"] & ~1
+        cpu.hook_add(UC_HOOK_CODE, transfer, begin=address, end=address)
+        for ble, locked in self.idle_modes(cpu):
+            writes.clear()
+            self.call_firmware(cpu, "board_display_poll")
+            self.assertEqual(len(writes), 2)
+            # RAK uses page 4 on its 64-pixel panel, Muzi uses page 9.
+            hint = {0xb4: "BLE: No USB, RST x2", 0xb9: "BLE: Hold USER + RST"}[writes[0][1]]
+            if ble:
+                hint = "USB locked" if locked else (
+                    "USB: Hold USER + RST" if writes[0][1] == 0xb9 else "USB: Tap RESET twice")
+            self.assertEqual(writes[1], b"\x40" + self.glyphs(cpu, hint, 120))
+
     def test_display_spi_timeout_leaves_recovery_running(self):
+        if "epd_label" in self.symbols and "led_duty_cycles" not in self.symbols:
+            # The compact T-Echo Lite drives GPIO directly and has no SPIM waits.
+            self.check_compact_epaper()
+            return
         if "tft_cmd" not in self.symbols or "board_display_init" not in self.symbols:
             self.skipTest("requires the SPI display driver")
         for failed_transfer in (0, 1, 2):
             with self.subTest(failed_transfer=failed_transfer):
                 self.check_display_transfer(failed_transfer)
+
+    def check_compact_epaper(self):
+        cpu = self.machine(self.image)
+        self.assertEqual(self.reset(cpu), ["main"])
+        pins = 0
+        packets, bits, pulses = [], [], []
+
+        def write(emu, access, address, size, value, context):
+            nonlocal pins
+            if address in (0x50000808, 0x5000080c) and value == 1 << 7:
+                pulses.append(address == 0x5000080c)  # Active-low green LED on P1.07.
+            if address not in (0x50000508, 0x5000050c):
+                return
+            pins = pins | value if address == 0x50000508 else pins & ~value
+            if value == 1 << 19 and pins & value:  # Sample MOSI on rising SCK.
+                self.assertFalse(pins & (1 << 22))
+                bits.append((pins >> 20) & 1)
+                if len(bits) == 8:
+                    byte = sum(bit << (7 - i) for i, bit in enumerate(bits))
+                    bits.clear()
+                    if pins & (1 << 21):
+                        packets[-1][1].append(byte)
+                    else:
+                        packets.append((byte, bytearray()))
+
+        cpu.hook_add(UC_HOOK_MEM_WRITE, write, begin=0x50000508, end=0x5000080c)
+        for mode in (1, 2):
+            cpu.mem_write(self.symbols["epd_label"], bytes([mode]))
+            cpu.mem_write(self.symbols["_systick_count"], word(mode * 1000))
+            packets.clear()
+            # GPIO clocks both full 192x176 planes in software.
+            self.call_firmware(cpu, "board_display_poll", count=9_000_000)
+            self.assertFalse(bits)
+            planes = [data for cmd, data in packets if cmd in (0x24, 0x26)]
+            glyphs = cpu.mem_read(self.symbols["dfu_wait_labels"] + 42 * (mode - 1), 42)
+            expected = bytearray(b"\xff" * (24 * 176))
+            for y in range(28):
+                for x in range(168):
+                    if glyphs[x // 4] & (1 << (y // 4)):
+                        expected[24 * (74 + y) + (x + 12) // 8] &= ~(128 >> ((x + 12) % 8))
+            self.assertEqual(planes, [expected, expected])
+        for tick in range(121):
+            self.call_firmware(cpu, "board_dfu_progress", tick + 1, 200)
+            self.call_firmware(cpu, "SysTick_Handler")
+        self.assertEqual(pulses, [True] * 60 + [False] * 60 + [True])
 
     def check_display_transfer(self, failed_transfer):
         cpu = self.machine(self.image)
@@ -334,21 +424,53 @@ class PackedStartup(unittest.TestCase):
             self.assertFalse(stops)
 
         required = {"board_dfu_progress", "board_display_poll", "display_present", "font8", "_systick_count"}
-        if not required <= self.symbols.keys() or "epd_label" in self.symbols:
+        if not required <= self.symbols.keys():
             return
         cpu.mem_write(self.symbols["display_present"], b"\x01")
+        epaper = "epd_label" in self.symbols
 
         def check_text(text):
             # Decode the actual monochrome glyphs from SPI pixel data.
             if failed_transfer:
                 self.assertEqual(len(starts), failed_transfer)
                 return
+            if epaper:
+                # The two 192x176 planes store black as a cleared bit, MSB first.
+                self.assertEqual(len(lines), 2 * 176)
+                self.assertEqual(lines[:176], lines[176:])
+                columns = self.glyphs(cpu, text, 192)
+                for bit, row in enumerate(lines[136:144]):
+                    pixels = "".join("0" if c & (1 << bit) else "1" for c in columns)
+                    self.assertEqual(row, int(pixels, 2).to_bytes(24, "big"))
+                return
             self.assertEqual(len(lines), 8)
-            glyphs = b"".join(cpu.mem_read(self.symbols["font8"] + (ord(c) - 32) * 6, 6) for c in text)
-            columns = glyphs.center(120, b"\0")
+            columns = self.glyphs(cpu, text, 150)
             for bit, row in enumerate(lines):
                 expected = b"".join(b"\xff\xff" if c & (1 << bit) else b"\0\0" for c in columns)
                 self.assertEqual(row, expected)
+
+        if "dfu_usb_countdown" in self.symbols and not epaper:
+            for seconds in (30, 19, 1):
+                cpu.mem_write(self.symbols["dfu_usb_countdown"], bytes([seconds]))
+                lines.clear()
+                self.call_firmware(cpu, "board_display_poll")
+                check_text(f"USB data? BLE in {seconds:02d}s")
+            cpu.mem_write(self.symbols["dfu_usb_countdown"], bytes([0]))
+
+        if "_ota_dfu" in self.symbols:
+            for tick, (ble, locked) in enumerate(self.idle_modes(cpu)):
+                if epaper:
+                    cpu.mem_write(self.symbols["epd_label"], bytes([1 + ble]))
+                    cpu.mem_write(self.symbols["_systick_count"], word(tick * 1000))
+                lines.clear()
+                self.call_firmware(cpu, "board_display_poll")
+                hint = "USB: Hold USER, tap RESET" if ble else "BLE: Hold USER, tap RESET"
+                check_text("USB locked" if locked else hint)
+                lines.clear()
+                self.call_firmware(cpu, "board_display_poll")
+                self.assertFalse(lines)
+        if epaper:
+            return
 
         for elapsed, percent, text in ((0, 10, "WRITING"), (2000, 25, "WRITE  12kB/s ~   6s"), (2200, 100, "")):
             lines.clear()

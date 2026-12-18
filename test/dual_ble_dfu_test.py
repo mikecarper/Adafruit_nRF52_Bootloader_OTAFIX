@@ -46,7 +46,12 @@ class DualBleDfuTests(unittest.TestCase):
         # Use the receiver through INIT and DATA, up to the independent final
         # image validation. The test supplies the flash and an ephemeral key.
         start = bank.index('static bool m_secure_transfer')
-        bank = '#ifdef DUAL_BLE_DFU\n' + bank[start:bank.index('uint32_t dfu_image_validate()')]
+        bank = '#ifdef DUAL_BLE_DFU\n' + bank[start:bank.index('void dfu_reset(void)')]
+        # Redirect memory-mapped reads to the same arrays used by the fake devices.
+        bank = bank.replace('(const void *)(uintptr_t)(MBR_SIZE + m_data_received)', 'stack_image + m_data_received')
+        bank = bank.replace('(const uint8_t *)MBR_SIZE, m_sd_prefix', 'stack_image, m_sd_prefix')
+        bank = bank.replace('(const uint8_t *)mp_storage_handle_active->block_id', 'received_image()')
+        bank = bank.replace('(uint8_t *)mp_storage_handle_active->block_id', 'received_image()')
         fixture = (ROOT / 'test/fixtures/dual_ble_bank.c').read_text()
         key = ec.generate_private_key(ec.SECP256R1())
         public = key.public_key().public_numbers()
@@ -64,6 +69,13 @@ class DualBleDfuTests(unittest.TestCase):
         r, s = decode_dss_signature(key.sign(meta, ec.ECDSA(hashes.SHA256())))
         large_init = meta + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
         fixture = fixture.replace('@LARGE_INIT@', ','.join(map(str, large_init)))
+        for prefix in (0, 252):
+            image = bytes([0x55])*prefix + bytes([0x33])*40960
+            meta = struct.pack('<HHIHHII32s', 0x52, 52840, 1, 1, 0xfffe, 2,
+                               len(image), hashlib.sha256(image).digest())
+            r, s = decode_dss_signature(key.sign(meta, ec.ECDSA(hashes.SHA256())))
+            init = meta + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+            fixture = fixture.replace(f'@BL_INIT_{prefix}@', ','.join(map(str, init)))
         tinycrypt = ROOT/'lib/tinycrypt/lib'
         sdk = ROOT / 'lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include'
         includes = [CORE, ROOT/'src', ROOT/'lib/sdk/components/libraries/util',

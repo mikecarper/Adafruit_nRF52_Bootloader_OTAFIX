@@ -28,6 +28,7 @@ static ble_dfu_t service;
 enum { BURST_BYTES = 32 * 243 };
 static uint8_t payload[4 * CODE_PAGE_SIZE + 4], m_first_page[CODE_PAGE_SIZE], *mp_rx_buffer, *mp_final_packet;
 static bool m_pkt_rcpt_notif_enabled = true, m_waiting_for_first_page = true;
+#define m_sd_prefix 0u
 static uint16_t m_pkt_notif_target = 16, m_pkt_notif_target_cnt = 16;
 static uint32_t m_num_of_firmware_bytes_rcvd, m_data_received, m_image_size = 8192;
 static dfu_start_packet_t m_start_packet = {.dfu_update_mode = DFU_UPDATE_APP};

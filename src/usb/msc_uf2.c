@@ -33,9 +33,31 @@
 #include "crc16.h"
 #include "watchdog.h"
 
-#if CFG_TUD_MSC
-
 #include "bootloader.h"
+
+// All transports finish receiving and validating the entire staged image
+// before handing it to the MBR. Success resets directly into the new loader.
+void bootloader_copy_staged(uintptr_t source)
+{
+  sd_mbr_command_t command = {
+    .command = SD_MBR_COMMAND_COPY_BL,
+    .params.copy_bl.bl_src = (uint32_t *)source,
+    .params.copy_bl.bl_len = DFU_BL_IMAGE_MAX_SIZE / 4
+  };
+  uint8_t transport = is_ota() ? DFU_DIAG_SECURE : DFU_DIAG_USB;
+#ifdef DUAL_BLE_DFU
+  if (is_ota()) transport = dfu_current.transport;
+#endif
+  // A warning can arrive while the final BLE receipt or USB status drains.
+  if (!dfu_power_low()) {
+    uint8_t const stage_page = source == BOOTLOADER_ADDR_NEW_RECEIVED ? 0 : source / CODE_PAGE_SIZE;
+    dfu_record(transport, DFU_COPY_REQUESTED, stage_page);
+    sd_mbr_command(&command);
+  }
+  dfu_record(transport, DFU_REJECTED, DFU_UI_FAILED);
+}
+
+#if CFG_TUD_MSC
 
 /*------------------------------------------------------------------*/
 /* MACRO TYPEDEF CONSTANT ENUM
@@ -318,26 +340,6 @@ int32_t tud_msc_write10_cb (uint8_t lun, uint32_t lba, uint32_t offset, uint8_t*
   return count;
 }
 
-// Both transports finish receiving and validating the entire staged image
-// before handing it to the MBR. Success resets directly into the new loader.
-void bootloader_copy_staged(void)
-{
-  sd_mbr_command_t command = {
-    .command = SD_MBR_COMMAND_COPY_BL,
-    .params.copy_bl.bl_src = (uint32_t *)(uintptr_t)bootloader_staging_address(),
-    .params.copy_bl.bl_len = DFU_BL_IMAGE_MAX_SIZE / 4
-  };
-  uint8_t transport = is_ota() ? DFU_DIAG_SECURE : DFU_DIAG_USB;
-  // A warning can arrive while the final BLE receipt or USB status drains.
-  if (!dfu_power_low()) {
-    uint8_t const stage_page = bootloader_staging_address() == BOOTLOADER_ADDR_NEW_RECEIVED ? 0 :
-                               bootloader_staging_address() / CODE_PAGE_SIZE;
-    dfu_record(transport, DFU_COPY_REQUESTED, stage_page);
-    sd_mbr_command(&command);
-  }
-  dfu_record(transport, DFU_REJECTED, DFU_UI_FAILED);
-}
-
 // Callback invoked when WRITE10 command is completed (status received and accepted by host).
 void tud_msc_write10_complete_cb(uint8_t lun)
 {
@@ -384,7 +386,7 @@ void tud_msc_write10_complete_cb(uint8_t lun)
           PRINTF("Copying new bootloader\r\n");
 
           // COPY_BL starts the new bootloader on success. A return leaves USB available for retry.
-          bootloader_copy_staged();
+          bootloader_copy_staged(bootloader_staging_address());
           board_dfu_status(DFU_UI_FAILED);
           uf2_write_session_reset();
           led_state(STATE_USB_MOUNTED);

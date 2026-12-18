@@ -534,6 +534,33 @@ static void test_alternate_bootloader_staging(void) {
 }
 #endif
 
+static void test_blank_page_scan(void) {
+  const uint32_t first = MOTA_NRF52_EXTRAFS_START + CODE_PAGE_SIZE;
+  uint8_t *extra = flash_image + MOTA_NRF52_EXTRAFS_START;
+  bootloader_staging_reset();
+  app_valid = true;
+  live_app_fits = false;
+  app_settings.bank_0_size = MOTA_NRF52_EXTRAFS_START - DFU_BANK_0_REGION_START;
+  memset(extra, 0, MOTA_NRF52_APP_END - MOTA_NRF52_EXTRAFS_START);
+  // Nine pages plus a blank superblock are not enough.
+  memset(extra, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  assert(!bootloader_staging_available());
+  memset(flash_image + first, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  flash_image[first + DFU_BL_IMAGE_MAX_SIZE - 1] = 0;
+  assert(!bootloader_staging_available());
+  flash_image[first + DFU_BL_IMAGE_MAX_SIZE - 1] = 0xff;
+  assert(bootloader_staging_begin() && bootloader_staging_address() == first);
+  bootloader_staging_reset();
+  // One word in the installed application must disqualify the whole span.
+  app_settings.bank_0_size = first - DFU_BANK_0_REGION_START + 4;
+  assert(!bootloader_staging_available());
+  memset(flash_image + MOTA_NRF52_APP_END - DFU_BL_IMAGE_MAX_SIZE, 0xff, DFU_BL_IMAGE_MAX_SIZE);
+  assert(bootloader_staging_begin());
+  assert(bootloader_staging_address() + DFU_BL_IMAGE_MAX_SIZE == MOTA_NRF52_APP_END);
+  bootloader_staging_reset();
+  live_app_fits = true;
+}
+
 static void test_reclaimed_backup(void) {
   uint8_t sector[512];
   uint32_t const app_start = DFU_BANK_0_REGION_START;
@@ -562,6 +589,7 @@ int main(void) {
 #if defined(MOTA_RAK_AUTO_STORE)
   test_alternate_bootloader_staging();
 #endif
+  test_blank_page_scan();
   puts("UF2 CURRENT readback, read-only FAT extent and firmware writes PASS");
   return 0;
 }

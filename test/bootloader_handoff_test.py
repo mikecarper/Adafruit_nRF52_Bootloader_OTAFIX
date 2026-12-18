@@ -137,10 +137,15 @@ harness += r"""
 #include <stddef.h>
 #include "ota_layout.h"
 #define BOOTLOADER_ADDR_START MOTA_NRF52_BL_START
+#define DFU_BANK_0_REGION_START MOTA_NRF52_APP_BASE
 #define BOOTLOADER_ADDR_NEW_RECEIVED (MOTA_NRF52_EXTRAFS_START - MOTA_NRF52_BL_SIZE)
 #define DFU_BL_IMAGE_MAX_SIZE MOTA_NRF52_BL_SIZE
 static uintptr_t expected;
-static int different;
+static int different, cleaned;
+static void flash_nrf5x_erase(uint32_t start, uint32_t length) {
+    assert(!different && start == expected && length == DFU_BL_IMAGE_MAX_SIZE);
+    ++cleaned;
+}
 static int compare_staged(const void *a, const void *b, size_t n) {
     assert((uintptr_t)a == BOOTLOADER_ADDR_START && n == MOTA_NRF52_BL_SIZE);
     assert((uintptr_t)b == expected && expected);
@@ -168,18 +173,14 @@ int main(void) {
         {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_SECURE, 0},
         {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_USB, 0},
         {BOOTLOADER_ADDR_NEW_RECEIVED, DFU_DIAG_LEGACY, 0},
-#if defined(MOTA_RAK_AUTO_STORE)
-        {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_SECURE,
-         MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
-        {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_USB,
-         MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
-#else
-        // Non-RAK transports have one fixed source. A retained page hint must
-        // never redirect their verification to another region.
-        {0, DFU_DIAG_SECURE, MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
-        {0, DFU_DIAG_USB, MOTA_NRF52_BL_SCRATCH_START / MOTA_NRF52_FLASH_PAGE},
+        {MOTA_NRF52_INTERNAL_BL_SLOT_START, DFU_DIAG_SECURE, 0xe2},
+        {DFU_BANK_0_REGION_START, DFU_DIAG_SECURE, 0x26},
+        {0, DFU_DIAG_USB, 0x26},
+        {0xd5000, DFU_DIAG_USB, 0xd5},
+        {0xe3000, DFU_DIAG_LEGACY, 0xe3},
+        {0, DFU_DIAG_USB, 0xd4},
+        {0, DFU_DIAG_SECURE, 0xe4},
         {0, DFU_DIAG_LEGACY, 0xff},
-#endif
         {MOTA_NRF52_BL_SCRATCH_START, DFU_DIAG_MOTA,
          MOTA_NRF52_BL_SCRATCH_START / MOTA_NRF52_FLASH_PAGE},
 #if defined(MOTA_RAK_AUTO_STORE) || !defined(MOTA_QSPI_BOOTLOADER_UPDATE)
@@ -190,7 +191,7 @@ int main(void) {
         {0, DFU_DIAG_MOTA, MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE},
 #endif
         {0, DFU_DIAG_MOTA, 0},
-        {0, DFU_DIAG_USB, MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE - 1},
+        {0, DFU_DIAG_USB, 0xca},
         {0, DFU_DIAG_MOTA, 0xff},
     };
     for (unsigned i = 0; i < sizeof(sources) / sizeof(sources[0]); ++i) {
@@ -198,7 +199,10 @@ int main(void) {
         expected = sources[i].source;
         for (different = 0; different <= 1; ++different) {
             dfu_record(transport, DFU_COPY_REQUESTED, sources[i].page);
+            cleaned = 0;
             check_copy();
+            assert(cleaned == (!different && transport != DFU_DIAG_MOTA &&
+                               expected > MOTA_NRF52_EXTRAFS_START));
             unsigned outcome = different || !expected ? DFU_REJECTED : DFU_LOADER_INSTALLED;
             assert(((dfu_result_read(&dfu_result) >> 8) & 255) == ((transport << 4) | outcome));
         }

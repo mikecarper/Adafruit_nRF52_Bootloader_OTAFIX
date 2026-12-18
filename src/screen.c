@@ -275,11 +275,7 @@ static void draw_screen(const uint8_t *fb) {
 // lines. This preserves the useful recovery information without an indexed
 // framebuffer, palette or icon decoder in internal-update builds.
 __attribute__((noinline, noclone)) static void draw_dfu(bool ble) {
-    #if defined(SIGNED_FW) && defined(DUALBANK_FW) && !defined(DISPLAY_CONTROLLER_NV3001B)
-  // This optional combination uses the board status LED. Normal releases and
-  // signed-only or dual-only builds retain the recovery information.
-  (void)ble;
-    #elif defined(DFU_WAIT_SCREEN)
+    #ifdef DFU_WAIT_SCREEN
   const int width = sizeof(dfu_wait_labels[0]) * 3;
   const int left  = (DISPLAY_WIDTH - width) / 2;
   const int top   = (DISPLAY_HEIGHT - 7 * 3) / 2;
@@ -319,7 +315,8 @@ __attribute__((noinline, noclone)) static void draw_dfu(bool ble) {
         ch = '?';
       }
       const uint8_t bits = font8[(ch - ' ') * 6 + cell % 6];
-      const int     top  = DISPLAY_HEIGHT * (int)(row + 1) / 5 - 4 * scale;
+      // Leave the bottom fifth for mode hints, transfer status and progress.
+      const int     top  = DISPLAY_HEIGHT * (int)(row + 1) / 6 - 4 * scale;
       for (unsigned bit = 0; bit < 8; ++bit) {
         if (bits & (1u << bit)) {
           for (int repeat = 0; repeat < scale; ++repeat) {

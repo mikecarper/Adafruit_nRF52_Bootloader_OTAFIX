@@ -180,8 +180,14 @@ __attribute__((noinline)) void board_init(void) {
   board_watchdog_feed();
 #endif
 
-#if LEDS_NUMBER > 0
-  // use PMW0 for LED RED
+#ifdef DFU_EPD_COMPACT
+  // The optional-key T-Echo Lite uses its active-low LEDs without PWM.
+  nrf_gpio_pin_set(LED_PRIMARY_PIN);
+  nrf_gpio_cfg_output(LED_PRIMARY_PIN);
+  nrf_gpio_pin_set(LED_SECONDARY_PIN);
+  nrf_gpio_cfg_output(LED_SECONDARY_PIN);
+#elif LEDS_NUMBER > 0
+  // use PWM0 for LED RED
   led_pwm_init(LED_PRIMARY, LED_PRIMARY_PIN);
   #if LEDS_NUMBER > 1
   led_pwm_init(LED_SECONDARY, LED_SECONDARY_PIN);
@@ -252,8 +258,10 @@ void board_teardown(void) {
   // Disable systick, turn off LEDs
   SysTick->CTRL = 0;
 
-  // Disable and reset PWM for LEDs
-#if LEDS_NUMBER > 0
+#ifdef DFU_EPD_COMPACT
+  nrf_gpio_cfg_default(LED_PRIMARY_PIN);
+  nrf_gpio_cfg_default(LED_SECONDARY_PIN);
+#elif LEDS_NUMBER > 0
   led_pwm_teardown();
 #endif
 
@@ -365,6 +373,13 @@ void board_dfu_progress(uint32_t written, uint32_t total) {
 }
 
 #if defined(DFU_HAS_DISPLAY) && !defined(DFU_EPD_COMPACT)
+// TFT and e-paper have room for the full button sequence.
+#ifdef DISPLAY_PIN_SCK
+enum { STATUS_WIDTH = 25 * 6 };
+#else
+enum { STATUS_WIDTH = DFU_STATUS_COLUMNS };
+#endif
+
 // The total transfer is bounded by the 1 MiB device. Use decimal kB/s,
 // elapsed time since the first store and a rounded-up estimate in seconds.
 static void put_number(char *end, unsigned value) {
@@ -376,13 +391,13 @@ static void put_number(char *end, unsigned value) {
 
 static void status_columns(uint8_t *columns, dfu_ui_state_t state, uint32_t now) {
   static const char *const dfu_status_labels[] = {
-    "BLE READY", "BLE CONNECTED", "TIMED OUT", "UPDATE FAILED", "LINK LOST",
+    NULL, "BLE CONNECTED", "TIMED OUT", "UPDATE FAILED", "LINK LOST",
     "BLE START FAILED", "NO SPACE", "CHECKSUM FAILED", "BLE STALLED",
     "ERASING", "WRITING", "VERIFYING", "RESTARTING", "VERIFIED - REBOOTING",
   };
   char metrics[] = "WRITE    kB/s ~    s";
-  _Static_assert((sizeof(metrics) - 1) * 6 == DFU_STATUS_COLUMNS, "metrics must fit the status row");
-  const char *text = dfu_status_labels[state];
+  _Static_assert((sizeof(metrics) - 1) * 6 <= STATUS_WIDTH, "metrics must fit the status row");
+  const char *text = state == DFU_UI_IDLE ? dfu_mode_hint() : dfu_status_labels[state];
   const uint32_t elapsed = now - write_started;
   if (state == DFU_UI_WRITE && elapsed >= 1000 && write_bytes < write_total) {
     const unsigned rate = write_bytes * 1000u / elapsed;
@@ -402,12 +417,12 @@ static void status_columns(uint8_t *columns, dfu_ui_state_t state, uint32_t now)
   }
 
   extern const uint8_t font8[];
-  memset(columns, 0, DFU_STATUS_COLUMNS);
+  memset(columns, 0, STATUS_WIDTH);
   const size_t width = strlen(text) * 6;
-  if (width > DFU_STATUS_COLUMNS) {
+  if (width > STATUS_WIDTH) {
     return;
   }
-  columns += (DFU_STATUS_COLUMNS - width) / 2;
+  columns += (STATUS_WIDTH - width) / 2;
   while (*text) {
     memcpy(columns, font8 + (*text++ - ' ') * 6, 6);
     columns += 6;
@@ -438,6 +453,19 @@ NRF_SPIM_Type* _spim = NRF_SPIM0;
 static bool display_failed;
 
 static bool spi_write(NRF_SPIM_Type *p_spim, const uint8_t *tx_buf, size_t tx_len) {
+#ifdef DFU_EPD_COMPACT
+  // Only two static mode labels. Reuse the probe's GPIO bus for mode 0
+  // writes, allowing at least six CPU cycles for the high clock phase.
+  for (size_t i = 0; i < tx_len; ++i) {
+    for (unsigned mask = 128; mask; mask >>= 1) {
+      nrf_gpio_pin_write(DISPLAY_PIN_MOSI, tx_buf[i] & mask);
+      nrf_gpio_pin_set(DISPLAY_PIN_SCK);
+      __NOP(); __NOP(); __NOP(); __NOP(); __NOP(); __NOP();
+      nrf_gpio_pin_clear(DISPLAY_PIN_SCK);
+    }
+  }
+  return true;
+#else
   nrf_spim_tx_buffer_set(p_spim, tx_buf, tx_len);
   nrf_spim_rx_buffer_set(p_spim, NULL, 0);
 
@@ -468,6 +496,7 @@ static bool spi_write(NRF_SPIM_Type *p_spim, const uint8_t *tx_buf, size_t tx_le
   nrf_gpio_pin_write(DISPLAY_PIN_BL, !DISPLAY_BL_ON);
 #endif
   return false;
+#endif
 }
 
 #ifndef DISPLAY_CONTROLLER_SSD1681
@@ -515,6 +544,10 @@ bool board_display_init(void) {
   if (!display_present) return false;
 #endif
 
+#ifdef DFU_EPD_COMPACT
+  // The probe leaves SCK low and releases the bidirectional data pin.
+  nrf_gpio_cfg_output(DISPLAY_PIN_MOSI);
+#else
   //------------- SPI init -------------//
   // highspeed SPIM should set SCK and MOSI to high drive
   nrf_gpio_cfg(DISPLAY_PIN_SCK, NRF_GPIO_PIN_DIR_OUTPUT, NRF_GPIO_PIN_INPUT_CONNECT,
@@ -530,6 +563,7 @@ bool board_display_init(void) {
   nrf_spim_orc_set(_spim, 0xFF);
 
   nrf_spim_enable(_spim);
+#endif
 
   //------------- Display Init -------------//
   nrf_gpio_cfg_output(DISPLAY_PIN_DC);
@@ -595,7 +629,8 @@ void board_display_poll(void) {
   const unsigned quarters = write_percent / 25;
   unsigned frame = epd_label + 2 * quarters;
   const dfu_ui_state_t state = ui_state;
-  frame += 16 * state;
+  // Limit countdown updates to one per five seconds on e-paper.
+  frame += 16 * state + 256 * ((dfu_usb_countdown + 4) / 5);
 #endif
   if (!epd_label || display_failed || frame == epd_shown || epd_busy()) {
     return;
@@ -603,7 +638,7 @@ void board_display_poll(void) {
 
   const uint8_t *label = dfu_wait_labels[epd_label - 1];
 #ifndef DFU_EPD_COMPACT
-  uint8_t columns_text[DFU_STATUS_COLUMNS];
+  uint8_t columns_text[STATUS_WIDTH];
   status_columns(columns_text, state, board_millis());
 #endif
   epd_shown = frame;
@@ -620,7 +655,12 @@ void board_display_poll(void) {
   tft_cmd(0x44, columns, sizeof(columns));
   tft_cmd(0x45, rows, sizeof(rows));
 
-  enum { SCALE = 3, TEXT_WIDTH = sizeof(dfu_wait_labels[0]) * SCALE,
+#ifdef DFU_EPD_COMPACT
+  enum { SCALE = 4 };
+#else
+  enum { SCALE = 3 };
+#endif
+  enum { TEXT_WIDTH = sizeof(dfu_wait_labels[0]) * SCALE,
          LEFT = (EPD_WIDTH - TEXT_WIDTH) / 2, TOP = (EPD_HEIGHT - 7 * SCALE) / 2 };
   // Initialize both RAM planes before the full refresh, using one row at a time.
   for (uint8_t command = 0x24; command <= 0x26; command += 2) {
@@ -647,9 +687,9 @@ void board_display_poll(void) {
       }
 #ifndef DFU_EPD_COMPACT
       if (y - 136 < 8) {
-        for (unsigned x = 0; x < DFU_STATUS_COLUMNS; ++x) {
+        for (unsigned x = 0; x < STATUS_WIDTH; ++x) {
           if (columns_text[x] & (1u << (y - 136))) {
-            const unsigned column = x + (EPD_WIDTH - DFU_STATUS_COLUMNS) / 2;
+            const unsigned column = x + (EPD_WIDTH - STATUS_WIDTH) / 2;
             line[column / 8] &= ~(0x80u >> (column % 8));
           }
         }
@@ -728,14 +768,15 @@ void board_display_status(const uint8_t *columns) {
   if (!display_present) {
     return;
   }
-  // Replace the bottom instruction row, keeping the model and transport.
-  enum { LEFT = (DISPLAY_WIDTH - DFU_STATUS_COLUMNS) / 2, TOP = DISPLAY_HEIGHT * 4 / 5 - 4 };
-  uint16_t row[DFU_STATUS_COLUMNS];
+  // Hints and transfer status share a row, so a write hides the reset gesture.
+  _Static_assert(STATUS_WIDTH <= DISPLAY_WIDTH, "status row must fit");
+  enum { LEFT = (DISPLAY_WIDTH - STATUS_WIDTH) / 2, TOP = DISPLAY_HEIGHT * 4 / 5 - 4 };
+  uint16_t row[STATUS_WIDTH];
   for (unsigned y = 0; y < 8; ++y) {
-    for (unsigned x = 0; x < DFU_STATUS_COLUMNS; ++x) {
+    for (unsigned x = 0; x < STATUS_WIDTH; ++x) {
       row[x] = columns[x] & (1u << y) ? 0xffff : 0;
     }
-    tft_row(LEFT, TOP + y, (const uint8_t *)row, DFU_STATUS_COLUMNS);
+    tft_row(LEFT, TOP + y, (const uint8_t *)row, STATUS_WIDTH);
   }
 }
 
@@ -782,12 +823,14 @@ void board_display_draw_line(uint16_t y, uint8_t const* buf, size_t nbytes) {
 
 #if defined(DFU_HAS_DISPLAY) && !defined(DISPLAY_CONTROLLER_SSD1681)
 void board_display_poll(void) {
-  static dfu_ui_state_t shown_state;
+  static unsigned shown_frame;
   static unsigned shown;
   static uint32_t updated;
   const dfu_ui_state_t state = ui_state;
   const uint32_t now = board_millis();
-  const bool changed = state != shown_state;
+  // Zero means no frame yet. A USB probe can fall back to BLE while idle.
+  const unsigned frame = 1 + 2 * state + is_ota() + 64 * dfu_usb_countdown;
+  const bool changed = frame != shown_frame;
   if (!changed && (state != DFU_UI_WRITE || write_percent == shown ||
                    (write_percent != 100 && now - updated < 100))) {
     return;
@@ -796,11 +839,11 @@ void board_display_poll(void) {
   // Update the text at most once a second during a stream of writes.
   static uint32_t text_updated;
   if (changed || now - text_updated >= 1000) {
-    uint8_t columns[DFU_STATUS_COLUMNS];
+    uint8_t columns[STATUS_WIDTH];
     status_columns(columns, state, now);
     board_display_status(columns);
     text_updated = now;
-    shown_state = state;
+    shown_frame = frame;
   }
   if (write_percent != shown || state == DFU_UI_ERASE) {
     board_display_progress(write_percent);
@@ -882,6 +925,12 @@ static uint32_t secondary_cycle_length;
 void led_tick(void) {
   uint32_t millis = _systick_count;
 
+#ifdef DFU_EPD_COMPACT
+  unsigned const pulse = write_pulse_ticks;
+  if (pulse) --write_pulse_ticks;
+  nrf_gpio_pin_write(LED_PRIMARY_PIN, pulse <= 60 && ui_state < DFU_UI_RESTART);
+  nrf_gpio_pin_write(LED_SECONDARY_PIN, (millis & 1023u) >= 100 && ui_state < DFU_UI_TIMEOUT);
+#else
   uint32_t cycle = millis % primary_cycle_length;
   uint32_t half_cycle = primary_cycle_length / 2;
   if (cycle > half_cycle) {
@@ -932,10 +981,13 @@ void led_tick(void) {
   #endif
   led_pwm_duty_cycle(LED_SECONDARY, duty_cycle);
   #endif
+#endif
 }
 
 static uint32_t rgb_color;
+#ifndef DFU_EPD_COMPACT
 static bool temp_color_active = false;
+#endif
 
 void led_state(uint32_t state) {
   uint32_t new_rgb_color = rgb_color;
@@ -993,6 +1045,10 @@ void led_state(uint32_t state) {
     default:
       break;
   }
+#ifdef DFU_EPD_COMPACT
+  (void) new_rgb_color;
+  (void) temp_color;
+#else
   uint8_t* final_color = NULL;
   new_rgb_color &= BOARD_RGB_BRIGHTNESS;
   if (temp_color != 0) {
@@ -1012,6 +1068,7 @@ void led_state(uint32_t state) {
   }
 #else
   (void) final_color;
+#endif
 #endif
 }
 

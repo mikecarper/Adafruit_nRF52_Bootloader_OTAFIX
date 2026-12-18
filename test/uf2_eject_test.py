@@ -248,7 +248,7 @@ static void defer_app_completion(void) { assert(!"unexpected app update"); }
         for signature in ("static void monitor_supply(void)", "bool dfu_power_low(void)",
                           "static void disable_softdevice(void)", "uint32_t proc_soc(void)"):
             harness += function(main, signature) + "\n"
-        harness += function(source, "void bootloader_copy_staged(void)") + "\n"
+        harness += function(source, "void bootloader_copy_staged(uintptr_t source)") + "\n"
         harness += function(source, "void tud_msc_write10_complete_cb(uint8_t lun)") + r'''
 int main(void) {
   staged[0] = 1;
@@ -290,7 +290,7 @@ int main(void) {
   assert(!dfu_power_low() && proc_soc() == NRF_SUCCESS);
   disable_softdevice();
   assert(!power_via_sd && !power.EVENTS_POFWARN && dfu_power_low());
-  bootloader_copy_staged();
+  bootloader_copy_staged(bootloader_staging_address());
   assert(copies == 2);
   assert((dfu_result_read(&dfu_result) & 0xffffu) ==
          ((DFU_DIAG_SECURE << 12) | (DFU_REJECTED << 8) | DFU_UI_FAILED));
@@ -417,7 +417,7 @@ static void complete_app_update(void) {
             "void uf2_write_session_reset(void)",
             "void uf2_write_session_close(void)",
             "bool uf2_file_write_active(void)",
-            "void bootloader_copy_staged(void)",
+            "void bootloader_copy_staged(uintptr_t source)",
             "void tud_msc_write10_complete_cb(uint8_t lun)",
             "__attribute__((noinline)) static void finish_msc_command(void)",
             "void tud_msc_command_begin_cb(uint8_t lun, uint8_t const scsi_cmd[16])",

@@ -47,6 +47,7 @@
 #include "sdk_common.h"
 #include "bootloader.h"
 #include "bootloader_settings.h"
+#include "flash_nrf5x.h"
 #include "bootloader_settings_guard.h"
 #include "bootloader_util.h"
 
@@ -78,6 +79,7 @@
 #ifdef NRF_USBD
 
 #include "dfu_transport.h"
+#include "dfu.h"
 #ifdef DUAL_BLE_DFU
 #include "secure_dfu_ble.h"
 #endif
@@ -95,7 +97,7 @@ extern void tusb_hal_nrf_power_event(uint32_t event);
 
 #else
 #define usb_init(x)       led_state(STATE_USB_MOUNTED) // mark nrf52832 as mounted
-#define usb_wait_for_mount(x) false
+#define usb_wait_for_mount(x, manual) ((void)(manual), false)
 #define usb_teardown()
 
 #endif
@@ -159,6 +161,27 @@ bool _sd_inited = false;
 bool is_ota(void) {
   return _ota_dfu;
 }
+
+#ifdef DFU_HAS_DISPLAY
+const char *dfu_mode_hint(void) {
+  if (dfu_usb_countdown) {
+    static char waiting[] = "USB data? BLE in 30s";
+    waiting[17] = '0' + dfu_usb_countdown / 10;
+    waiting[18] = '0' + dfu_usb_countdown % 10;
+    return waiting;
+  }
+  const bool ble = is_ota();
+  if (ble && mesh_usb_locked(MESH_USB_LOCK_FS)) return "USB locked";
+#if defined(DFU_RAK_OLED)
+  // RESET-only carriers need independent power for the BLE fallback.
+  return ble ? "USB: Tap RESET twice" : "BLE: No USB, RST x2";
+#elif defined(DFU_MUZI_SH1107)
+  return ble ? "USB: Hold USER + RST" : "BLE: Hold USER + RST";
+#else
+  return ble ? "USB: Hold USER, tap RESET" : "BLE: Hold USER, tap RESET";
+#endif
+}
+#endif
 
 static bool copy_needs_recovery;
 static void __attribute__((noinline)) check_dfu_mode(uint8_t requested_entry);
@@ -337,15 +360,16 @@ int main(void) {
               MOTA_NRF52_BL_SCRATCH_START : 0;
 #endif
     }
-#if defined(MOTA_RAK_AUTO_STORE)
     else if (stage_page) {
-      stage = stage_page == MOTA_NRF52_INTERNAL_BL_SLOT_START / MOTA_NRF52_FLASH_PAGE ?
-              MOTA_NRF52_INTERNAL_BL_SLOT_START : 0;
+      stage = stage_page * MOTA_NRF52_FLASH_PAGE;
+      if (!(transport == DFU_DIAG_SECURE && stage == DFU_BANK_0_REGION_START) &&
+          (stage <= MOTA_NRF52_EXTRAFS_START || stage + MOTA_NRF52_BL_SIZE > MOTA_NRF52_APP_END)) stage = 0;
     }
-#else
-    else if (stage_page) stage = 0;
-#endif
     bool copied = stage && memcmp((void const *)BOOTLOADER_ADDR_START, (void const *)stage, DFU_BL_IMAGE_MAX_SIZE) == 0;
+    // The MBR is finished with the borrowed pages. Only clean a verified
+    // copy, never a mismatched source, application bank or mOTA payload.
+    if (copied && transport != DFU_DIAG_MOTA && stage > MOTA_NRF52_EXTRAFS_START)
+      flash_nrf5x_erase(stage, DFU_BL_IMAGE_MAX_SIZE);
     dfu_record(transport, copied ? DFU_LOADER_INSTALLED : DFU_REJECTED, copied ? 0 : DFU_UI_INTEGRITY);
   }
 #endif
@@ -528,6 +552,21 @@ int main(void) {
 
 static void check_dfu_mode(uint8_t requested_entry) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
+  bool user_switch = false;
+#if defined(BUTTON_DFU) && (defined(DISPLAY_PIN_SCK) || defined(DFU_MUZI_SH1107))
+  // The same USER + RESET gesture enters BLE from the app or USB and
+  // requests a USB probe from BLE. Consume the marker even on a normal exit.
+  static volatile uint32_t ble_session __attribute__((section(".noinit")));
+  const uint32_t in_ble = 0x424c4544u;
+  const bool from_ble = ble_session == in_ble;
+  ble_session = 0;
+  if (from_ble && (dfu_boot_context[0] & POWER_RESETREAS_RESETPIN_Msk) &&
+      (!gpregret || (gpregret & ~DFU_MAGIC_OTA_WDT) == DFU_MAGIC_OTA_RESET) &&
+      button_pressed(BUTTON_DFU)) {
+    user_switch = true;
+    gpregret = DFU_MAGIC_OTA_USB | dfu_ble_watchdog_bit(gpregret);
+  }
+#endif
   // Releasing the watchdog before a pending copy consumes A8. If the
   // copy failed, honor that explicit request for this boot only. Do not
   // rearm a retained hint or replay retry, watchdog or startup markers.
@@ -668,7 +707,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
 
   // DFU + FRESET are pressed --> OTA
 #if defined(BUTTON_DFU) && defined(BUTTON_DFU_OTA)
-  _ota_dfu = _ota_dfu || (button_pressed(BUTTON_DFU) && button_pressed(BUTTON_DFU_OTA));
+  _ota_dfu = _ota_dfu || (!ble_usb && button_pressed(BUTTON_DFU) && button_pressed(BUTTON_DFU_OTA));
 #endif
 
   bool const just_start_app = valid_app && !dfu_start && reset_word == DFU_DBL_RESET_APP;
@@ -793,7 +832,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
       led_state(STATE_USB_UNMOUNTED);
       usb_init(false);
 
-      if (!usb_wait_for_mount(DFU_USB_ENUMERATION_TIMEOUT_MS)) {
+      if (!usb_wait_for_mount(DFU_USB_ENUMERATION_TIMEOUT_MS, user_switch || double_reset || single_button_probe)) {
         usb_teardown();
         _ota_dfu = true;
       }
@@ -823,6 +862,9 @@ static void check_dfu_mode(uint8_t requested_entry) {
       usb_init(serial_only_dfu);
     }
 
+#if defined(BUTTON_DFU) && (defined(DISPLAY_PIN_SCK) || defined(DFU_MUZI_SH1107))
+    if (_ota_dfu) ble_session = in_ble;
+#endif
     // Initiate an update of the firmware.
     uint32_t result;
     if (!wired_locked && (app_single_tap || uf2_dfu || serial_only_dfu) && !single_button_probe && !ble_usb) {
@@ -836,19 +878,26 @@ static void check_dfu_mode(uint8_t requested_entry) {
       result = bootloader_dfu_start(_ota_dfu, 0, probe_usb);
     }
 
+#if defined(BUTTON_DFU) && (defined(DISPLAY_PIN_SCK) || defined(DFU_MUZI_SH1107))
+    ble_session = 0;
+#endif
     if (_ota_dfu) {
       if (result != NRF_SUCCESS) {
         otafix_system_reset();
       }
       disable_softdevice();
-#ifdef SECURE_DFU_BOOTLOADER
-      if (secure_dfu_ble_bootloader_ready()) {
-        bootloader_copy_staged();
-        otafix_system_reset(); // MBR refused the copy. Leave the installed app intact.
-      }
-#endif
     }
     usb_teardown(); // allow booting to app after OTA even if USB is connected
+#ifdef DFU_STAGED_BOOTLOADER
+    if (result == NRF_SUCCESS && (dfu_staged_bootloader_ready()
+#ifdef SECURE_DFU_BOOTLOADER
+                                  || secure_dfu_ble_bootloader_ready()
+#endif
+                                  )) {
+      bootloader_copy_staged(dfu_base_address);
+      otafix_system_reset(); // MBR refused the copy. Recheck the installed app.
+    }
+#endif
   }
 }
 

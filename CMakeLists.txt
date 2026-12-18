@@ -452,13 +452,13 @@ if (BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$" AND OTAFIX_PACKED_CODE AND O
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
   target_link_options(bootloader PRIVATE ${display_size_options})
 endif ()
-if (BOARD MATCHES "^heltec_(t096|t114)$" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
+if (BOARD MATCHES "^heltec_(t096|t114|rc52)$" AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND
     DFU_VERIFY_SIGNATURES AND NOT SIGNED_FW)
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
-  if (BOARD STREQUAL "heltec_t114")
-    set(t114_key_options ${MOTA_COMPACT_SIZE_OPTIONS} -fno-ipa-modref -fno-builtin-memcmp -mslow-flash-data)
-    target_compile_options(bootloader PRIVATE ${t114_key_options})
-    target_link_options(bootloader PRIVATE ${t114_key_options})
+  if (BOARD MATCHES "^heltec_(t114|rc52)$")
+    set(heltec_key_options ${MOTA_COMPACT_SIZE_OPTIONS} -fno-ipa-modref -fno-builtin-memcmp -mslow-flash-data)
+    target_compile_options(bootloader PRIVATE ${heltec_key_options})
+    target_link_options(bootloader PRIVATE ${heltec_key_options})
   endif ()
 endif ()
 if (MOTA_SD_DUAL_STORE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)

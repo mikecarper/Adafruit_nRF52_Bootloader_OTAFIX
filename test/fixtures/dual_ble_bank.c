@@ -17,9 +17,15 @@
 #undef DFU_IMAGE_MAX_SIZE_FULL
 #define DFU_BANK_0_REGION_START 0x26000u
 #define DFU_IMAGE_MAX_SIZE_FULL 0xC4000u
-#ifndef SIGNED_FW
+#include "sha256.h"
 #include "ota_layout.h"
+#define MOTA_BOOTLOADER_VERSION 1
+const bootloader_update_envelope_t bootloaderUpdateManifest = {0};
+#ifndef SIGNED_FW
 #define SECURE_DFU_BOOTLOADER 1
+#endif
+#define DFU_STAGED_BOOTLOADER 1
+bool bootloader_app_is_valid(void) { return true; }
 #define BOOTLOADER_ADDR_NEW_RECEIVED (MOTA_NRF52_EXTRAFS_START - DFU_BL_IMAGE_MAX_SIZE)
 static bool room;
 static bool bootloader_staging_available(void) { return room; }
@@ -32,7 +38,6 @@ static bool bootloader_staging_begin(void) {
 static uint32_t bootloader_staging_address(void) { return BOOTLOADER_ADDR_NEW_RECEIVED; }
 static unsigned staging_resets;
 static void bootloader_staging_reset(void) { ++staging_resets; stage_selected = false; }
-#endif
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + DFU_IMAGE_MAX_SIZE_FULL; }
 #define VERIFY_SUCCESS(code) do { if (code) return code; } while (0)
 #define VERIFY_PARAM_NOT_NULL(p) do { if (!(p)) return NRF_ERROR_NULL; } while (0)
@@ -57,7 +62,16 @@ static bool init_accepted;
 static pstorage_module_param_t storage;
 static pstorage_handle_t *pending_clear;
 static bool bluetooth = true;
-static uint8_t installed[CODE_PAGE_SIZE * 2];
+static uint8_t installed[CODE_PAGE_SIZE * 11], staged[DFU_BL_IMAGE_MAX_SIZE], stack_image[252];
+static uint8_t *received_image(void) {
+    assert(dfu_base_address == DFU_BANK_0_REGION_START || dfu_base_address == BOOTLOADER_ADDR_NEW_RECEIVED);
+    return dfu_base_address == DFU_BANK_0_REGION_START ? installed : staged;
+}
+uint32_t dfu_image_policy_validate(const uint8_t *data, uint32_t len, const dfu_start_packet_t *start) {
+    assert(data == received_image() && start->dfu_update_mode == DFU_UPDATE_BL);
+    assert(len == sizeof(staged) && !start->sd_image_size);
+    return NRF_SUCCESS;
+}
 static struct {
     pstorage_handle_t *handle;
     uint8_t *data;
@@ -92,7 +106,8 @@ static uint32_t pstorage_store(pstorage_handle_t *h, uint8_t *data, uint32_t len
 }
 static void complete_stores(void) {
     for (unsigned i = 0; i < queued_count; ++i) {
-        memcpy(installed + queued[i].offset, queued[i].data, queued[i].length);
+        assert(queued[i].handle->block_id == dfu_base_address);
+        memcpy(received_image() + queued[i].offset, queued[i].data, queued[i].length);
         storage.cb(queued[i].handle, PSTORAGE_STORE_OP_CODE, NRF_SUCCESS, queued[i].data, queued[i].length);
     }
     queued_count = 0;
@@ -103,9 +118,9 @@ void bootloader_dfu_update_process(dfu_update_status_t const *update) {
     ++invalidations;
 }
 uint32_t dfu_start_packet_validate(dfu_start_packet_t const *start, uint32_t *size) {
-    if (start->dfu_update_mode == DFU_UPDATE_BL) {
-        assert(!start->app_image_size && !start->sd_image_size);
-        *size = start->bl_image_size;
+    if (start->dfu_update_mode & DFU_UPDATE_BL) {
+        assert(!start->app_image_size);
+        *size = start->bl_image_size + start->sd_image_size;
         return NRF_SUCCESS;
     }
     assert(start->dfu_update_mode == DFU_UPDATE_APP);
@@ -119,15 +134,15 @@ static uint32_t board_millis(void) { return 0; }
 static void otafix_system_reset(void) { abort(); }
 static void flash_nrf5x_erase(uint32_t addr, uint32_t len) {
     assert(!bluetooth && init_accepted && len > 0 && len <= CODE_PAGE_SIZE);
-    assert(addr >= DFU_BANK_0_REGION_START && addr - DFU_BANK_0_REGION_START <= CODE_PAGE_SIZE);
+    assert(addr >= dfu_base_address && addr - dfu_base_address < sizeof(installed));
     if (low_power) return;
-    memset(installed + (addr - DFU_BANK_0_REGION_START), 0xff, CODE_PAGE_SIZE);
+    memset(received_image() + (addr - dfu_base_address), 0xff, CODE_PAGE_SIZE);
     ++erases;
 }
 static bool flash_nrf5x_write_erased(uint32_t a, const void *p, uint32_t n) {
     if (low_power) return false;
-    assert(!bluetooth && erases && n + a - DFU_BANK_0_REGION_START <= sizeof(installed));
-    uint8_t *dst = installed + (a - DFU_BANK_0_REGION_START);
+    assert(!bluetooth && erases && n + a - dfu_base_address <= sizeof(installed));
+    uint8_t *dst = received_image() + (a - dfu_base_address);
     for (unsigned i = 0; i < n; ++i) assert(dst[i] == 0xff);
     memcpy(dst, p, n);
     ++stores;
@@ -213,6 +228,48 @@ static void check_first_page(bool use_ble, bool invalid_vectors) {
     assert(progress == sizeof(image) && progress_total == sizeof(image));
     assert(memcmp(installed, image, sizeof(image)) == 0);
 }
+static void check_loader(bool ble, bool available, unsigned prefix, bool corrupt) {
+    const uint8_t plain[] = {@BL_INIT_0@}, combined[] = {@BL_INIT_252@};
+    uint32_t fragment[60];
+    dfu_start_packet_t bl = {.dfu_update_mode = DFU_UPDATE_BL | (prefix ? DFU_UPDATE_SD : 0),
+                             .bl_image_size = sizeof(staged), .sd_image_size = prefix};
+    dfu_update_packet_t start = {.packet_type = START_PACKET, .params.start_packet = &bl};
+    dfu_update_packet_t data = {.packet_type = DATA_PACKET, .params.data_packet = {.p_data_packet = fragment}};
+    room = available;
+    bluetooth = ble;
+    init_accepted = true;
+    invalidations = erases = callbacks = 0;
+    memset(installed, 0x77, sizeof(installed));
+    memset(stack_image, 0x55, sizeof(stack_image));
+    assert(!dfu_init());
+    dfu_register_callback(callback);
+    assert(!dfu_start_pkt_handle(&start));
+    assert(!dfu_init_bytes_handle(prefix ? combined : plain, sizeof(plain)) && !dfu_init_pkt_complete());
+    unsigned total = prefix + sizeof(staged);
+    for (unsigned pos = 0; pos < total;) {
+        unsigned n = MIN(total - pos, sizeof(fragment));
+        memset(fragment, 0x33, n);
+        if (pos < prefix) memset(fragment, corrupt ? 0x54 : 0x55, MIN(prefix - pos, n));
+        data.params.data_packet.packet_length = n / 4;
+        assert(!dfu_staged_bootloader_ready());
+        uint32_t result = dfu_data_pkt_handle(&data);
+        if (prefix && corrupt) {
+            assert(result == NRF_ERROR_INVALID_DATA && !erases && !invalidations);
+            return;
+        }
+        pos += n;
+        assert(result == (pos == total ? NRF_SUCCESS : NRF_ERROR_INVALID_LENGTH));
+        if (ble) complete_stores();
+        assert(last_data == (uint8_t *)fragment);
+    }
+    assert(progress == total && progress_total == total);
+    assert(invalidations == !room && received_image() == (room ? staged : installed));
+    if (room) for (unsigned i = 0; i < sizeof(installed); ++i) assert(installed[i] == 0x77);
+    if (corrupt) received_image()[28] ^= 1;
+    assert(dfu_image_validate() == (corrupt ? NRF_ERROR_INVALID_DATA : NRF_SUCCESS));
+    assert(!dfu_staged_bootloader_ready());
+    if (!corrupt && room) assert(!dfu_image_activate() && dfu_staged_bootloader_ready());
+}
 int main(void) {
     uint8_t digest[32] = {7};
     uint32_t words[2] = {0x20004000, 0x26005};
@@ -225,7 +282,12 @@ int main(void) {
     init_accepted = true; /* Secure calls the bank after verifying its command object. */
 #ifdef SECURE_DFU_BOOTLOADER
     memset(installed, 0xa5, sizeof(installed));
-    assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE, digest, true) == NRF_ERROR_FORBIDDEN);
+    assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE, digest, true) == NRF_SUCCESS);
+    assert(pending_clear && pending_clear->block_id == DFU_BANK_0_REGION_START);
+    complete_erase();
+    assert(invalidations == 1 && !stage_selected);
+    invalidations = callbacks = erases = staging_resets = 0;
+    memset(installed, 0xa5, sizeof(installed));
     room = true;
     assert(dfu_secure_start(DFU_BL_IMAGE_MAX_SIZE - 4, digest, true) == NRF_ERROR_FORBIDDEN);
     assert(!erases && !invalidations);
@@ -378,5 +440,10 @@ int main(void) {
     for (unsigned mode = 0; mode < 2; ++mode) {
         check_first_page(mode, true);
         check_first_page(mode, false);
+        check_loader(mode, true, 0, false);
+        check_loader(mode, true, 252, false);
+        check_loader(mode, true, 252, true);
+        check_loader(mode, true, 0, true);
+        check_loader(mode, false, 0, false);
     }
 }

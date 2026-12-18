@@ -41,6 +41,11 @@ typedef void (*dfu_callback_t)(uint32_t packet, uint32_t  result, uint8_t * p_da
 uint32_t dfu_init(void);
 bool dfu_bank_is_idle(void);
 bool dfu_bank_waiting_for_init(void);
+#if defined(NRF52840_XXAA) && defined(MOTA_BOOTLOADER_VERSION) && !defined(DUALBANK_FW) && \
+    !(defined(RECOVERY_ALLOW_ALL_BOARDS) && RECOVERY_ALLOW_ALL_BOARDS)
+#define DFU_STAGED_BOOTLOADER 1
+bool dfu_staged_bootloader_ready(void);
+#endif
 #ifdef DUALBANK_FW
 uint32_t dfu_copy_staged_application(uint32_t size, uint16_t crc);
 #endif

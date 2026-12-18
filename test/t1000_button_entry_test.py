@@ -37,6 +37,9 @@ class T1000ButtonTests(unittest.TestCase):
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <setjmp.h>
+static jmp_buf pin_reset;
+static bool simulate_reset;
 #include <stdlib.h>
 #include "usb_lock.h"
 #undef MESH_USB_LOCK_FS
@@ -152,7 +155,9 @@ static void led_state(int state) { (void)state; }
 static bool serial_only;
 static void usb_init(bool cdc_only) { serial_only = cdc_only; usb_calls++; }
 static void usb_teardown(void) {}
-bool usb_wait_for_mount(uint32_t timeout_ms) {
+static bool manual_probe;
+bool usb_wait_for_mount(uint32_t timeout_ms, bool manual) {
+  manual_probe = manual;
   if (timeout_ms != DFU_USB_ENUMERATION_TIMEOUT_MS) abort();
   return host_mounts;
 }
@@ -166,6 +171,10 @@ static uint32_t bootloader_dfu_start(bool ota, uint32_t timeout, bool cancel) {
   if (ota && dfu_ble_start_interrupted(power.GPREGRET)) {
     power.GPREGRET = power.GPREGRET == DFU_MAGIC_OTA_START_APP ? 0 :
                      power.GPREGRET & ~DFU_MAGIC_OTA_START_BIT;
+  }
+  if (simulate_reset) {
+    if (!ota) abort();
+    longjmp(pin_reset, 1);
   }
   return NRF_SUCCESS;
 }
@@ -183,7 +192,7 @@ int main(int argc, char **argv) {
   // Only for the report below. The real RAK3401 entry path has no GPIO button.
   const unsigned BUTTON_DFU = 0, BUTTON_PULL = 0;
 #endif
-  if (argc != 22) return 2;
+  if (argc != 23) return 2;
   low_power = atoi(argv[19]);
   utility = atoi(argv[18]);
   unsigned faults = atoi(argv[17]);
@@ -198,6 +207,19 @@ int main(int argc, char **argv) {
   if (atoi(argv[15])) power.USBREGSTATUS = POWER_USBREGSTATUS_VBUSDETECT_Msk;
   pending = atoi(argv[13]);
   if (atoi(argv[12])) memcpy(superblocks + 180, "MCULOCK1", 8);
+  if (atoi(argv[22])) {
+    simulate_reset = true;
+    if (!setjmp(pin_reset)) {
+      power.GPREGRET = DFU_MAGIC_OTA_RESET;
+      check_dfu_mode(DFU_MAGIC_OTA_RESET);
+      abort();
+    }
+    simulate_reset = false;
+    now_ms = gpio_reads = primary_reads = secondary_reads = 0;
+    ble_calls = dfu_calls = usb_calls = 0;
+    _sd_inited = false;
+    watchdog.RUNSTATUS = 0;
+  }
   held_until = strtoul(argv[1], NULL, 0);
   power.GPREGRET = strtoul(argv[2], NULL, 0);
   host_mounts = atoi(argv[3]);
@@ -224,14 +246,14 @@ int main(int argc, char **argv) {
         harness += r'''
   check_dfu_mode(requested_entry);
   if (atoi(argv[14])) serial_dfu_retry(requested_entry);
-  printf("{\"entry\":%u,\"elapsed_ms\":%u,\"usb_calls\":%u,\"ble_calls\":%u,"
+  printf("{\"manual\":%u,\"entry\":%u,\"elapsed_ms\":%u,\"usb_calls\":%u,\"ble_calls\":%u,"
          "\"dfu_calls\":%u,\"ota\":%u,\"timeout_ms\":%u,\"cancel\":%u,"
          "\"gpio_reads\":%u,\"pull\":%u,\"button\":%u,"
          "\"primary_reads\":%u,\"secondary_reads\":%u,"
          "\"recovery_magic\":%u,\"insert_watch\":%u,\"wait_for_phone\":%u,"
          "\"serial_only\":%u,\"reset_word\":%u,\"reset_wait_marker\":%u,"
          "\"reset_context\":%u}\n",
-         dfu_boot_context[1], now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
+         manual_probe, dfu_boot_context[1], now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
          last_cancel, gpio_reads, BUTTON_PULL, BUTTON_DFU,
          primary_reads, secondary_reads, power.GPREGRET, insert_watch, wait_for_phone,
          serial_only, dbl_reset_word, reset_wait_marker, dfu_boot_context[0]);
@@ -267,7 +289,7 @@ int main(int argc, char **argv) {
                   board="t1000_e", repress=False, valid_app=True, rollback=False,
                   pin_reset=False, locked=False, pending_copy=None, restart=False, vbus=True,
                   fail_start=0, faults=0, utility=False, low_power=False,
-                  reset_marker=-1, reset_reason=-1):
+                  reset_marker=-1, reset_reason=-1, from_ble=False):
         pending = {None: 0, "rejected": 1, "finalize_failed": 2, "accepted": 3}[pending_copy]
         output = subprocess.check_output([str(self.binaries[board]), str(held_ms), str(magic),
                                           str(int(host)), str(int(release)),
@@ -277,8 +299,25 @@ int main(int argc, char **argv) {
                                           str(int(pin_reset)), str(int(locked)), str(pending),
                                           str(int(restart)), str(int(vbus)), str(fail_start), str(faults),
                                           str(int(utility)), str(int(low_power)),
-                                          str(reset_marker), str(reset_reason)])
+                                          str(reset_marker), str(reset_reason), str(int(from_ble))])
         return json.loads(output)
+
+    def test_user_and_one_reset_toggles_ble_only_with_an_unlocked_host(self):
+        for board in ("heltec_t096", "heltec_t114"):
+            with self.subTest(board=board):
+                def hold(**kw):
+                    return self.run_entry(board=board, held_ms=800, pin_reset=True, **kw)
+                self.assertTrue(hold()["ota"])
+                for magic in (0, 0xac):
+                    usb = hold(from_ble=True, magic=magic)
+                    self.assertEqual((usb["usb_calls"], usb["ble_calls"], usb["ota"]), (1, 0, 0))
+                    self.assertTrue(usb["manual"])
+                    self.assertTrue(hold(from_ble=True, magic=magic, host=False)["ota"])
+                    locked = hold(from_ble=True, magic=magic, locked=True)
+                    self.assertEqual((locked["usb_calls"], locked["ota"]), (0, 1))
+                self.assertEqual(self.run_entry(board=board, from_ble=True, pin_reset=True)["dfu_calls"], 0)
+                self.assertTrue(self.run_entry(board=board, from_ble=True, held_ms=800,
+                                               reset_reason=4)["ota"])
 
     def test_diagnostic_entry_flags_describe_the_selected_mode(self):
         for board in ("t1000_e", *self.rak3401_boards):

@@ -73,7 +73,7 @@ def main() -> None:
     require_prepare_erase(
         single,
         "static void dfu_prepare_func_app_erase(",
-        "flash_nrf5x_erase(DFU_BANK_0_REGION_START, CODE_PAGE_SIZE);",
+        "flash_nrf5x_erase(dfu_base_address, CODE_PAGE_SIZE);",
         "pstorage_callback_handler(&m_storage_handle_app, PSTORAGE_CLEAR_OP_CODE",
     )
     require_prepare_erase(
@@ -99,7 +99,7 @@ def main() -> None:
 
     store = function_source(single, "static uint32_t store_data(")
     dual_data = function_source(dual, "uint32_t dfu_data_pkt_handle(")
-    assert "serial_dfu_write(DFU_BANK_0_REGION_START, offset, data, length)) return NRF_ERROR_INTERNAL;" in store
+    assert "serial_dfu_write(dfu_base_address, offset, data, length)) return NRF_ERROR_INTERNAL;" in store
     assert "serial_dfu_write(mp_storage_handle_active->block_id, m_data_received, p_data, data_length)) return NRF_ERROR_INTERNAL;" in dual_data
     serial_write = (ROOT / "src/legacy_serial_write.h").read_text()
     assert serial_write.index("flash_nrf5x_erase(") < serial_write.index("flash_nrf5x_write_erased(")

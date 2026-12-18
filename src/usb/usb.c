@@ -73,7 +73,14 @@ void usb_init(bool cdc_only) {
 #ifdef DFU_HAS_DISPLAY
   // Panel reset and power-up can take hundreds of milliseconds. Finish the
   // synchronous part before asserting the USB pull-up and starting enumeration.
-  if (board_display_init()) screen_draw_drag();
+  if (board_display_init()) {
+    screen_draw_drag();
+#ifndef DISPLAY_CONTROLLER_SSD1681
+    // E-paper refreshes asynchronously. Other displays can show the hint
+    // before USB enumeration, even without a host.
+    board_display_poll();
+#endif
+  }
 #endif
   _usb_transport_active = true;
 
@@ -153,9 +160,6 @@ void usb_teardown(void) {
 // tinyusb callbacks
 //--------------------------------------------------------------------+
 void tud_mount_cb(void) {
-#ifdef DFU_WAIT_SCREEN
-  board_display_backlight(false);
-#endif
 #if CFG_TUD_MSC
   // A configured/remounted USB volume is an explicit boundary between UF2
   // copies. A bus reset can reconfigure without an unmount callback in between.
@@ -167,9 +171,6 @@ void tud_mount_cb(void) {
 }
 
 void tud_umount_cb(void) {
-#ifdef DFU_WAIT_SCREEN
-  board_display_backlight(true);
-#endif
 #if CFG_TUD_MSC
   // A fully received application is safe to commit when the host physically
   // disconnects. Incomplete or malformed sessions are still discarded.

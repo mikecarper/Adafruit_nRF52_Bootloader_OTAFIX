@@ -2,8 +2,11 @@
 
 #include <stdint.h>
 
-// One 20-character, 6x8 monochrome row on TFT and OLED panels.
+// One 20-character, 6x8 monochrome row on the 128-pixel OLED panels.
 #define DFU_STATUS_COLUMNS 120
+
+extern uint8_t dfu_usb_countdown;
+const char *dfu_mode_hint(void);
 
 // Display and LED hints only. None of these states select a boot path.
 typedef enum {

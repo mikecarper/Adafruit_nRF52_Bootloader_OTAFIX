@@ -40,7 +40,7 @@
 #elif defined(DFU_RAK_OLED)
   #define DFU_WAIT_SCREEN 1
 #elif defined(DISPLAY_PIN_SCK) && defined(DISPLAY_PIN_BL) && \
-      (defined(DFU_COMPACT_UI) || (defined(DUAL_BLE_DFU) && defined(SIGNED_FW)))
+      (defined(DFU_COMPACT_UI) || defined(SIGNED_FW))
   #define DFU_WAIT_SCREEN 1
 #endif
 

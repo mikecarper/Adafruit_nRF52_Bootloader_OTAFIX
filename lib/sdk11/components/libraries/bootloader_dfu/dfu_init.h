@@ -129,6 +129,9 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
  * @retval NRF_ERROR_NULL          If p_crc_out is NULL.
  */
 uint32_t dfu_init_postvalidate(uint8_t * p_image, uint32_t image_len, uint16_t * p_crc_out);
+/** Check the original wire image when a matching SoftDevice prefix is already installed. */
+uint32_t dfu_init_postvalidate_parts(const uint8_t *prefix, uint32_t prefix_len,
+                                    const uint8_t *image, uint32_t image_len, uint16_t *crc);
 
 #endif // DFU_INIT_H__
 

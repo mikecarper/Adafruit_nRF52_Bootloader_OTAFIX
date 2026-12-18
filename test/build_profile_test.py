@@ -295,11 +295,12 @@ class BuildProfileTest(unittest.TestCase):
             "target_compile_definitions(bootloader PUBLIC DUALBANK_FW=1)",
             cmake,
         )
-        screen = (ROOT / "src" / "screen.c").read_text(encoding="utf-8")
-        self.assertIn(
-            "#if defined(SIGNED_FW) && defined(DUALBANK_FW)",
-            screen,
-        )
+        # Signed dual-bank builds have no DUAL_BLE_DFU. They still need a
+        # visible transport label above the instructions on compact TFTs.
+        boards = (ROOT / "src/boards/boards.h").read_text(encoding="utf-8")
+        self.assertIn("(defined(DFU_COMPACT_UI) || defined(SIGNED_FW))", boards)
+        screen = (ROOT / "src/screen.c").read_text(encoding="utf-8")
+        self.assertNotIn("defined(SIGNED_FW) && defined(DUALBANK_FW)", screen)
 
     def test_qualification_text_is_bounded_but_filenames_keep_provenance(self) -> None:
         label = f"TEST_{QUALIFICATION_VERSION}"
@@ -457,12 +458,12 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertIn("DFU_COMPACT_UI=1", exception)
                 self.assertNotIn("DFU_COMPACT_UI=1", shared)
                 contents = before + shared + after
-                t114_guard = (
-                    "ifeq ($(BOARD),heltec_t114)\nCFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS)"
+                heltec_key_guard = (
+                    "ifneq ($(filter heltec_t114 heltec_rc52,$(BOARD)),)\nCFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS)"
                     if build_file == MAKEFILE else
-                    'if (BOARD STREQUAL "heltec_t114")\n    set(t114_key_options'
+                    'if (BOARD MATCHES "^heltec_(t114|rc52)$")\n    set(heltec_key_options'
                 )
-                before, guard, guarded = contents.partition(t114_guard)
+                before, guard, guarded = contents.partition(heltec_key_guard)
                 self.assertTrue(guard)
                 exception, end, after = guarded.partition("endif")
                 self.assertTrue(end)

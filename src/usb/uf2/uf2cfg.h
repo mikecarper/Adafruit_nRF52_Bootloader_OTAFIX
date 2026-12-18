@@ -37,13 +37,9 @@
 #define BOOTLOADER_ADDR_NEW_RECEIVED  (MOTA_NRF52_EXTRAFS_START-DFU_BL_IMAGE_MAX_SIZE)
 bool bootloader_staging_available(void);
 bool bootloader_staging_begin(void);
-#if defined(MOTA_RAK_AUTO_STORE)
 uint32_t bootloader_staging_address(void);
-#else
-#define bootloader_staging_address() BOOTLOADER_ADDR_NEW_RECEIVED
-#endif
 void bootloader_staging_reset(void);
-void bootloader_copy_staged(void);
+void bootloader_copy_staged(uintptr_t source);
 #else
 #define BOOTLOADER_ADDR_NEW_RECEIVED  (USER_FLASH_END-DFU_BL_IMAGE_MAX_SIZE)
 #define bootloader_staging_address() BOOTLOADER_ADDR_NEW_RECEIVED

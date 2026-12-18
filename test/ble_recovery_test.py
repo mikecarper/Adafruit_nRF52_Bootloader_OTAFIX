@@ -51,6 +51,7 @@ class BleRecoveryTest(unittest.TestCase):
 #define APP_ERROR_CHECK(code) do { if (code) longjmp(reset, code); } while (0)
 static jmp_buf reset;
 static uint32_t event, calls, retry_hint, m_data_written, m_image_size;
+#define m_sd_prefix 0u
 static bool power_warning;
 static dfu_ui_state_t ui_state = DFU_UI_ERASE, last_error;
 dfu_diagnostic_t dfu_current = {4320, 710296, DFU_DIAG_LEGACY, DFU_UI_ERASE}, dfu_previous;

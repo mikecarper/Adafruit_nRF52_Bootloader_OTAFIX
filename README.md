@@ -110,9 +110,8 @@ running Companion reports an older compatible release.
 
 The phone sends only the 40 KiB bootloader from the verified release ZIP.
 The receiver checks the board, installed SoftDevice, layout, version and
-whole-image integrity. It stages the image below ExtraFS using the UF2 space
-check and leaves the application boot record intact. If there is no room,
-use USB. Keep power connected through the MBR copy and restart. Reconnect
+whole-image integrity. See [when the app survives a bootloader update](#keeping-meshcore-during-a-bootloader-update)
+before starting. Keep power connected through the MBR copy and restart. Reconnect
 to check the installed version. The standard build accepts unsigned packets.
 The Secure DFU service name alone does not imply signature verification.
 
@@ -666,6 +665,52 @@ candidates are not release artifacts.
 - Seeed Studio XIAO nRF52840 BLE SENSE
 
 If there is another nRF52840-based board you would like to see supported please raise a github issue and we can make it happen.
+
+## Keeping MeshCore during a bootloader update
+
+The **installed** bootloader controls this behavior. Older Legacy DFU
+receivers can erase MeshCore even when installing the new bootloader.
+Have a matching application ZIP and a backup of your settings ready.
+
+In the 2.4.18 test build, single-bank nRF52840 Nordic BLE and USB serial
+bootloader updates first look for 40 KiB outside the running app. A compatible
+MeshCore Companion checks LittleFS before a DFU reboot. When possible it
+clears stale data from ten consecutive free flash pages. It skips pages
+already blank. The bootloader checks the app boundary and scans for ten
+erased pages below the primary filesystem. After a successful copy it verifies
+the new loader and erases the borrowed ExtraFS pages. Keep power connected
+until restart. An interruption can leave a partial image in those pages.
+
+**If no slot fits, Nordic DFU uses application flash.** Reinstall MeshCore
+afterward if the board stays in DFU. A Legacy ZIP containing the same
+SoftDevice can reuse it after byte comparison. A mismatch during a staged
+update stops the transfer. Use the matching package for the installed stack.
+Application updates, bootloader UF2 and signed LoRa updates keep their
+existing installation policies.
+
+## Switching between USB and BLE
+
+On the Heltec T096, T114 and T1, the large label shows the current mode.
+The bottom line tells you how to switch. Wait for any update to finish first.
+
+To switch either way, **hold USER and tap RESET once**. Keep holding USER
+until the screen changes, then release it. From MeshCore or USB this enters
+BLE. From BLE it checks for a USB host, so connect a USB data cable to a
+computer. A button request gives you **30 seconds** to connect. The USB
+countdown stops as soon as the computer recognizes the device. If no data
+host responds, DFU returns to BLE. `USB locked` keeps the radio in BLE.
+
+On a RAK Auto carrier with only RESET, use battery power and disconnect USB
+before double-tapping RESET for BLE. Allow time for the USB check to finish.
+
+If your MeshCore Companion has an **Updates** page, you can skip RESET.
+On the T096, double-tap USER from the first home page with the display awake.
+At **Hold to Select DFU Mode**, hold USER until you see **Release USER**.
+Release to open the selector. Tap once to switch between BLE and USB.
+Double-tap to exit to MeshCore, or hold and release to start the displayed mode.
+For USB, connect a data cable to a computer first.
+On supported Companion builds, the local CLI commands are `start ota` for
+BLE and `uf2reset` for USB.
 
 ## BLE advertising names
 
@@ -1265,9 +1310,9 @@ During that sequence the USB drive and serial port may disappear and
 re-enumerate. Wait for the second enumeration, then confirm the exact model and
 board ID in `INFO_UF2.TXT` before copying application firmware.
 
-A bootloader-only Legacy DFU package uses the application bank as temporary
-storage and is not application-preserving. Reinstall the exact board's
-application after the bootloader is stable. The signed internal, SD, and QSPI
+Older Legacy DFU receivers use the application bank as temporary storage.
+See [when to reinstall MeshCore](#keeping-meshcore-during-a-bootloader-update)
+after the bootloader is stable. The signed internal, SD, and QSPI
 bootloader-update paths described above use their own guarded staging layouts
 and have different preservation guarantees.
 
@@ -1331,9 +1376,8 @@ while ordinary non-UF2 disk traffic remains stable, the recovery path may have
 entered USB with the SoftDevice still enabled. Direct NVMC access is forbidden
 in that state. Current builds explicitly disable the SoftDevice before TinyUSB
 startup and use the hardware-proven complete-page erase; install the corrected
-bootloader over BLE or SWD before retrying application UF2. A bootloader-only Legacy DFU update
-uses the first 40 KiB of the application bank as staging, so reinstall the
-exact application afterward.
+bootloader over BLE or SWD before retrying application UF2. If Legacy DFU
+used the application bank, reinstall the matching application afterward.
 
 ---
 

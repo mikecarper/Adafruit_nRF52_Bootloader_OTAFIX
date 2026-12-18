@@ -460,70 +460,54 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
 
 #if defined(NRF52840_XXAA)
 STATIC_ASSERT(MOTA_NRF52_INTERNAL_BL_SLOT_START + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52_APP_END);
-#if defined(MOTA_RAK_AUTO_STORE)
 static uint32_t selected_bootloader_stage;
 
 uint32_t bootloader_staging_address(void) {
   return selected_bootloader_stage ? selected_bootloader_stage : BOOTLOADER_ADDR_NEW_RECEIVED;
 }
-#else
-// The other boards have one fixed scratch address.
-static bool fixed_stage_selected;
-#endif
 
 void bootloader_staging_reset(void) {
-#if defined(MOTA_RAK_AUTO_STORE)
   selected_bootloader_stage = 0;
-#else
-  fixed_stage_selected = false;
-#endif
 }
 
-static __attribute__((cold)) bool bootloader_staging_safe(uint32_t start, bool alternate) {
-  if (!bootloader_app_is_valid()) {
-    // A missing first app page does not make other programmed pages free.
-    return bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
-  }
+static __attribute__((cold)) uint32_t bootloader_staging_candidate(void) {
+  uint32_t const start = BOOTLOADER_ADDR_NEW_RECEIVED;
+  // Validate the installed image once. Repeating its full CRC or searching
+  // for an EndF beyond a known boundary can miss the serial START deadline.
+  if (!bootloader_app_is_valid())
+    return bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE) ? start : 0;
 
   const bootloader_settings_t *settings;
   bootloader_util_settings_get(&settings);
   uint32_t const base = DFU_BANK_0_REGION_START;
-  uint32_t const effective_size = bootloader_app_size(settings->bank_0_size);
-  // app_is_valid() already requires BANK_VALID_APP for a recorded image.
-  // A debugger-flashed image with blank settings has an unbounded erased
-  // size, which also fails this range check.
-  bool const bounded = base < start && effective_size - 1u < start - base;
+  uint32_t const recorded = settings->bank_0_size;
+  uint32_t const size = bootloader_app_size(recorded);
+  bool const bounded = base < start && size - 1u < start - base;
 #if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(MOTA_SD_BOOTLOADER_UPDATE) || defined(MOTA_QSPI_BOOTLOADER_UPDATE)
-  // The alternate slot is shared with MeshCore's internal mOTA staging.
-  // Require its whole range to be blank, including for EndF applications.
-  if (alternate) return bounded &&
-      bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
-  // A sealed installer can still occupy the old DFU bank after its prefix
-  // became authoritative. Its bytes are disposable, but new mOTA data in
-  // the same pages is not. Use this range only after it is blank.
-  if (effective_size < settings->bank_0_size &&
-      settings->bank_0_size - 1u >= start - base &&
-      !bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE)) return false;
-  // Stock apps may have no EndF trailer. Their validated, sealed DFU record
-  // bounds the app. Reuse only blank space or a copy of the installed loader.
-  return ota_delta_live_app_fits_below(start) ||
-         (bounded && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
-          (bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE) ||
-           memcmp((const void*)(uintptr_t)start, (const void*)BOOTLOADER_ADDR_START,
-                  DFU_BL_IMAGE_MAX_SIZE) == 0));
+  // A sealed app can reuse a blank slot or a copy of the installed loader.
+  // A reclaimed installer tail must be blank, even with a verified EndF.
+  if (bounded || !size || settings->bank_0 != BANK_VALID_APP) {
+    bool const blank = bootloader_flash_is_erased(start, start + DFU_BL_IMAGE_MAX_SIZE);
+    if (blank || size >= recorded || recorded <= start - base) {
+      if (bounded && settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
+          (blank || memcmp((const void *)(uintptr_t)start, (const void *)BOOTLOADER_ADDR_START,
+                           DFU_BL_IMAGE_MAX_SIZE) == 0)) return start;
+      if (ota_delta_live_app_fits_below(start)) return start;
+    }
+  }
 #else
-  (void)alternate;
-  return bounded;
+  if (bounded) return start;
 #endif
-}
-
-#if defined(MOTA_RAK_AUTO_STORE)
-static uint32_t bootloader_staging_candidate(void) {
-  if (bootloader_staging_safe(BOOTLOADER_ADDR_NEW_RECEIVED, false))
-    return BOOTLOADER_ADDR_NEW_RECEIVED;
-  if (bootloader_app_is_valid() &&
-      bootloader_staging_safe(MOTA_NRF52_INTERNAL_BL_SLOT_START, true))
-    return MOTA_NRF52_INTERNAL_BL_SLOT_START;
+  // The app can prepare a free span before DFU. Check every word in ten
+  // consecutive pages, excluding the ExtraFS superblock and InternalFS.
+  uint32_t blank = 0;
+  for (uint32_t page = MOTA_NRF52_APP_END - MOTA_NRF52_FLASH_PAGE;
+       page > MOTA_NRF52_EXTRAFS_START; page -= MOTA_NRF52_FLASH_PAGE) {
+    blank = bootloader_flash_is_erased(page, page + MOTA_NRF52_FLASH_PAGE) ?
+            blank + MOTA_NRF52_FLASH_PAGE : 0;
+    if (blank == DFU_BL_IMAGE_MAX_SIZE)
+      return base < page && recorded - 1u < page - base ? page : 0;
+  }
   return 0;
 }
 
@@ -538,17 +522,6 @@ __attribute__((cold)) bool bootloader_staging_begin(void) {
   selected_bootloader_stage = bootloader_staging_candidate();
   return selected_bootloader_stage != 0;
 }
-#else
-__attribute__((cold)) bool bootloader_staging_available(void) {
-  return fixed_stage_selected || bootloader_staging_safe(BOOTLOADER_ADDR_NEW_RECEIVED, false);
-}
-
-__attribute__((cold)) bool bootloader_staging_begin(void) {
-  if (fixed_stage_selected) return true;
-  fixed_stage_selected = bootloader_staging_safe(BOOTLOADER_ADDR_NEW_RECEIVED, false);
-  return fixed_stage_selected;
-}
-#endif
 #endif
 
 static bool erase_bootloader_staging(WriteState* state) {

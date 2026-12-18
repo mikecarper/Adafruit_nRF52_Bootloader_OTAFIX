@@ -80,8 +80,14 @@ produced the same totals with both USB information files populated.
 | Heltec Mesh Tower V2 SD, unsigned Secure | 40,734 | 40,478 | 256 | 306 |
 
 The Heltec T096, T114, and T1 show **USB DFU** or **BLE DFU** while waiting.
-In compact display builds, the backlight turns off when a USB host
-configures the device or a BLE client connects.
+While idle, the bottom row shows [how to switch modes](../README.md#switching-between-usb-and-ble)
+or `USB locked`. Check that the hint stays visible after USB enumeration
+and gives way to connection, transfer and error messages. On a T096 or T114
+hold USER, tap RESET once, then release USER when the mode changes. Repeat
+from BLE on battery. Check the 30-second countdown, late USB connection,
+fallback without a host, and locked USB behavior. A button-initiated USB
+probe waits the full interval even with no cable. Automatic startup keeps
+its shorter battery-only wait.
 The T114 probes its optional ST7789V2 over the panel's SPI data line and
 turns off panel power when it gets no valid reply. [T114 panel specification](https://resource.heltec.cn/download/Mesh_Node_T114/1.14inch%20LH114T-IF03%20VER%20C.pdf)
 
@@ -91,9 +97,13 @@ dual-bank, and recovery profiles, pack the bootloader code with a Thumb
 call filter and Upkr to fit the display in flash.
 For the T-Echo Lite build that accepts unsigned updates and also verifies
 an optional public key, the compact drive keeps `CURRENT.UF2`, leaves
-`INFO_UF2.TXT` empty and omits `INDEX.HTM`. The standard build without a
-key keeps both information files. In the next optional-key build, the e-paper
-label stays visible during writing and the LED shows transfer activity.
+`INFO_UF2.TXT` empty and omits `INDEX.HTM`. This optional-key build has
+room for the mode label only. It uses GPIO for the panel and LEDs. The
+green LED pulses during writes and lights steadily at restart. The blue
+LED blinks while idle and stays on during transfers and errors. The PWM
+patterns below apply to the other builds.
+Standard and signed-only builds show the mode-switch directions while idle.
+The standard build without a key keeps both information files.
 `DFU_HEADLESS=ON` or `DFU_HEADLESS=1` omits the display driver.
 [T-Echo Lite display specification](https://wiki.lilygo.cc/datasheet/GDEM0122T61.pdf)
 
@@ -223,8 +233,11 @@ by checking the running application's version.
 Enable FE59 control point notifications and send one byte `D0` before
 starting a transfer. The reply is `60 D0 01 01 reason low high`. The fourth
 byte is the schema version. The final two bytes give usable bootloader
-staging capacity in little-endian bytes, either zero or 40,960. Zero can
-also mean this profile cannot self-update over Secure DFU. Application
+separate staging capacity in little-endian bytes, either zero or 40,960.
+In the 2.4.18 test build, zero can mean the bootloader needs the application
+bank or that this profile cannot self-update over Secure DFU. Keep the
+matching MeshCore ZIP available. Check [staging and fallback](../README.md#keeping-meshcore-during-a-bootloader-update)
+before sending a bootloader. Application
 updates have a separate limit. The receiver rechecks space before writing.
 The query leaves transfer ownership, offsets and activity timers unchanged.
 Earlier OTAFIX receivers can return `60 D0 02` for an unsupported request.
@@ -357,9 +370,9 @@ python test/packed_startup_test.py --elf _build-rak-packed/bootloader.elf \
 ```
 
 The packed RAK3401 Auto and RAK4631 Auto builds show **USB DFU** or **BLE DFU** on an
-optional 128×64 WisBlock I²C OLED. It tries addresses 0x3C and 0x3D, blanks
-the display on connection, and releases the I²C peripheral before application
-startup. A missing or unresponsive screen leaves recovery available.
+optional 128x64 WisBlock I2C OLED. It tries addresses 0x3C and 0x3D, shows
+RESET-only directions while idle and releases the I2C peripheral before
+application startup. A missing or unresponsive screen leaves recovery available.
 
 The qualification used a temporary signing key. Emulated ARM checks also
 exercised signature acceptance and rejection, application UF2 writes, and

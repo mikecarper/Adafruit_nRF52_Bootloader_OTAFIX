@@ -27,6 +27,7 @@
 #ifdef USB_WAIT_HOST_TEST
 
 extern bool usb_wait_vbus_present(void);
+extern void board_display_poll(void);
 extern void usb_wait_task(void);
 extern bool usb_wait_mounted(void);
 extern void usb_wait_feed_watchdog(void);
@@ -108,26 +109,29 @@ bool usb_wait_inserted(void) {
   return pending && vbus && !wait_for_phone && !grace;
 }
 
-bool usb_wait_for_mount(uint32_t timeout_ms) {
-  // On a cold USB power-up the CPU can run before USBREGSTATUS reports VBUS.
-  // Allow a bounded part of the existing enumeration window for VBUS to settle.
-  for (uint32_t elapsed_ms = 0; elapsed_ms < timeout_ms; elapsed_ms++) {
+uint8_t dfu_usb_countdown;
+
+bool usb_wait_for_mount(uint32_t timeout_ms, bool manual) {
+  // Allow time to plug in a cable after a button request. Automatic
+  // recovery on battery needs only the shorter VBUS settling interval.
+  uint32_t const start = board_millis();
+  bool mounted;
+  for (;;) {
     usb_wait_task();
     last_vbus = usb_wait_vbus_present();
-    if (last_vbus) {
-      if (usb_wait_mounted()) {
-        return true;
-      }
-    } else if (elapsed_ms >= DFU_USB_VBUS_SETTLE_MS) {
-      return false;
+    mounted = last_vbus && usb_wait_mounted();
+    uint32_t elapsed = board_millis() - start;
+    if (mounted || elapsed >= timeout_ms ||
+        (!manual && !last_vbus && elapsed >= DFU_USB_VBUS_SETTLE_MS)) break;
+#if defined(DFU_HAS_DISPLAY) || defined(USB_WAIT_HOST_TEST)
+    if (manual) {
+      dfu_usb_countdown = (timeout_ms - elapsed + 999) / 1000;
+      board_display_poll();
     }
+#endif
     usb_wait_feed_watchdog();
     usb_wait_delay_ms(1);
   }
-
-  // Give a host that completed enumeration exactly at the deadline one final
-  // TinyUSB poll, matching the normal per-millisecond polling behavior.
-  usb_wait_task();
-  last_vbus = usb_wait_vbus_present();
-  return last_vbus && usb_wait_mounted();
+  dfu_usb_countdown = 0;
+  return mounted;
 }

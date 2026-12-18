@@ -31,9 +31,9 @@ def source_guards() -> None:
     )
     boot_branch_end = write_complete.index("}else", boot_branch_start)
     boot_branch = write_complete[boot_branch_start:boot_branch_end]
-    if "bootloader_copy_staged();" not in boot_branch:
+    if "bootloader_copy_staged(bootloader_staging_address());" not in boot_branch:
         raise AssertionError("bootloader UF2 must hand off the verified stage immediately")
-    copy = MSC_SOURCE[MSC_SOURCE.index("void bootloader_copy_staged(void)"):callback_start]
+    copy = MSC_SOURCE[MSC_SOURCE.index("void bootloader_copy_staged(uintptr_t source)"):callback_start]
     for required in ("SD_MBR_COMMAND_COPY_BL", "sd_mbr_command(&command);"):
         if required not in copy:
             raise AssertionError("bootloader UF2 must retain immediate COPY_BL semantics")
