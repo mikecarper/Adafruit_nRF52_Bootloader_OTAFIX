@@ -40,8 +40,8 @@ bool ota_sd_read_bytes(uint32_t sector, uint32_t offset, void *dst, uint32_t len
 #endif
 
 // ----- simulated flash + a pre-apply SNAPSHOT used to model the LTO stale read -----
-#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE)
-  #define FLASH_LEN MOTA_NRF52_APP_END
+#if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
+  #define FLASH_LEN (MOTA_NRF52_APP_END + 7u * MOTA_NRF52_FLASH_PAGE)
 #else
   #define FLASH_LEN MOTA_NRF52_APP_END
 #endif
@@ -292,7 +292,7 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
                          uint32_t flash_len) {
   if (flash_len < MOTA_NRF52_FLASH_PAGE ||
       (flash_len & (MOTA_NRF52_FLASH_PAGE - 1u)) != 0u ||
-      total <= flash_len || total - flash_len > sizeof(HYBRID_RAM)) {
+      total <= flash_len || total - flash_len > sizeof(HYBRID_RAM) + 5u * MOTA_NRF52_FLASH_PAGE) {
     fprintf(stderr, "invalid hybrid test geometry\n");
     exit(2);
   }
@@ -301,7 +301,26 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
   memcpy(FLASH + MOTA_NRF52_APP_BASE, g_base, (size_t)g_base_n);
   memcpy(FLASH + g_write_start, mota, flash_len);
   memset(HYBRID_RAM, 0, sizeof(HYBRID_RAM));
-  memcpy(HYBRID_RAM, mota + flash_len, total - flash_len);
+  uint32_t suffix = total - flash_len;
+  uint32_t retained = suffix > sizeof(HYBRID_RAM) ? sizeof(HYBRID_RAM) : suffix;
+  memcpy(HYBRID_RAM, mota + flash_len, retained);
+  unsigned mask = 0;
+  if (suffix > retained) {
+    const uint8_t *tail = mota + flash_len + retained;
+    const unsigned page = MOTA_NRF52_FLASH_PAGE;
+    unsigned left = suffix - retained;
+    unsigned n = left < 2 * page ? left : 2 * page;
+    memcpy(FLASH + g_write_start - 2 * page, tail, n);
+    left -= n;
+    tail += n;
+    for (unsigned i = 2; left; i += 2) {
+      n = left < page ? left : page;
+      memcpy(FLASH + MOTA_NRF52_APP_END + i * page, tail, n);
+      mask |= 1u << i;
+      left -= n;
+      tail += n;
+    }
+  }
   static const uint8_t APRV4[4] = {'A','P','R','V'};
   memcpy(FLASH + g_write_start + offsetof(mota_fixed_header_t, approval),
          APRV4, sizeof(APRV4));
@@ -310,6 +329,12 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
   hybrid_container_hash(mota, total, digest);
   mota_hybrid_handoff_encode(&HYBRID_HANDOFF, total, g_write_start,
                              flash_len, total - flash_len, digest);
+  if (suffix > retained) {
+    HYBRID_HANDOFF.reserved = mask;
+    HYBRID_HANDOFF.crc32 = mota_hybrid_handoff_crc32((const uint8_t *)&HYBRID_HANDOFF,
+                                                      offsetof(mota_hybrid_handoff_t, crc32));
+    HYBRID_HANDOFF.crc32_inv = ~HYBRID_HANDOFF.crc32;
+  }
   memset(&g_hybrid, 0, sizeof(g_hybrid));
   g_gpregret = GPREGRET_OTA_APPLY;
   g_gpregret2 = GPREGRET2_OTA_STAGE_HYBRID;
@@ -826,6 +851,35 @@ int main(int argc, char** argv) {
             printf("FAIL - a hybrid preflight failure crossed the commit point\n");
             fails++;
         }
+        printf("[10] authenticated settings-page overflow: ");
+        int spill_ok = hybrid_mota != NULL;
+        if (spill_ok) {
+            const uint32_t total = (uint32_t)hybrid_mota_n;
+            const uint32_t prefix = hybrid_flash_len_for_total(total) - 5u * MOTA_NRF52_FLASH_PAGE;
+            stage_hybrid(hybrid_mota, total, prefix);
+            spill_ok = ota_delta_check_and_apply() && g_committed && g_settings_writes == 2 &&
+                       !g_app_write_past_source &&
+                       !memcmp(FLASH + MOTA_NRF52_APP_BASE, g_expect, (size_t)g_exp_n) &&
+                       !memcmp(FLASH + MOTA_NRF52_APP_END, SNAPSHOT + MOTA_NRF52_APP_END,
+                               7u * MOTA_NRF52_FLASH_PAGE);
+            stage_hybrid(hybrid_mota, total, prefix);
+            FLASH[MOTA_NRF52_APP_END + 2u * MOTA_NRF52_FLASH_PAGE] ^= 1u;
+            spill_ok = spill_ok && !ota_delta_check_and_apply() && !g_settings_writes &&
+                       !memcmp(FLASH + MOTA_NRF52_APP_BASE, g_base, (size_t)g_base_n);
+            stage_hybrid(hybrid_mota, total, prefix);
+            FLASH[g_write_start - 1] ^= 1u;
+            spill_ok = spill_ok && !ota_delta_check_and_apply() && !g_settings_writes;
+            for (unsigned i = 0; i < 5; ++i) {
+                stage_hybrid(hybrid_mota, total, prefix);
+                HYBRID_HANDOFF.reserved = (uint16_t[]){0, 3, 7, 0x86, 0x7e}[i];
+                HYBRID_HANDOFF.crc32 = mota_hybrid_handoff_crc32((const uint8_t *)&HYBRID_HANDOFF,
+                                                              offsetof(mota_hybrid_handoff_t, crc32));
+                HYBRID_HANDOFF.crc32_inv = ~HYBRID_HANDOFF.crc32;
+                spill_ok = spill_ok && !ota_delta_check_and_apply() && !g_settings_writes;
+            }
+        }
+        if (spill_ok) printf("PASS - two work pages, three scattered pages, invalid bounds and corrupt data checked\n");
+        else { printf("FAIL - overflow test\n"); fails++; }
         free(hybrid_mota);
     }
 #endif
@@ -833,7 +887,7 @@ int main(int argc, char** argv) {
     // Source guard: the device fl_read must stay volatile.
     printf("[%d] source guard (device fl_read is volatile):\n",
 #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
-           10
+           11
 #elif defined(MOTA_INTERNAL_BOOTLOADER_UPDATE)
            8
 #else

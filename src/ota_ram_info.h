@@ -52,10 +52,11 @@ typedef struct {
     uint8_t  reserved[3];
   } app;
 #endif
+  uint8_t spill[8];  // MOTAFS01: work pages and read-only InternalFS page map.
 } mota_ram_capabilities_t;
 
 #if defined(MOTA_RAK_AUTO_STORE) || defined(MOTA_SD_DUAL_STORE)
-typedef char mota_ram_capabilities_size_must_be_32[(sizeof(mota_ram_capabilities_t) == 32u) ? 1 : -1];
+typedef char mota_ram_capabilities_size_must_be_40[(sizeof(mota_ram_capabilities_t) == 40u) ? 1 : -1];
 typedef char mota_app_storage_offset_must_be_16[(offsetof(mota_ram_capabilities_t, app) == 16u) ? 1 : -1];
 #endif
 

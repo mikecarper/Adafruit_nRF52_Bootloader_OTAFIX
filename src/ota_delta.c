@@ -184,6 +184,7 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
     .reserved = {0, 0, 0},
   },
 #endif
+  .spill = {'M', 'O', 'T', 'A', 'F', 'S', '0', '1'},
 };
 #endif
 
@@ -494,6 +495,9 @@ static uint16_t rd_u16(const uint8_t *p) {
 #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
   #define MOTA_RESETREAS_SOFTWARE (1u << 2)
 static mota_hybrid_handoff_t g_hybrid;
+// These two pages are above the live application but within the patch
+// workspace. Save their contents before verification or any detools writes.
+static uint8_t g_hybrid_work[2 * PAGE];
 
 // Copy and erase the complete retained handoff before checking even its magic.
 // GPREGRET is consumed by the caller first, so malformed records, interrupted
@@ -517,7 +521,10 @@ static int hybrid_handoff_take(void) {
   if (g_hybrid.container_total > MOTA_HYBRID_ARENA_SIZE + PAGE) {
     required_flash_len = (g_hybrid.container_total - MOTA_HYBRID_ARENA_SIZE + PAGE - 1u) & ~(PAGE - 1u);
   }
-  if (g_hybrid.flash_len != required_flash_len) {
+  if (g_hybrid.ram_len > MOTA_HYBRID_ARENA_SIZE) {
+    if (g_hybrid.flash_start < APP_BASE + sizeof(g_hybrid_work)) goto invalid;
+    fl_read(g_hybrid.flash_start - sizeof(g_hybrid_work), g_hybrid_work, sizeof(g_hybrid_work));
+  } else if (g_hybrid.flash_len != required_flash_len) {
     goto invalid;
   }
 
@@ -551,9 +558,42 @@ static int hybrid_staged_read(uint32_t address, void *dst, uint32_t len) {
     out += chunk;
     len -= chunk;
   }
-  // The validated handoff has exactly one flash prefix and one RAM suffix.
-  // A bounded read crosses that boundary at most once.
-  return len == 0u || hybrid_ram_read(offset - g_hybrid.flash_len, out, len);
+  if (!len) return 1;
+  offset -= g_hybrid.flash_len;
+  if (offset < MOTA_HYBRID_ARENA_SIZE) {
+    uint32_t n = MOTA_HYBRID_ARENA_SIZE - offset;
+    if (n > len) n = len;
+    if (!hybrid_ram_read(offset, out, n)) return 0;
+    offset += n;
+    out += n;
+    len -= n;
+  }
+  // Concatenate only the selected pages. Reads can cross any boundary.
+  if (!len) return 1;
+  offset -= MOTA_HYBRID_ARENA_SIZE;
+  if (offset < sizeof(g_hybrid_work)) {
+    uint32_t n = sizeof(g_hybrid_work) - offset;
+    if (n > len) n = len;
+    memcpy(out, g_hybrid_work + offset, n);
+    offset += n;
+    out += n;
+    len -= n;
+  }
+  offset -= sizeof(g_hybrid_work);
+  for (unsigned mask = g_hybrid.reserved, page = 0; mask && len; mask >>= 1, page++) {
+    if (!(mask & 1u)) continue;
+    if (offset >= PAGE) {
+      offset -= PAGE;
+      continue;
+    }
+    uint32_t n = PAGE - offset;
+    if (n > len) n = len;
+    fl_read(MOTA_NRF52_APP_END + page * PAGE + offset, out, n);
+    out += n;
+    len -= n;
+    offset = 0;
+  }
+  return len == 0u;
 }
 #endif
 
