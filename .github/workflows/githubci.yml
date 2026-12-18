@@ -79,8 +79,8 @@ jobs:
       with:
         release: ${{ steps.compiler.outputs.release }}
 
-    - name: Set reproducible build timestamp
-      run: echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+    - name: Use firmware source time for reproducible USB volume timestamps
+      run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct -- Makefile CMakeLists.txt cmake lib linker src)" >> "$GITHUB_ENV"
 
     - name: Install Tools
       run: |
@@ -182,8 +182,8 @@ jobs:
         with:
           release: ${{ steps.compiler.outputs.release }}
 
-      - name: Set reproducible build timestamp
-        run: echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+      - name: Use firmware source time for reproducible USB volume timestamps
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct -- Makefile CMakeLists.txt cmake lib linker src)" >> "$GITHUB_ENV"
 
       - name: Install Tools
         run: |

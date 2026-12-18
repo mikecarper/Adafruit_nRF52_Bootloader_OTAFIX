@@ -410,6 +410,24 @@ class PackageTests(unittest.TestCase):
             with self.assertRaisesRegex(dfu.DfuError, "firmware CRC mismatch"):
                 dfu.read_package(path, digest)
 
+    def test_owner_signed_application_round_trip(self) -> None:
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        with mock.patch.object(sys, "path", [str(ROOT / "tools"), *sys.path]):
+            import otafix_bootloader as helper
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        with tempfile.TemporaryDirectory() as temporary:
+            path, digest = make_package(Path(temporary), "application", softdevice_req_count=2)
+            original = dfu.read_package(path, digest)
+            with mock.patch.object(helper, "prompt_password_key", return_value=key):
+                signed = helper.sign_application(path, None)
+            path.write_bytes(signed)
+            package = dfu.read_package(path, hashlib.sha256(signed).hexdigest())
+        self.assertEqual(package.mode, dfu.MODE_APPLICATION)
+        self.assertEqual(package.firmware, original.firmware)
+        self.assertEqual(package.init_packet[:-104], original.init_packet[:-2])
+
     def test_standard_signed_package_is_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path, digest = make_package(

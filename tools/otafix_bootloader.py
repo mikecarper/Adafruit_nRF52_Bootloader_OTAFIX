@@ -182,13 +182,30 @@ def sign_application(source, key_path):
             or int.from_bytes(init[:2], "little") not in (0x52, 0xFFFF)
             or int.from_bytes(init[-2:], "little") != binascii.crc_hqx(firmware, 0xFFFF)):
         raise ValueError("invalid unsigned nRF52 application DFU init packet")
-    prefix = init[:-2] + struct.pack("<II32s", 2, len(firmware), hashlib.sha256(firmware).digest())
+    device, revision, version, count = struct.unpack_from("<HHIH", init)
+    digest = hashlib.sha256(firmware).digest()
+    prefix = init[:-2] + struct.pack("<II32s", 2, len(firmware), digest)
     if len(prefix) + 64 > 128:
         raise ValueError("signed DFU init packet exceeds the OTAFIX limit")
     r, sig_s = decode_dss_signature(key.sign(prefix, ec.ECDSA(hashes.SHA256())))
     signature = r.to_bytes(32, "big") + sig_s.to_bytes(32, "big")
     dfu["dfu_version"] = 0.8
-    dfu["application"] = {"bin_file": "firmware.bin", "dat_file": "firmware.dat"}
+    # Rebuild the manifest from the actual signed fields. Legacy clients
+    # compare it with the binary init packet before starting a transfer.
+    dfu["application"] = {
+        "bin_file": "firmware.bin",
+        "dat_file": "firmware.dat",
+        "init_packet_data": {
+            "device_type": device,
+            "device_revision": revision,
+            "application_version": version,
+            "softdevice_req": list(struct.unpack_from(f"<{count}H", init, 10)),
+            "ext_packet_id": 2,
+            "firmware_length": len(firmware),
+            "firmware_hash": digest.hex(),
+            "init_packet_ecds": signature.hex(),
+        },
+    }
     output = io.BytesIO()
     with ZipFile(output, "w", ZIP_DEFLATED) as archive:
         archive.writestr("manifest.json", json.dumps(manifest))

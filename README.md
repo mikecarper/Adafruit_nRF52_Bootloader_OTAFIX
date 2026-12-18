@@ -1,17 +1,17 @@
 # Adafruit nRF52 Bootloader with Enhanced OTA DFU
 
-## OTAFIX 2.4.18 (unpublished)
+## OTAFIX 2.4.18
 
-The [2.4.18 source tag](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/tree/v0.11.0-OTAFIX2.4.18) is available; its GitHub release remains a draft.
-Download the [published 2.4.17 bootloader](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17)
-or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
-See the [2.4.18 installer storage notes](docs/release-2.4.18.md) and the
-[2.4.17 compatibility notes](docs/release-2.4.17.md). See [RAK3401 recovery](docs/rak3401-legacy-handoff.md) for failed upgrades.
+[Download 2.4.18](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.18) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
+Choose the exact board and back up your application and settings first.
+See the [release notes](docs/release-2.4.18.md) for installer storage,
+compatibility and recovery. See [RAK3401 recovery](docs/rak3401-legacy-handoff.md)
+for failed upgrades.
 
 For the first upgrade from 2.4.15 or earlier, use a supported USB or LoRa
-bootloader update. Standard 2.4.17 can receive future bootloader updates
+bootloader update. Standard 2.4.18 can receive future bootloader updates
 over Secure Bluetooth on compatible boards. The optional
-[signed-only edition](docs/release-2.4.17-signed-only.md) requires a
+[signed-only edition](docs/release-2.4.18-signed-only.md) requires a
 personal key for Nordic application updates.
 
 ## Reversible wired DFU lock
@@ -61,13 +61,13 @@ before using it: first install the bridge matching the **installed bootloader**,
 then the normal bootloader matching the **physical board**. Recovery packages are
 separately labelled and must not be left installed for normal operation.
 
-Use `OTAFIX-2.4.17-R_recovery.zip` from the
-[2.4.17 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17)
+Use `OTAFIX-2.4.18-R_recovery.zip` from the
+[2.4.18 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.18)
 for current bridges. It includes the legacy MeshCore Bluetooth DFU reset
 fallback. The [historical 2.4.11 correction](docs/release-2.4.11-recovery-correction.md)
 records its original Nordic nRF Connect and MeshCore Open qualification,
 including unchanged settings and the one-time DFU ZIP bootstrap for older
-applications without `EndF`. The 2.4.17 release retains those protections.
+applications without `EndF`. The 2.4.18 release retains those protections.
 
 ## Updating an application
 
@@ -568,7 +568,7 @@ candidates are not release artifacts.
   optional storage record and the 64 KiB arena. Older applications continue to
   see the standard internal bootloader contract.
 
-  Current 2.4.17 normal releases publish `wiscore_rak3401_auto` and
+  The 2.4.18 standard release publishes `wiscore_rak3401_auto` and
   `wiscore_rak4631_auto` only. The old `board` and dedicated external profiles
   remain buildable for maintenance. The separate recovery ZIP keeps bridges
   for installed historical identities, including `*_AUTO_DFU`; those older
@@ -1003,7 +1003,7 @@ make BOARD=heltec_t096 SIGNED_FW=1 \
 The resulting DFU 0.8 ZIP is signed in the standard Nordic Legacy format. The
 private key is used only for package generation and must not be committed.
 
-Use the [OTAFIX 2.4.17 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17)
+Use the [OTAFIX 2.4.17 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.18)
 and its exact-board download manifest. Check the required internal, SD, or QSPI
 apply mode before installing.
 
@@ -1100,7 +1100,7 @@ retains the identity and internal bootloader staging contract. It is not for
 a RAK3401, WisMesh Tag, historical `4631_AUTO_DFU`, or dedicated external
 RAK identities; those need the matching migration or recovery procedure.
 All filenames below are on the
-[OTAFIX 2.4.17 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17).
+[OTAFIX 2.4.17 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.18).
 
 **Do not do this while OTAFIX 2.4.3 is installed:** do not drag any application
 `.uf2`, such as a MeshCore application UF2, onto the mounted `RAK4631` drive.
@@ -1253,7 +1253,7 @@ For new RAK installations, select the normal `wiscore_rak4631_auto` or
 `wiscore_rak3401_auto` profile. These retain the ordinary `4631_DFU` and
 `3401_DFU` identities. Historical dedicated external and `*_AUTO_DFU`
 identities remain represented by matching local recovery bridges in
-`OTAFIX-2.4.17-R_recovery.zip`. Use the
+`OTAFIX-2.4.18-R_recovery.zip`. Use the
 [recovery instructions](docs/recovery-allow-all.md) for the one-time identity
 transition, then install the normal image for the physical board. Do not
 cross-flash a signed `.mota` package to change identity.

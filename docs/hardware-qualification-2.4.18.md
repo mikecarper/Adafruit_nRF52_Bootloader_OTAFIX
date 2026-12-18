@@ -6,6 +6,22 @@ On 2026-12-18 the operator confirmed that the T096 buttons work. The
 report does not identify a specific binary or include timings for a second
 RESET during startup. Keep this distinct from a timed reset test.
 
+The 2026-12-18 firmware at `82f6774` passed USB serial bootloader
+installation, mounted UF2 application writes and readback on GAT562 30S,
+RAK3401 Auto, T096, T1000-E, MeshTracker X1, WisMesh Tag, MeshPocket,
+MeshTower V2 SD and a ProMicro USB fixture. A T1000-E host FAT read error
+during reboot prompted a byte check and a second successful mounted write.
+Both repeaters installed a signed application delta over LoRa. With the
+stock one-second serial acknowledgement timeout, the first bootloader
+packet took 233 ms on GAT562 and 226 ms on RAK3401 Auto. The GAT562
+previously took 4.4 seconds when the staging decision hashed the app.
+
+The release workflows use the last firmware source change for USB volume
+timestamps. Changes to the signing helper and documentation can then be
+checked against the same device binaries. See the
+[release results](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.18)
+for the completed Bluetooth and LoRa runs.
+
 The 2026-12-17 MercerWoodMesh run used the original candidate at
 `39b26294de89fb659e86ce7b6f912b7b4c44975a`. Eight MeshCore radios and a
 ProMicro USB fixture upgraded from 2.4.17. All ten mounted UF2 writes
