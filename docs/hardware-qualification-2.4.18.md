@@ -1,26 +1,27 @@
 # OTAFIX 2.4.18 hardware qualification
 
-**Status: NOT RUN.** No physical 2.4.18 upgrade, reset, installer-reclaim,
-mounted-drive write, or power-interruption result is recorded here. Host tests,
-emulation, and builds do not count as a physical pass. See the
-[2.4.18 release notes](release-2.4.18.md) for the behavior under test.
+## Evidence by revision
 
-## Available hardware at this workspace
+On 2026-12-18 the operator confirmed that the T096 buttons work. The
+report does not identify a specific binary or include timings for a second
+RESET during startup. Keep this distinct from a timed reset test.
 
-Inventory on 2026-12-17 from the Windows workspace, using `Get-PnpDevice`,
-`Get-CimInstance Win32_SerialPort`, `Get-Volume`, and `Get-Command`:
+The 2026-12-17 MercerWoodMesh run used the original candidate at
+`39b26294de89fb659e86ce7b6f912b7b4c44975a`. Eight MeshCore radios and a
+ProMicro USB fixture upgraded from 2.4.17. All ten mounted UF2 writes
+passed, including both directions on a RAK3401 Auto. The original application
+lengths and checksums were restored. A GAT562 30S resumed a Secure BLE
+application update after disconnecting at 4,096 bytes. A RAK3401 Auto
+verified installer space reclamation with the bootloader already installed.
+Two initial serial transfers needed retries. This run did not cover
+signed-only hardware, power loss, or the later Nordic staging and button
+changes. These results do not qualify binaries from a different commit.
 
-- No identifiable nRF/RAK/Heltec USB device, J-Link probe, or UF2 drive was found.
-  The only serial port was the PC's `COM1`.
-- `nrfjprog`, J-Link tools, and `arm-none-eabi-gcc` were unavailable on `PATH`;
-  `meshcli` was installed.
-- Earlier qualification documents describe devices on a MercerWoodMesh
-  Raspberry Pi. That remote controller and its present device inventory were
-  not inspected. Historical connections are not evidence of current access.
+The final release notes should identify the exact revision tested and list
+any tests without physical coverage. See the [2.4.18 release notes](release-2.4.18.md)
+for the changes under test.
 
-No board was flashed or power-cycled for this inventory.
-
-## Physical checks still required
+## Physical checks for each new candidate
 
 | Target and check | Result | Evidence to collect |
 | --- | --- | --- |
@@ -31,9 +32,8 @@ No board was flashed or power-cycled for this inventory.
 | RAK3401 Auto and RAK4631 Auto: interrupted upper-slot transfer and installation | NOT RUN | Controlled power-cut point, before/after flash and settings readback, boot and recovery outcome. A partially written upper slot must not be treated as a reusable verified package after power loss; restore through a known-good supported path. Also exercise the erased-slot and live-app-boundary rejection gates before any destructive write. |
 | Mounted UF2 application update | NOT RUN | Use the [physical drive-copy gate](../test/README.md#physical-usb-drive-copy-gate): both directions on a wired RAK3401 with distinct hash-pinned apps and SWD payload comparison, plus an S140 7.3.0 board. Keep the runner JSON report, flush and kernel I/O results, application USB return, and CLI version reply. |
 
-The T096 and T114 CMake builds are required separately by `AGENTS.md`. Record
-both build results with the final exact-tag artifacts; this document makes no
-claim that either physical display variant has been tested.
+Record both T096 and T114 CMake build results with the final exact-tag
+artifacts. A successful build does not demonstrate physical display behavior.
 
 ## Running and recording the gate
 

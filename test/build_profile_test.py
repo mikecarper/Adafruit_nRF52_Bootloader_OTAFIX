@@ -406,7 +406,7 @@ class BuildProfileTest(unittest.TestCase):
                     "gat562_mesh_watch13 lilygo_techo_card nano_g2_ultra heltec_t1 "
                     "lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1 "
                     "thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c "
-                    "wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense meshtracker_x1 wiscore_rak3401_auto"
+                    "wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense t1000_e meshtracker_x1 wiscore_rak3401_auto"
                 ).split()
                 if build_file == MAKEFILE:
                     declared = contents.split("SECURE_BL_BOARDS :=", 1)[1].split("ifneq", 1)[0].replace("\\", "")
@@ -424,7 +424,7 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertCountEqual(boards, declared.split())
                 before, guard, guarded = contents.partition(secure_guard)
                 self.assertTrue(guard)
-                # The inner branch selects the X1 and RAK3401 Auto size flags.
+                # The inner branch selects the T1000-E, X1 and RAK3401 Auto size flags.
                 inner, end, shared = guarded.partition("endif")
                 self.assertTrue(end)
                 exception, end, after = shared.partition("endif")

@@ -478,10 +478,10 @@ set(secure_bl_boards
   lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1
   thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c
   wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense
-  meshtracker_x1 wiscore_rak3401_auto)
+  t1000_e meshtracker_x1 wiscore_rak3401_auto)
 if (BOARD IN_LIST secure_bl_boards AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
   set(secure_bl_size_options -fno-schedule-insns2 -fno-tree-ter -fno-optimize-sibling-calls)
-  if (BOARD MATCHES "^(meshtracker_x1|wiscore_rak3401_auto)$")
+  if (BOARD MATCHES "^(t1000_e|meshtracker_x1|wiscore_rak3401_auto)$")
     set(secure_bl_size_options ${MOTA_COMPACT_SIZE_OPTIONS})
   endif ()
   list(APPEND secure_bl_size_options -fno-builtin-memcmp -fno-ipa-modref)

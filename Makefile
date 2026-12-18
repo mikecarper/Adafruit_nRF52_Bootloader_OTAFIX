@@ -762,11 +762,11 @@ endif
 SECURE_BL_BOARDS := gat562_mesh_watch13 lilygo_techo_card nano_g2_ultra heltec_t1 \
   lilygo_t_impulse_plus lilygo_techo meshtiny pca10056 sensecap_solar_p1 thinknode_m1 \
   thinknode_m6 wio_tracker_l1 wiscore_rak3401_rak13302_w25q16 wiscore_rak4631_board_rak15001_slot_c \
-  wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense meshtracker_x1 wiscore_rak3401_auto
+  wiscore_rak4631_w25q16 xiao_nrf52840_ble xiao_nrf52840_ble_sense t1000_e meshtracker_x1 wiscore_rak3401_auto
 ifneq ($(filter $(SECURE_BL_BOARDS),$(BOARD)),)
 ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE),1:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
-ifneq ($(filter meshtracker_x1 wiscore_rak3401_auto,$(BOARD)),)
+ifneq ($(filter t1000_e meshtracker_x1 wiscore_rak3401_auto,$(BOARD)),)
 CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS)
 else
 CFLAGS += -fno-schedule-insns2 -fno-tree-ter -fno-optimize-sibling-calls

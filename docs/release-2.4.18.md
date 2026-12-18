@@ -1,5 +1,8 @@
 # OTAFIX 2.4.18
 
+- On supported boards, the DFU screen explains how to switch between USB and Bluetooth. A manual USB request allows 30 seconds to connect a cable.
+- Nordic BLE and serial bootloader updates can preserve the application when the installed loader finds a suitable staging area. Back up settings and keep the exact application available. Older loaders or a lack of space can require reinstalling the application.
+- T1000-E retains both Bluetooth update protocols and USB within the existing flash layout.
 - Fast double RESET presses now reach the USB drive, including presses during bootloader startup.
 - Compatible MeshCore installers can reclaim their embedded bootloader after the permanent application is verified.
 - RAK3401 Auto and RAK4631 Auto can use an erased upper staging slot for a later bootloader update when the live app is too large for the usual slot.
@@ -91,7 +94,7 @@ The following changes span this fork’s entire 2.4 series through 2.4.18. Hardw
 - **Local repair.** Allow compatible older bootloaders through manual update paths. Validate recognized metadata, vectors and bounds. The separate recovery bundle covers 28 installed profiles, including five historical RAK configurations.
 - **Access policy.** Compatible MeshCore systems can lock wired DFU and re-enable it remotely. This fork allows application-driven loader replacement, so the running app must be trusted. The MBR and bootloader settings remain protected.
 - **Distribution.** Exact-board HEX, DFU ZIP and UF2 assets include a machine-readable manifest and SHA-256 checksums. LoRa packages include the matching updater, inventory and public signing key.
-- **Build and test.** Thumb-aware Upkr packs the loader into the existing 40 KiB region. Tagged build versions, compiler checks, Make and CMake builds, reset emulation, host tests and sanitizers check the release. [Physical upgrade and power interruption tests](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/blob/v0.11.0-OTAFIX2.4.18/docs/hardware-qualification-2.4.18.md) remain outstanding.
+- **Build and test.** Thumb-aware Upkr packs the loader into the existing 40 KiB region. Tagged build versions, compiler checks, Make and CMake builds, reset emulation, host tests and sanitizers check the release. [Physical upgrade and power interruption tests](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/blob/v0.11.0-OTAFIX2.4.18/docs/hardware-qualification-2.4.18.md) are tracked separately for each candidate.
 
 [Board coverage and limitations](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/blob/v0.11.0-OTAFIX2.4.18/docs/meshcore-hardware-coverage.md) · [Project history](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/blob/v0.11.0-OTAFIX2.4.18/changelog.md) · [Earlier 2.4 changes](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/blob/v0.11.0-OTAFIX2.4.18/README.md#changes-in-otafix-246)
 
