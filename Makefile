@@ -1036,7 +1036,7 @@ $(BIN):
 copy-artifact: $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(MERGED_FILE).hex $(BUILD)/$(MERGED_FILE).zip | $(BIN)
 	@$(CP) $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BIN)
 	@$(CP) $(BUILD)/$(MERGED_FILE).hex $(BIN)
-	@$(CP) $(BUILD)/$(MERGED_FILE).zip $(BIN)
+	@$(PYTHON) tools/package_release_dfu.py "$(BUILD)/$(MERGED_FILE).zip" "$(BIN)/$(MERGED_FILE).zip"
 
 #--------------------------------------
 # Flash Target
