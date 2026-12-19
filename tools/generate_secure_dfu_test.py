@@ -13,7 +13,7 @@ import zipfile
 from secure_dfu_target import target
 
 APP_BASE = 0x26000
-APP_END = 0xEA000
+APP_END = 0xF4000  # Single-bank nRF52840 bootloader start
 HW_VERSION = 0x3401
 SOFTDEVICE_FWID = 0xB6
 RAK4631_AUTO = 'wiscore_rak4631_auto'

@@ -26,7 +26,7 @@ SPEC.loader.exec_module(hil)
 
 FAMILY = 0xADA52840
 APP_BASE = 0x26000
-APP_LIMIT = 0xEA000
+APP_LIMIT = 0xF4000
 
 
 def uf2_block(

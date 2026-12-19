@@ -610,29 +610,8 @@ bool bootloader_flash_is_erased(uint32_t start, uint32_t end)
 uint32_t bootloader_app_write_limit(uint32_t base)
 {
   uint32_t const limit = BOOTLOADER_REGION_START - DFU_APP_DATA_RESERVED;
-#if defined(NRF52840_XXAA)
-  // An installed Companion can keep contacts/channels up to the primary
-  // filesystem boundary, even on a board with an external flash chip.
-  const uint32_t floor = MOTA_NRF52_EXTRAFS_START;
-  if (limit <= floor) return limit;
-  const bootloader_settings_t *settings;
-  bootloader_util_settings_get(&settings);
-  if (base >= floor) return base;
-  uint32_t scan = base;
-  uint32_t safe = floor;
-  if (settings->bank_0 == BANK_VALID_APP && settings->bank_0_size <= limit - base &&
-      settings->bank_0_size > floor - base && bootloader_app_is_valid()) {
-    // A verified executable already extends into this range. Permit growth
-    // only when the entire remaining possible ExtraFS tail is empty.
-    scan = safe = (base + settings->bank_0_size + CODE_PAGE_SIZE - 1u) & ~(CODE_PAGE_SIZE - 1u);
-  }
-  // A small/unknown application may own ExtraFS even before its first mount.
-  // Check the whole application+data region (or proven executable's tail).
-  if (!bootloader_flash_is_erased(scan, MOTA_NRF52_APP_END)) return safe;
-#else
-  (void)base;
-#endif
-  return limit;
+  // Application installs may replace stored data. An invalid base has zero capacity.
+  return base < limit ? limit : base;
 }
 
 static uint32_t bootloader_settings_store(uint8_t* data, uint32_t size, uint32_t offset)

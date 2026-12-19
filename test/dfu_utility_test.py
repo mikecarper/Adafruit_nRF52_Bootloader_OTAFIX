@@ -73,7 +73,7 @@ static void flash_nrf5x_write_erased(uintptr_t address, void *value, unsigned si
 }
 #define SOFTDEVICE_REGION_START 0x1000u
 #define BOOTLOADER_REGION_START 0xf4000u
-#define DFU_APP_DATA_RESERVED 0xa000u
+#define DFU_APP_DATA_RESERVED 0u
 #define DFU_BL_IMAGE_MAX_SIZE 0xa000u
 #define CODE_PAGE_SIZE 4096u
 #define DFU_MAGIC_RUN_UTILITY 1
@@ -146,6 +146,17 @@ int main(void) {
   check(0, 0, 0);
   bank.bank_0_size = MOTA_NRF52_EXTRAFS_START - DFU_BANK_0_REGION_START + 4;
   bootloader_settings_seal(&bank);
+  check(0, 0, 0);
+
+  // A full application must still boot and report its complete fingerprint.
+  bank.bank_0_size = BOOTLOADER_REGION_START - DFU_BANK_0_REGION_START;
+  bank.bank_0_crc = crc16_compute(app, bank.bank_0_size, NULL);
+  bootloader_settings_seal(&bank);
+  assert(bootloader_app_is_valid());
+  check(9, bank.bank_0_size, otafix_crc32_update(0, app, bank.bank_0_size));
+  bank.bank_0_size += 4;
+  bootloader_settings_seal(&bank);
+  assert(!bootloader_app_is_valid());
   check(0, 0, 0);
 
   // Combined DFU: no mutation until normal validation, then exactly one

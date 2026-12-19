@@ -25,29 +25,21 @@
  *
  *  -------------------------
  * |  Bootloader Settings    |
- * |          4 KB           |
+ * |          4 KiB          |
  * |-------------------------| 0xFF000 BOOTLOADER_SETTINGS_ADDRESS
  * |     MBR Params Page     |
- * |          4 KB           |
+ * |          4 KiB          |
  * |-------------------------| 0xFE000
- * |    Bootloader Config    |
- * |          2 KB           |
- * |-------------------------| 0xFD800
- * |       Bootloader        |
- * |          38 KB          |
+ * |  Bootloader and config  |
+ * |         40 KiB         |
  * |-------------------------| 0xF4000 BOOTLOADER_REGION_START
- * |    App Data Reserved    |
- * |         40 KB           |
- * |-------------------------| 0xEA000
- * |       Application       |
- * |    Single/ Dual Bank    |
- * |                         |
- * |-------------------------| CODE_REGION_1_START
- * |        SoftDevice       |
- * |    0x26000 (optional)   |
+ * |       Application       | Single bank extends to 0xF4000.
+ * |                         | Dual bank reserves 40 KiB above 0xEA000.
+ * |-------------------------| CODE_REGION_1_START (0x26000 with S140 6.1.1)
+ * |       SoftDevice        |
  * |-------------------------| 0x01000
  * |           MBR           |
- * |          4 KB           |
+ * |          4 KiB          |
  *  -------------------------  0x00000
  */
 

@@ -119,7 +119,7 @@ bool flash_nrf5x_matches(uint32_t dst, const void *src, uint32_t len) {
 }
 bool flash_nrf5x_flush(bool need_erase) { (void)need_erase; return true; }
 bool bootloader_app_is_valid(void) { return app_valid; }
-uint32_t bootloader_app_write_limit(uint32_t base) { assert(base == DFU_BANK_0_REGION_START); return MOTA_NRF52_EXTRAFS_START; }
+uint32_t bootloader_app_write_limit(uint32_t base) { assert(base == DFU_BANK_0_REGION_START); return USER_FLASH_END; }
 bool bootloader_flash_is_erased(uint32_t start, uint32_t end) {
   for (uint32_t i = start; i < end; i++) if (flash_image[i] != 0xff) return false;
   return true;
@@ -286,12 +286,12 @@ static void test_volume(void) {
   state = (WriteState){0};
   low_power = false;
   UF2_Block oversized = app;
-  oversized.numBlocks = (MOTA_NRF52_EXTRAFS_START - DFU_BANK_0_REGION_START) / 256u + 1;
+  oversized.numBlocks = (USER_FLASH_END - DFU_BANK_0_REGION_START) / 256u + 1;
   assert(write_block(free_lba, (uint8_t *)&oversized, &state) == -1);
   assert(state.aborted && !erases && !invalidations && !programs);
   state = (WriteState){0};
   oversized.numBlocks = 1;
-  oversized.targetAddr = MOTA_NRF52_EXTRAFS_START;
+  oversized.targetAddr = USER_FLASH_END;
   assert(write_block(free_lba, (uint8_t *)&oversized, &state) == -1);
   assert(state.aborted && !erases && !invalidations && !programs);
   state = (WriteState){0};
@@ -330,16 +330,52 @@ static void test_volume(void) {
   assert(progress_calls == 1);
   fault_on_program = false;
 
+  // S140 6.1.1 leaves exactly 824 KiB, including both filesystems.
+  _Static_assert(USER_FLASH_END == BOOTLOADER_REGION_START &&
+                 USER_FLASH_END - DFU_BANK_0_REGION_START == 824u * 1024u,
+                 "Single-bank updates must reach the bootloader boundary");
+  memset(flash_image + MOTA_NRF52_EXTRAFS_START, 0xa5,
+         sizeof(flash_image) - MOTA_NRF52_EXTRAFS_START);
+  state = (WriteState){0};
+  app.familyID = CFG_UF2_FAMILY_APP_ID;
+  app.numBlocks = (USER_FLASH_END - DFU_BANK_0_REGION_START) / 256u;
+  assert(free_lba + app.numBlocks <= BPB_TOTAL_SECTORS);
+  for (app.blockNo = 0; app.blockNo < app.numBlocks; ++app.blockNo) {
+    app.targetAddr = DFU_BANK_0_REGION_START + app.blockNo * 256u;
+    memcpy(app.data + 128, &app.blockNo, sizeof(app.blockNo));
+    unsigned retries = 0;
+    int result;
+    while ((result = write_block(free_lba + app.blockNo, (uint8_t *)&app, &state)) == 0) {
+      assert(++retries <= 2);
+    }
+    assert(result == 512 && !state.aborted);
+    assert(memcmp(flash_image + app.targetAddr, app.data, 256) == 0);
+  }
+  assert(state.appValidated && state.appSize == USER_FLASH_END - DFU_BANK_0_REGION_START);
+  for (uint32_t i = USER_FLASH_END; i < sizeof(flash_image); ++i) assert(flash_image[i] == 0xa5);
+
+  app_settings.bank_0 = BANK_VALID_APP;
+  app_settings.bank_0_size = state.appSize;
+  uf2_init();
+  assert(current_blocks == CURRENT_MAX_BLOCKS);
+  read_block(first_data + current_blocks - 1u, sector);
+  assert(le32(sector + 12) == BOOTLOADER_REGION_START - 256u);
+  assert(memcmp(sector + 32, app.data, 256) == 0);
+  app_valid = false;
+  uf2_init();
+  assert(current_blocks == (0xEA000u - USER_FLASH_START) / 256u);
+  app_valid = true;
+
   // Older, erased or unreasonable settings have a bounded full-region export.
   static const uint32_t unknown_sizes[] = {0, UINT32_MAX, USER_FLASH_END - DFU_BANK_0_REGION_START + 1u};
   for (size_t i = 0; i < sizeof(unknown_sizes) / sizeof(unknown_sizes[0]); ++i) {
     app_settings.bank_0_size = unknown_sizes[i];
     uf2_init();
     read_block(root, sector);
-    const uint32_t blocks = (USER_FLASH_END - USER_FLASH_START) / 256u;
+    const uint32_t blocks = (CURRENT_FALLBACK_END - USER_FLASH_START) / 256u;
     assert(le32(sector + current_entry * 32u + 28) == blocks * 512u);
     read_block(first_data + blocks - 1u, sector);
-    assert(le32(sector + 12) == USER_FLASH_END - 256u);
+    assert(le32(sector + 12) == CURRENT_FALLBACK_END - 256u);
     read_block(first_data + blocks, sector);
     assert(memcmp(sector, zero, sizeof(zero)) == 0);
   }

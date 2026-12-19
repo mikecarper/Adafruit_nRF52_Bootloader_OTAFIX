@@ -143,16 +143,20 @@ class Targets(unittest.TestCase):
                 parse = lib.secure_dfu_parse_command
                 parse.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint16, ctypes.c_void_p]
                 parse.restype = ctypes.c_bool
-                image = struct.pack('<II', 0x20030000, profile['app_base']+9)+bytes(248)
+                capacity = 0xF4000 - profile['app_base']
+                image = struct.pack('<II', 0x20030000, profile['app_base']+9) + bytes(capacity - 8)
                 dat = init_packet(image, **profile)
                 output = ctypes.create_string_buffer(40)
-                self.assertTrue(parse(dat,len(dat),0xEA000-profile['app_base'],profile['fwid'],output))
+                self.assertTrue(parse(dat, len(dat), capacity, profile['fwid'], output))
+                self.assertFalse(parse(dat, len(dat), capacity - 4, profile['fwid'], output))
+                with self.assertRaisesRegex(ValueError, 'application length'):
+                    init_packet(image + bytes(4), **profile)
                 other = init_packet(image, **{**profile,'hw_version':0x3401})
-                self.assertFalse(parse(other,len(other),0xEA000-profile['app_base'],profile['fwid'],output))
-                self.assertFalse(parse(dat,len(dat),0xEA000-profile['app_base'],profile['fwid']^1,output))
+                self.assertFalse(parse(other, len(other), capacity, profile['fwid'], output))
+                self.assertFalse(parse(dat, len(dat), capacity, profile['fwid'] ^ 1, output))
                 # Overlong fixed envelope tag is noncanonical and must not pass.
                 bad = b'\x8a\x00'+dat[1:]
-                self.assertFalse(parse(bad,len(bad),0xEA000-profile['app_base'],profile['fwid'],output))
+                self.assertFalse(parse(bad, len(bad), capacity, profile['fwid'], output))
                 if os.name == 'nt':
                     import _ctypes
                     _ctypes.FreeLibrary(lib._handle)

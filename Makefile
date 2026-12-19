@@ -298,8 +298,8 @@ else ifeq ($(MCU_SUB_VARIANT),nrf52833)
 else ifeq ($(MCU_SUB_VARIANT),nrf52840)
   CFLAGS += -DNRF52840_XXAA
   DFU_DEV_REV = 52840
-  # App reserved 40KB (8+32) to match circuitpython for 840
-  DFU_APP_DATA_RESERVED=10*4096
+  # Keep the dual-bank split stable. Single-bank installs can use all application flash.
+  DFU_APP_DATA_RESERVED=$(if $(filter 1,$(DUALBANK_FW)),10*4096,0)
   ifndef SD_NAME
 		SD_NAME = s140
 	endif

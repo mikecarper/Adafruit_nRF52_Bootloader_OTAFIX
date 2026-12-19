@@ -223,6 +223,14 @@ STATIC_ASSERT(BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52
 #define CURRENT_MAX_BLOCKS    ((USER_FLASH_END - USER_FLASH_START) / UF2_FIRMWARE_BYTES_PER_SECTOR)
 STATIC_ASSERT(CURRENT_FIRST_CLUSTER + CURRENT_MAX_BLOCKS <= CLUSTER_COUNT + 2u);
 
+// Keep the historical CURRENT.UF2 fallback. Only a valid, recorded application
+// can extend readback into the last 40 KiB, which may hold private settings.
+#if defined(NRF52840_XXAA) && USER_FLASH_END > 0xEA000u
+#define CURRENT_FALLBACK_END 0xEA000u
+#else
+#define CURRENT_FALLBACK_END USER_FLASH_END
+#endif
+
 static uint32_t current_blocks;
 static uint8_t current_padding;
 
@@ -320,10 +328,12 @@ void uf2_init(void) {
 
   // Freeze the allocation when USB starts. Settings can be invalidated by a
   // new copy, but the host still has the old read-only cluster chain cached.
-  current_blocks = CURRENT_MAX_BLOCKS;
+  current_blocks = (CURRENT_FALLBACK_END - USER_FLASH_START) / UF2_FIRMWARE_BYTES_PER_SECTOR;
   current_padding = 0;
   if (app_start - USER_FLASH_START < USER_FLASH_END - USER_FLASH_START &&
-      app_size - 1u < USER_FLASH_END - app_start) {
+      app_size - 1u < USER_FLASH_END - app_start &&
+      (app_start + app_size <= CURRENT_FALLBACK_END ||
+       (settings->bank_0 == BANK_VALID_APP && bootloader_app_is_valid()))) {
     current_blocks = (app_start - USER_FLASH_START + app_size + UF2_FIRMWARE_BYTES_PER_SECTOR - 1u) /
                      UF2_FIRMWARE_BYTES_PER_SECTOR;
     // Reclaimed installer bytes may start inside the last UF2 sector.
@@ -639,8 +649,7 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
   const uint32_t app_start = DFU_BANK_0_REGION_START;
 
   if (update_kind == UF2_UPDATE_KIND_APPLICATION && !state->numBlocks) {
-    // Keep this snapshot for the entire write: newly received app bytes
-    // must never be reclassified as pre-existing user data on a retry.
+    // Check the declared image size before invalidating the installed application.
     state->appWriteLimit = bootloader_app_write_limit(app_start);
     const bool app_only = block->targetAddr >= app_start &&
                           (block->targetAddr - app_start) / UF2_TRANSFER_BLOCK_SIZE == block->blockNo;

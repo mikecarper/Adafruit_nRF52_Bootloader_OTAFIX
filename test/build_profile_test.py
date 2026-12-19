@@ -284,11 +284,12 @@ class BuildProfileTest(unittest.TestCase):
         self.assertNotIn("__mota_ram_arena_size__", disabled)
 
     def test_dual_bank_selection_is_visible_to_size_constrained_sources(self) -> None:
-        self.assertNotIn("-DDUALBANK_FW=1", self.make_variable("CFLAGS"))
-        self.assertIn(
-            "-DDUALBANK_FW=1",
-            self.make_variable("CFLAGS", "DUALBANK_FW=1"),
-        )
+        single = self.make_variable("CFLAGS").split()
+        dual = self.make_variable("CFLAGS", "DUALBANK_FW=1").split()
+        self.assertNotIn("-DDUALBANK_FW=1", single)
+        self.assertIn("-DDUALBANK_FW=1", dual)
+        self.assertIn("-DDFU_APP_DATA_RESERVED=0", single)
+        self.assertIn("-DDFU_APP_DATA_RESERVED=10*4096", dual)
 
         cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn(

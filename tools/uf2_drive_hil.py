@@ -40,7 +40,7 @@ FAT_FILESYSTEMS = {"vfat", "msdos", "exfat"}
 APPLICATION_LIMITS = {
     "nrf52": 0x6D000,
     "nrf52833": 0x6D000,
-    "nrf52840": 0xEA000,
+    "nrf52840": 0xF4000,
 }
 COMPANION_TERMINAL_RESET = (
     b"+++MESHCORE-TERM-STOP\r\n+++MESHCORE-TERM-START\r\n"
