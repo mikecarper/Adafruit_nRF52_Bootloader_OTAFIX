@@ -77,7 +77,7 @@ static void app_sched_execute(void) {
 static void read_block(uint32_t lba, void *data) { (void)lba; memset(data, 0, 512); }
 static int write_block(uint32_t lba, uint8_t *data, void *state) {
   (void)lba; (void)state;
-  return data[0] == 1 ? 512 : -1;
+  return data[0] == 2 ? UF2_WRITE_TOO_LARGE : data[0] == 1 ? 512 : -1;
 }
 '''
         for source, signature in (
@@ -122,6 +122,9 @@ int main(void) {
   poll(BOOTLOADER_UPDATING);
   assert(m_update_status == BOOTLOADER_IDLE_RESET && !m_startup_dfu_has_activity);
 
+  data[0] = 2;
+  assert(tud_msc_write10_cb(0, 200, 0, data, 512) == -1);
+  assert(!_wr_state.aborted && !_wr_state.updateKind);
   data[0] = 1;
   assert(tud_msc_write10_cb(0, 200, 0, data, 512) == 512); // Accepted firmware data.
   assert(m_startup_dfu_has_activity);

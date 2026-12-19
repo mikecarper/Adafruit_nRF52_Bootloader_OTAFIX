@@ -602,6 +602,7 @@ static bool prepare_app_block(UF2_Block const* block, WriteState* state) {
  * Write an uf2 block wrapped by 512 sector.
  * @return number of bytes processed or a special result
  *  UF2_WRITE_CONFLICT : another USB interface owns the firmware write
+ *  UF2_WRITE_TOO_LARGE : declared application size exceeds available flash
  *  -1 : if not an uf2 block
  * 512 : write is successful (BPB_SECTOR_SIZE == 512)
  *   0 : is busy with flashing, tinyusb stack will call write_block again with the same parameters later on
@@ -656,8 +657,9 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
     uint32_t const first_address = app_only ? app_start : 0;
     if (state->appWriteLimit < first_address ||
         block->numBlocks > (state->appWriteLimit - first_address) / UF2_TRANSFER_BLOCK_SIZE) {
-      state->aborted = true;
-      return -1;
+      // No transfer has begun. Reject this file without preventing a smaller
+      // one from being copied on the same mounted drive.
+      return UF2_WRITE_TOO_LARGE;
     }
   }
 

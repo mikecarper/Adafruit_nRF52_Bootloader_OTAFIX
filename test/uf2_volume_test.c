@@ -285,14 +285,9 @@ static void test_volume(void) {
   assert(state.aborted && !erases && !invalidations && !programs);
   state = (WriteState){0};
   low_power = false;
-  UF2_Block oversized = app;
-  oversized.numBlocks = (USER_FLASH_END - DFU_BANK_0_REGION_START) / 256u + 1;
-  assert(write_block(free_lba, (uint8_t *)&oversized, &state) == -1);
-  assert(state.aborted && !erases && !invalidations && !programs);
-  state = (WriteState){0};
-  oversized.numBlocks = 1;
-  oversized.targetAddr = USER_FLASH_END;
-  assert(write_block(free_lba, (uint8_t *)&oversized, &state) == -1);
+  UF2_Block bad_target = app;
+  bad_target.targetAddr = USER_FLASH_END;
+  assert(write_block(free_lba, (uint8_t *)&bad_target, &state) == -1);
   assert(state.aborted && !erases && !invalidations && !programs);
   state = (WriteState){0};
   serial_active = true;
@@ -302,6 +297,16 @@ static void test_volume(void) {
   assert(write_block(free_lba - 1, (uint8_t*)&app, &state) == -1 && state.numBlocks == 0);
   memset(sector, 0xa5, sizeof(sector));
   assert(write_block(free_lba, sector, &state) == -1 && state.numWritten == 0);
+
+  // The host can keep sending sectors after a failed WRITE10. Reject each
+  // one, then accept a valid file on the same mount without resetting state.
+  UF2_Block oversized = app;
+  oversized.numBlocks = (USER_FLASH_END - DFU_BANK_0_REGION_START) / 256u + 1;
+  for (oversized.blockNo = 0; oversized.blockNo < oversized.numBlocks; ++oversized.blockNo) {
+    oversized.targetAddr = DFU_BANK_0_REGION_START + oversized.blockNo * 256u;
+    assert(write_block(free_lba + oversized.blockNo, (uint8_t *)&oversized, &state) == UF2_WRITE_TOO_LARGE);
+  }
+  assert(!state.aborted && !state.updateKind && !state.numBlocks && !state.numWritten);
   assert(erases == 0 && programs == 0 && invalidations == 0);
   assert(write_block(free_lba, (uint8_t *)&app, &state) == 0);
   assert(write_block(free_lba, (uint8_t *)&app, &state) == 0);

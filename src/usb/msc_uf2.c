@@ -315,6 +315,11 @@ int32_t tud_msc_write10_cb (uint8_t lun, uint32_t lba, uint32_t offset, uint8_t*
     {
       return -1;
     }
+    if (written == UF2_WRITE_TOO_LARGE)
+    {
+      board_dfu_status(DFU_UI_FAILED);
+      return -1;
+    }
     if (_wr_state.aborted)
     {
       board_dfu_status(DFU_UI_FAILED);
