@@ -24,6 +24,11 @@ apply to the application payload. On S140 6.1.1, images above 696 KiB
 can reach ExtraFS and images above 796 KiB can reach the primary filesystem.
 Both thresholds are 4 KiB lower on S140 7.3.0.
 
+An application UF2 that declares more blocks than the installed
+SoftDevice permits fails before erasing flash. The USB drive remains
+available for a smaller UF2 in the same session. Other malformed transfers
+can still require a reset before retrying.
+
 The MBR, SoftDevice, bootloader and its two reserved pages remain outside
 the application range. A valid recorded application can be read back up to
 the new limit through `CURRENT.UF2`. The fallback for unknown image lengths
@@ -37,6 +42,9 @@ for the exact board and storage profile. Install the bootloader first.
 Keep a matching application ready to reinstall if the device stays in DFU.
 The RAK3401 Auto drive is labelled `3401A`. Check `INFO_UF2.TXT` for
 `OTAFIX2.4.20` before retrying the application UF2.
+This 2.4.20 build replaces the earlier 2.4.20 download. Radios already
+running the earlier build need the replacement bootloader to gain the
+oversized-file retry fix. The version text remains `OTAFIX2.4.20`.
 
 Use the [recovery bridge](recovery-allow-all.md) only to repair an incorrect
 board profile. The signed bootloader mOTA bundle is for compatible LoRa
