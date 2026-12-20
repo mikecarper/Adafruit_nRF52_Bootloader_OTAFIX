@@ -17,6 +17,17 @@ from generate_secure_dfu_test import init_packet, message, scalar, varint
 from secure_dfu_target import hardware_version, target
 
 
+def signed_receiver_flags(key):
+    public = key.public_key().public_numbers()
+    flags = ['-DSIGNED_FW', '-Wno-implicit-function-declaration']
+    for axis, value in [('X', public.x), ('Y', public.y)]:
+        flags.append(f'-DSIGNED_FW_Q{axis}=' + ','.join(map(str, value.to_bytes(32, 'big'))))
+    tinycrypt = ROOT / 'lib/tinycrypt/lib'
+    return [*flags, '-I' + str(tinycrypt/'include'), '-I' + str(ROOT/'lib/sdk/components/libraries/crc16'),
+            str(ROOT/'src/dfu_init.c'),
+            *(str(tinycrypt/'source'/name) for name in ('ecc.c', 'ecc_dsa.c', 'utils.c'))]
+
+
 class BleReceiver(unittest.TestCase):
     board = 'wiscore_rak3401'
     flash_bytes = 10000
@@ -36,16 +47,8 @@ class BleReceiver(unittest.TestCase):
                     'lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include/nrf52']
         sanitizers = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-O1', '-g'] \
             if os.environ.get('SECURE_DFU_TEST_SANITIZE') == '1' else []
-        flags = []
+        flags = signed_receiver_flags(cls.signing_key) if cls.signing_key is not None else []
         sources = ['test/secure_dfu_ble_host.c', 'src/secure_dfu.c', 'src/sha256.c', 'src/usb/uf2/bootloader_image.c']
-        if cls.signing_key is not None:
-            public = cls.signing_key.public_key().public_numbers()
-            flags.extend(('-DSIGNED_FW', '-Wno-implicit-function-declaration'))
-            for axis, value in [('X', public.x), ('Y', public.y)]:
-                flags.append(f'-DSIGNED_FW_Q{axis}=' + ','.join(map(str, value.to_bytes(32, 'big'))))
-            includes.extend(('lib/tinycrypt/lib/include', 'lib/sdk/components/libraries/crc16'))
-            sources.append('src/dfu_init.c')
-            sources.extend('lib/tinycrypt/lib/source/' + name for name in ('ecc.c', 'ecc_dsa.c', 'utils.c'))
         subprocess.run([os.environ.get('CC', 'gcc'), '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
                         '-Wno-pointer-to-int-cast', '-Wno-unused-variable',
                         '-DNRF52840_XXAA', '-DS140', '-DSVCALL_AS_NORMAL_FUNCTION', '-DMOTA_BOOTLOADER_VERSION=0x02041001',

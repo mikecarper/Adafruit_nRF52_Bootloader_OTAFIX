@@ -11,10 +11,17 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from ble_recovery_test import CORE, ROOT, function
+from secure_dfu_ble_test import signed_receiver_flags
 
 
 class DualBleDfuTests(unittest.TestCase):
     def test_both_services_advertise_register_and_route_their_protocol(self):
+        self.check_gatt([])
+
+    def test_signed_only_advertises_secure_unless_legacy_requested(self):
+        self.check_gatt(signed_receiver_flags(ec.generate_private_key(ec.SECP256R1())))
+
+    def check_gatt(self, flags):
         transport = (CORE / 'dfu_transport_ble.c').read_text()
         signatures = ('static void dis_string_add(', 'static void device_information_init(',
                       'static void services_init(', 'static void advertising_add(',
@@ -36,7 +43,7 @@ class DualBleDfuTests(unittest.TestCase):
                             '-DSVCALL_AS_NORMAL_FUNCTION', '-DDFU_APP_DATA_RESERVED=0xA000',
                             '-DBLEGATT_ATT_MTU_MAX=247', '-DTEST_BLE_FLASH_BYTES=10000',
                             '-DSECURE_DFU_HW_VERSION=0x3401', '-DTEST_DUAL_GATT', '-DDUAL_BLE_DFU',
-                            *['-I' + str(p) for p in includes], str(main), str(legacy/'ble_dfu.c'),
+                            *flags, *['-I' + str(p) for p in includes], str(main), str(legacy/'ble_dfu.c'),
                             str(ROOT/'test/secure_dfu_ble_host.c'), str(ROOT/'src/secure_dfu.c'),
                             str(ROOT/'src/sha256.c'), str(ROOT/'src/usb/uf2/bootloader_image.c'), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=10)

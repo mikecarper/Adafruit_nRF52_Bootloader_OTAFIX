@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from secure_dfu_ble_test import BleReceiver, ROOT
-from generate_secure_dfu_test import APP_END
+from generate_secure_dfu_test import APP_END, init_packet
 from secure_dfu_target import target
 import otafix_secure_ble_dfu_test as uploader
 
@@ -175,16 +175,31 @@ class Rak4631BatteryDfuTest(BleReceiver):
         self.assertFalse(self.lib.test_ble_failed())
         self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
 
-    def test_unsigned_legacy_init_does_not_switch_signed_only_radio(self):
-        dat = bytes.fromhex('5200ffffffffffff0100b600f1b3')
-        self.lib.test_ble_connection(True)
-        self.write(3, b'\x01\x00')
-        self.write(2, b'\x01\x01' + struct.pack('<I', len(dat)))
-        self.write(4, dat)
-        self.assertEqual(self.write(2, b'\x04'), b'\x60\x04\x05')
-        self.lib.test_ble_connection(False)
-        self.assertEqual(self.lib.test_ble_resets(), 0)
-        self.assertEqual(self.lib.test_ble_begins(), 0)
+    def test_rejected_commands_keep_signed_only_receiver_ready_for_signed_retry(self):
+        hw = target(self.board)['hw_version']
+        other_key = ec.generate_private_key(ec.SECP256R1())
+        for name, dat in (
+                ('unsigned Legacy', bytes.fromhex('5200ffffffffffff0100b600f1b3')),
+                ('unsigned Secure', init_packet(self.image, hw_version=hw)),
+                ('wrong signer', init_packet(self.image, hw_version=hw, signing_key=other_key))):
+            with self.subTest(command=name):
+                self.lib.test_ble_connection(True)
+                self.write(3, b'\x01\x00')
+                self.write(2, b'\x01\x01' + struct.pack('<I', len(dat)))
+                self.write(4, dat)
+                self.assertEqual(self.write(2, b'\x04'), b'\x60\x04\x05')
+                self.lib.test_ble_connection(False)
+                self.assertFalse(self.lib.secure_dfu_ble_has_session())
+                self.assertEqual(self.lib.test_ble_resets(), 0)
+                self.assertEqual(self.lib.test_ble_begins(), 0)
+                self.assertEqual(self.lib.test_ble_writes(), 0)
+
+        # Reconnect without resetting the receiver and complete the owner's update.
+        self.run_bench()
+        self.assertEqual(self.lib.test_ble_begins(), 1)
+        self.assertEqual(self.lib.test_ble_finishes(), 1)
+        self.assertEqual(self.lib.test_ble_activations(), 1)
+        self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
 
     def test_preexisting_session_is_rejected_before_any_new_erase(self):
         with zipfile.ZipFile(self.archive) as archive:
