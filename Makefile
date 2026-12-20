@@ -772,6 +772,10 @@ else
 CFLAGS += -fno-schedule-insns2 -fno-tree-ter -fno-optimize-sibling-calls
 endif
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
+ifeq ($(BOARD),wiscore_rak3401_auto)
+# Keep the dual-service and Legacy-only paths inside the packed RAK3401 region.
+CFLAGS += -fno-cse-follow-jumps
+endif
 endif
 endif
 endif

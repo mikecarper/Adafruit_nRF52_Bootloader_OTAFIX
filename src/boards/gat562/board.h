@@ -44,12 +44,13 @@
 /*------------------------------------------------------------------*/
 /* BUTTON
  * The handheld carriers use NFC1/P0.09 for the side user button and
- * QSPI_CS/P0.26 for the joystick press. Holding both selects BLE OTA;
- * holding only the side button selects USB CDC/UF2. Other GAT562 carriers
- * can always use double reset or an application-requested DFU mode.
+ * QSPI_CS/P0.26 for the joystick press. The side button selects normal
+ * BLE OTA with or without the joystick. Joystick alone at RESET selects
+ * Legacy BLE. Double reset probes USB CDC/UF2.
  *------------------------------------------------------------------*/
 #define BUTTON_DFU     _PINNUM(0, 9)
 #define BUTTON_DFU_OTA _PINNUM(0, 26)
+#define BUTTON_JOYSTICK_LEGACY_DFU 1 // Joystick alone during reset
 #define BUTTON_PULL    NRF_GPIO_PIN_PULLUP
 
 //--------------------------------------------------------------------+

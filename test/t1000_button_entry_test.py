@@ -52,6 +52,7 @@ static uint8_t superblocks[256];
 #include "dfu_recovery.h"
 bool dfu_boot_loop;
 uint8_t dfu_boot_context[2];
+bool dfu_legacy_only;
 static bool bootloader_dfu_app_update_complete(void) { return false; }
 void board_dfu_status(dfu_ui_state_t state) { (void)state; }
 #include "dfu_entry.h"
@@ -252,15 +253,16 @@ int main(int argc, char **argv) {
          "\"primary_reads\":%u,\"secondary_reads\":%u,"
          "\"recovery_magic\":%u,\"insert_watch\":%u,\"wait_for_phone\":%u,"
          "\"serial_only\":%u,\"reset_word\":%u,\"reset_wait_marker\":%u,"
-         "\"reset_context\":%u}\n",
+         "\"legacy_only\":%u,\"reset_context\":%u}\n",
          manual_probe, dfu_boot_context[1], now_ms, usb_calls, ble_calls, dfu_calls, last_ota, last_timeout,
          last_cancel, gpio_reads, BUTTON_PULL, BUTTON_DFU,
          primary_reads, secondary_reads, power.GPREGRET, insert_watch, wait_for_phone,
-         serial_only, dbl_reset_word, reset_wait_marker, dfu_boot_context[0]);
+         serial_only, dbl_reset_word, reset_wait_marker, dfu_legacy_only, dfu_boot_context[0]);
   return 0;
 }
 '''
         profiles = {
+            "gat562": ("gat562", ["-DDUAL_BLE_DFU=1"]),
             "heltec_t096": ("heltec_t096", ["-DDUAL_BLE_DFU=1"]),
             "heltec_t114": ("heltec_t114", ["-DDUAL_BLE_DFU=1"]),
             "t1000_e": ("t1000_e", ["-DREQUIRE_SINGLE_BUTTON=1", "-DDUAL_BLE_DFU=1"]),
@@ -520,6 +522,22 @@ int main(int argc, char **argv) {
                     self.assertEqual((state["usb_calls"], state["ble_calls"],
                                       state["dfu_calls"]), (0, 0, 0))
                     self.assertLessEqual(state["elapsed_ms"], 3000)
+
+    def test_one_session_legacy_ble(self):
+        for board in ("heltec_t096", "heltec_t114", "gat562", "t1000_e"):
+            legacy = self.run_entry(board=board, magic=0x72)
+            normal = self.run_entry(board=board, magic=0xa8)
+            self.assertEqual((legacy["legacy_only"], legacy["ble_calls"], legacy["usb_calls"]), (1, 1, 0))
+            self.assertEqual(normal["legacy_only"], 0)
+            self.assertEqual(legacy["recovery_magic"], normal["recovery_magic"])
+        stick = self.run_entry(board="gat562", second_held=True, pin_reset=True)
+        self.assertEqual((stick["legacy_only"], stick["ble_calls"]), (1, 1))
+        both = self.run_entry(10000, board="gat562", second_held=True, pin_reset=True)
+        self.assertEqual((both["legacy_only"], both["ble_calls"]), (0, 1))
+        user = self.run_entry(10000, board="gat562", pin_reset=True)
+        self.assertEqual((user["legacy_only"], user["ble_calls"]), (0, 1))
+        for args in (dict(pin_reset=False), dict(pin_reset=True, magic=0xa8)):
+            self.assertEqual(self.run_entry(board="gat562", second_held=True, **args)["legacy_only"], 0)
 
     def test_other_boards_keep_unconditional_skip(self):
         for board in ("pca10056", "wismesh_tag", "meshtracker_x1"):

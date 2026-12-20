@@ -169,12 +169,12 @@ static void service_change_try(void) {
   // start and 0xFFFF end made newer SoftDevices reject the indication, and
   // that error used to be discarded. DIS follows DFU with one service plus
   // three declaration/value pairs, so its final value is seven handles on.
+  uint16_t last = m_dfu.dfu_rev_handles.value_handle + 7U;
 #ifdef DUAL_BLE_DFU
-  // The Secure packet characteristic is the last attribute in the database.
-  err_code = sd_ble_gatts_service_changed(m_conn_handle, m_dfu.service_handle, m_secure_dfu.dfu_pkt_handles.value_handle);
-#else
-  err_code = sd_ble_gatts_service_changed(m_conn_handle, m_dfu.service_handle, m_dfu.dfu_rev_handles.value_handle + 7U);
+  // If registered, the Secure packet characteristic comes after DIS.
+  if (m_secure_dfu.dfu_pkt_handles.value_handle) last = m_secure_dfu.dfu_pkt_handles.value_handle;
 #endif
+  err_code = sd_ble_gatts_service_changed(m_conn_handle, m_dfu.service_handle, last);
   if (err_code == NRF_SUCCESS) {
     m_service_change_pending = false;
   }
@@ -877,8 +877,10 @@ static void advertising_init(ble_gap_adv_data_t *advert, uint8_t adv_flags)
   advertising_add(adv_data, BLE_GAP_AD_TYPE_128BIT_SERVICE_UUID_MORE_AVAILABLE, uuid128, 16);
 #ifdef DUAL_BLE_DFU
   uint8_t const uuid16[2] = {0x59, 0xFE};
-  advertising_add(adv_data, BLE_GAP_AD_TYPE_16BIT_SERVICE_UUID_COMPLETE, uuid16, sizeof(uuid16));
-  // Passive scanners can see both update services. Put the device name in
+  if (!dfu_legacy_only) {
+    advertising_add(adv_data, BLE_GAP_AD_TYPE_16BIT_SERVICE_UUID_COMPLETE, uuid16, sizeof(uuid16));
+  }
+  // Passive scanners see the enabled services. Put the device name in
   // the scan response so active scanners can also display its full identity.
   static uint8_t scan_buf[BLE_GAP_ADV_SET_DATA_SIZE_MAX];
   adv_data = &advert->scan_rsp_data;
@@ -1390,7 +1392,7 @@ static void services_init(void)
     // Keep the legacy DIS attribute layout stable for bonded/cacheing clients.
     device_information_init();
 #ifdef DUAL_BLE_DFU
-    APP_ERROR_CHECK(secure_dfu_ble_init(&m_secure_dfu));
+    if (!dfu_legacy_only) APP_ERROR_CHECK(secure_dfu_ble_init(&m_secure_dfu));
 #endif
 }
 

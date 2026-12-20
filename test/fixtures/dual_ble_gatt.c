@@ -11,6 +11,7 @@
 #define DFU_REVISION 1
 #define APP_ERROR_CHECK(err) assert((err) == NRF_SUCCESS)
 
+bool dfu_legacy_only;
 static ble_dfu_t m_dfu, m_secure_dfu;
 static uint8_t bases[2][16];
 static unsigned base_count, service_count, next_handle = 0x000e;
@@ -106,23 +107,30 @@ static void write_value(uint16_t handle, const uint8_t *data, size_t len, bool a
 static void subscribe_both(void) {
     uint8_t const enable[] = {1,0};
     write_value(m_dfu.dfu_ctrl_pt_handles.cccd_handle, enable, 2, false);
-    write_value(m_secure_dfu.dfu_ctrl_pt_handles.cccd_handle, enable, 2, false);
+    if (!dfu_legacy_only) write_value(m_secure_dfu.dfu_ctrl_pt_handles.cccd_handle, enable, 2, false);
 }
-int main(void) {
+int main(int argc, char **argv) {
+    dfu_legacy_only = argc == 2 && !strcmp(argv[1], "legacy");
     static const uint8_t legacy_uuid[16] = {0x23,0xd1,0xbc,0xea,0x5f,0x78,0x23,0x15,0xde,0xef,0x12,0x12,0x30,0x15,0,0};
     static const uint8_t secure_base[16] = {0x50,0xea,0xda,0x30,0x88,0x83,0xb8,0x9f,0x60,0x4f,0x15,0xf3,0,0,0xc9,0x8e};
     services_init();
-    assert(base_count == 2 && service_count == 3 && services[0] == 0x1530 && services[1] == 0x180a && services[2] == 0xfe59);
-    assert(memcmp(bases[1], secure_base, 16) == 0);
-    assert(m_dfu.service_handle == 0x000e && m_secure_dfu.service_handle == 0x001d);
+    assert(services[0] == 0x1530 && services[1] == 0x180a && m_dfu.service_handle == 0x000e);
+    if (dfu_legacy_only) {
+        assert(base_count == 1 && service_count == 2 && !m_secure_dfu.service_handle);
+    } else {
+        assert(base_count == 2 && service_count == 3 && services[2] == 0xfe59);
+        assert(memcmp(bases[1], secure_base, 16) == 0 && m_secure_dfu.service_handle == 0x001d);
+    }
     uint8_t primary[31] = {0};
     ble_gap_adv_data_t advert = {.adv_data = {.p_data = primary}};
     advertising_init(&advert, BLE_GAP_ADV_FLAGS_LE_ONLY_GENERAL_DISC_MODE);
-    assert(advert.adv_data.len == 25 && primary[1] == BLE_GAP_AD_TYPE_FLAGS);
+    assert(advert.adv_data.len == (dfu_legacy_only ? 21 : 25) && primary[1] == BLE_GAP_AD_TYPE_FLAGS);
     assert(primary[3] == 17 && primary[4] == BLE_GAP_AD_TYPE_128BIT_SERVICE_UUID_MORE_AVAILABLE);
     assert(memcmp(primary + 5, legacy_uuid, 16) == 0);
-    assert(primary[21] == 3 && primary[22] == BLE_GAP_AD_TYPE_16BIT_SERVICE_UUID_COMPLETE);
-    assert(primary[23] == 0x59 && primary[24] == 0xfe);
+    if (!dfu_legacy_only) {
+        assert(primary[21] == 3 && primary[22] == BLE_GAP_AD_TYPE_16BIT_SERVICE_UUID_COMPLETE);
+        assert(primary[23] == 0x59 && primary[24] == 0xfe);
+    }
     assert(advert.scan_rsp_data.len == 2 + strlen(DEVICE_NAME));
     assert(advert.scan_rsp_data.p_data[1] == BLE_GAP_AD_TYPE_COMPLETE_LOCAL_NAME);
     assert(memcmp(advert.scan_rsp_data.p_data + 2, DEVICE_NAME, strlen(DEVICE_NAME)) == 0);
@@ -131,7 +139,8 @@ int main(void) {
     uint16_t lc = m_dfu.dfu_ctrl_pt_handles.value_handle, lp = m_dfu.dfu_pkt_handles.value_handle;
     uint16_t sc = m_secure_dfu.dfu_ctrl_pt_handles.value_handle, sp = m_secure_dfu.dfu_pkt_handles.value_handle;
     connection(true); subscribe_both();
-    write_value(lp, packet, 1, false); write_value(sp, packet, 1, false);
+    write_value(lp, packet, 1, false);
+    if (!dfu_legacy_only) write_value(sp, packet, 1, false);
     assert(!legacy_packets && !receipts && !secure_dfu_ble_has_session());
     write_value(lc, count, 1, true);
     assert(!reply_len && !receipts); // Nothing before the storage drain.
@@ -142,10 +151,13 @@ int main(void) {
     secure_dfu_ble_poll(&m_dfu);
     assert(auth_status == BLE_GATT_STATUS_SUCCESS && legacy_control == 1 && notification_handle == lc);
     assert(reply_len == 7 && reply[0] == 0x10 && reply[1] == 0x07 && reply[2] == 1);
-    write_value(sc, create, sizeof(create), false);
-    assert(reply_len == 0 && !secure_dfu_ble_has_session());
+    if (!dfu_legacy_only) {
+        write_value(sc, create, sizeof(create), false);
+        assert(reply_len == 0 && !secure_dfu_ble_has_session());
+    }
     write_value(lp, packet, 1, false);
     assert(legacy_packets == 1);
+    if (dfu_legacy_only) return 0;
     connection(false); connection(true); subscribe_both();
     write_value(sc, create, sizeof(create), false);
     assert(reply_len == 3 && !memcmp(reply, "\x60\x01\x01", 3) && notification_handle == sc);

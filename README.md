@@ -99,8 +99,15 @@ Nordic's Android app can [choose Secure DFU first](https://github.com/NordicSemi
 when both services are present. Use a Secure application ZIP there, or
 send the Legacy ZIP through an explicitly Legacy client or USB serial.
 
-Both Bluetooth services are available in the same DFU session. The USB lock
-controls access to both wired paths. With the default settings, DFU checks
+Both Bluetooth services are available by default. Starting with the next
+bootloader build after 2.4.20, updated MeshCore builds can request Legacy
+Bluetooth alone for one session with `start ota legacy` (GPREGRET `0x72`).
+On GAT562 carriers with a joystick, hold the joystick down by itself, tap
+RESET and release the joystick. Open the Legacy application ZIP in the
+Nordic app. A normal reboot restores the default services. This selection
+does not change signature requirements.
+
+The USB lock controls access to both wired paths. With the default settings, DFU checks
 the image integrity and accepts either ZIP format without authenticating the
 signer. Set both `SIGNED_FW_QX` and `SIGNED_FW_QY` to verify signed ZIPs
 against a trusted P-256 public key while still accepting unsigned updates.

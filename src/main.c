@@ -157,6 +157,9 @@ bool _ota_dfu = false;
 bool _ota_connected = false;
 bool _ota_was_connected = false;
 bool _sd_inited = false;
+#ifdef DUAL_BLE_DFU
+bool dfu_legacy_only;
+#endif
 
 bool is_ota(void) {
   return _ota_dfu;
@@ -552,6 +555,19 @@ int main(void) {
 
 static void check_dfu_mode(uint8_t requested_entry) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
+  // Use the normal BLE watchdog and recovery markers after consuming this
+  // request. An ordinary reset returns to the dual-service configuration.
+  if (gpregret == DFU_MAGIC_OTA_LEGACY
+#ifdef BUTTON_JOYSTICK_LEGACY_DFU
+      || (!gpregret && (dfu_boot_context[0] & POWER_RESETREAS_RESETPIN_Msk) &&
+          button_pressed(BUTTON_DFU_OTA) && !button_pressed(BUTTON_DFU))
+#endif
+  ) {
+#ifdef DUAL_BLE_DFU
+    dfu_legacy_only = true;
+#endif
+    NRF_POWER->GPREGRET = gpregret = DFU_MAGIC_OTA_RESET;
+  }
   bool user_switch = false;
 #if defined(BUTTON_DFU) && (defined(DISPLAY_PIN_SCK) || defined(DFU_MUZI_SH1107))
   // The same USER + RESET gesture enters BLE from the app or USB and

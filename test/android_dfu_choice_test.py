@@ -19,12 +19,26 @@ SOURCES = {
             public boolean getBooleanExtra(String name, boolean fallback) { return fallback; }
             public int getIntExtra(String name, int fallback) { return fallback; }
         }""",
+    "android.content.SharedPreferences": """
+        public interface SharedPreferences { boolean getBoolean(String name, boolean fallback); }""",
+    "android.preference.PreferenceManager": """
+        public class PreferenceManager {
+            public static android.content.SharedPreferences getDefaultSharedPreferences(android.content.Context c) {
+                return (name, fallback) -> fallback;
+            }
+        }""",
     "android.os.Build": "public class Build { public static class VERSION { public static int SDK_INT = 33; } }",
     "android.util.Log": "public class Log { public static int w(String tag, String message) { throw new AssertionError(message); } }",
-    "android.bluetooth.BluetoothGattCallback": "public class BluetoothGattCallback {}",
+    "android.bluetooth.BluetoothGattCallback": """
+        public class BluetoothGattCallback {
+            public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic c, byte[] v, int status) {}
+        }""",
     "android.bluetooth.BluetoothGattDescriptor": "public class BluetoothGattDescriptor {}",
     "android.bluetooth.BluetoothGattCharacteristic": """
         public class BluetoothGattCharacteristic {
+            private final java.util.UUID id;
+            BluetoothGattCharacteristic(java.util.UUID id) { this.id = id; }
+            public java.util.UUID getUuid() { return id; }
             public BluetoothGattDescriptor getDescriptor(java.util.UUID id) {
                 return id.toString().equals("00002902-0000-1000-8000-00805f9b34fb")
                     ? new BluetoothGattDescriptor() : null;
@@ -36,15 +50,25 @@ SOURCES = {
             BluetoothGattService(boolean secure) { this.secure = secure; }
             public BluetoothGattCharacteristic getCharacteristic(java.util.UUID id) {
                 String pattern = secure ? "8ec9000[12]-f315-4f60-9fb8-838830daea50"
-                                        : "0000153[12]-1212-efde-1523-785feabcd123";
-                return id.toString().matches(pattern) ? new BluetoothGattCharacteristic() : null;
+                                        : "0000153[124]-1212-efde-1523-785feabcd123";
+                return id.toString().matches(pattern) ? new BluetoothGattCharacteristic(id) : null;
             }
         }""",
     "android.bluetooth.BluetoothGatt": """
         public class BluetoothGatt {
+            public boolean legacyOnly;
+            public java.util.function.Consumer<BluetoothGattCharacteristic> onRead;
+            public boolean readCharacteristic(BluetoothGattCharacteristic c) {
+                onRead.accept(c);
+                return true;
+            }
+            public java.util.List<BluetoothGattService> getServices() {
+                // GAP, GATT, Legacy DFU, Device Information and optionally Secure DFU.
+                return java.util.Collections.nCopies(legacyOnly ? 4 : 5, new BluetoothGattService(false));
+            }
             public BluetoothGattService getService(java.util.UUID id) {
                 switch (id.toString()) {
-                    case "0000fe59-0000-1000-8000-00805f9b34fb": return new BluetoothGattService(true);
+                    case "0000fe59-0000-1000-8000-00805f9b34fb": return legacyOnly ? null : new BluetoothGattService(true);
                     case "00001530-1212-efde-1523-785feabcd123": return new BluetoothGattService(false);
                     default: return null;
                 }
@@ -52,7 +76,9 @@ SOURCES = {
         }""",
     "no.nordicsemi.android.dfu.DfuBaseService": """
         public class DfuBaseService extends android.content.Context {
-            DfuProgressInfo mProgressInfo;
+            public static boolean DEBUG = false;
+            DfuProgressInfo mProgressInfo = new DfuProgressInfo(() -> {});
+            void sendLogBroadcast(int level, String message) {}
         }""",
     "no.nordicsemi.android.dfu.CheckChoice": """
         public class CheckChoice {
@@ -65,6 +91,13 @@ SOURCES = {
                 var selected = new DfuServiceProvider().getServiceImpl(intent, service, gatt);
                 if (!(selected instanceof SecureDfuImpl)) throw new AssertionError(selected);
                 System.out.println("Both DFU services recognized. Android selected Secure DFU.");
+                gatt.legacyOnly = true;
+                var provider = new DfuServiceProvider();
+                // The installed Legacy bootloader reports DFU revision 0.8.
+                gatt.onRead = c -> provider.getGattCallback().onCharacteristicRead(gatt, c, new byte[]{8,0}, 0);
+                selected = provider.getServiceImpl(intent, service, gatt);
+                if (!(selected instanceof LegacyDfuImpl)) throw new AssertionError(selected);
+                System.out.println("Legacy-only GATT table. Android selected Legacy DFU.");
                 if (args.length == 1) {
                     try (var file = new java.io.FileInputStream(args[0]);
                          var archive = new no.nordicsemi.android.dfu.internal.ArchiveInputStream(file, 0, 0)) {

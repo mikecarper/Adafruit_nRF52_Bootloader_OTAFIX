@@ -31,6 +31,8 @@ static inline bool dfu_packed_pin_reset_seen(uint32_t marker) {
 // longer covers the bootloader settings page.
 #define DFU_MAGIC_OTA_APPJUM 0xB1u
 #define DFU_MAGIC_OTA_RESET  0xA8u
+// One boot with only the Legacy Bluetooth service. Never stored in settings.
+#define DFU_MAGIC_OTA_LEGACY 0x72u
 // One launch after an approved utility transfer. Consumed before app entry.
 #define DFU_MAGIC_RUN_UTILITY 0x6Fu
 // Internal transport handoff after USB is plugged into BLE recovery.

@@ -40,6 +40,7 @@ class DualBleDfuTests(unittest.TestCase):
                             str(ROOT/'test/secure_dfu_ble_host.c'), str(ROOT/'src/secure_dfu.c'),
                             str(ROOT/'src/sha256.c'), str(ROOT/'src/usb/uf2/bootloader_image.c'), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True, timeout=10)
+            subprocess.run([str(exe), "legacy"], check=True, timeout=10)
 
     def test_signed_bank_prepares_authenticated_secure_and_legacy_transfers(self):
         bank = (CORE / 'dfu_single_bank.c').read_text()

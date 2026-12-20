@@ -94,7 +94,7 @@ require(
 require(
     "sd_ble_gatts_service_changed(m_conn_handle," in service_change
     and "m_dfu.service_handle," in service_change
-    and "m_dfu.dfu_rev_handles.value_handle + 7U);" in service_change,
+    and "m_dfu.dfu_rev_handles.value_handle + 7U;" in service_change,
     "Service Changed must use the runtime-populated user-service range",
 )
 require(
@@ -229,7 +229,7 @@ static uint32_t sd_ble_gatts_sys_attr_set(uint16_t conn, const uint8_t *data, ui
 }
 static uint32_t sd_ble_gatts_service_changed(uint16_t conn, uint16_t first, uint16_t last) {
     (void)conn; assert(first == 0x000e);
-#ifdef DUAL_BLE_DFU
+#if defined(DUAL_BLE_DFU) && !defined(TEST_LEGACY_ONLY)
     assert(last == 0x0022);
 #else
     assert(last == 0x001c);
@@ -261,7 +261,7 @@ main = r'''
 int main(void) {
     m_dfu.service_handle = 0x000e;
     m_dfu.dfu_rev_handles.value_handle = 0x0015;
-#ifdef DUAL_BLE_DFU
+#if defined(DUAL_BLE_DFU) && !defined(TEST_LEGACY_ONLY)
     m_secure_dfu.dfu_pkt_handles.value_handle = 0x0022;
 #endif
     m_reported_image_size = 0;
@@ -343,9 +343,8 @@ update = on_ble_evt[conn_update_at:on_ble_evt.index("case BLE_GAP_EVT_SEC_PARAMS
 code = prefix + service_change + fast + link_wrapper + connected + disconnected + update + "\n}}\n" + main
 sdk = ROOT / "lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include"
 with tempfile.TemporaryDirectory(prefix="otafix-gatt-cache-") as directory:
-    for secure in (False, True):
+    for flags in ([], ["-DDUAL_BLE_DFU"], ["-DDUAL_BLE_DFU", "-DTEST_LEGACY_ONLY"]):
         binary = Path(directory) / ("cache.exe" if os.name == "nt" else "cache")
-        flags = ["-DDUAL_BLE_DFU"] if secure else []
         if os.environ.get("SECURE_DFU_TEST_SANITIZE") == "1":
             flags += ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-O1", "-g"]
         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
