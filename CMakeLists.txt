@@ -469,8 +469,8 @@ if (MOTA_SD_DUAL_STORE AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT
   target_link_options(bootloader PRIVATE -fno-if-conversion -mbranch-cost=2)
 endif ()
 if (BOARD STREQUAL "wiscore_rak4631_auto" AND OTAFIX_DUAL_BLE AND NOT SIGNED_FW AND NOT DFU_COMPACT_UI)
-  target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
-  target_link_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref)
+  target_compile_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref -flto-partition=1to1)
+  target_link_options(bootloader PRIVATE -fno-builtin-memcmp -fno-ipa-modref -flto-partition=1to1)
 endif ()
 # Keep both BLE receivers and guarded bootloader staging within the packed region.
 set(secure_bl_boards

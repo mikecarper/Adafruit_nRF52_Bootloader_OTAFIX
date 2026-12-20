@@ -586,6 +586,25 @@ guards remain in place.
   build-profile mock harness requires symlink privileges unavailable on this
   Windows host; its eight tests passed on Linux instead.
 
+## Automatic Legacy retry on RAK3401 Auto
+
+On December 19, 2026, the MercerWoodMesh Pi tested the post-2.4.20 build
+`0x020414FE` over Bluetooth. For each ZIP, it sent the 14-byte Legacy init
+packet to Secure DFU, received `60 04 05` and disconnected. SWD readback
+confirmed that the entire 1 MiB of flash was unchanged after each rejection.
+The next connection to the same address offered Legacy DFU alone. Both
+applications booted and matched their ZIP payloads byte for byte over SWD.
+
+| Application | Bytes verified | Time from retry scan to disconnect |
+| --- | ---: | ---: |
+| MeshCore RAK3401 unified Full repeater `d63a64a0` | 696,884 | 165 s |
+| Meshtastic RAK3401 1W `2.8.3.65961e2` | 739,112 | 176 s |
+
+The Pi used 20-byte packets. In a separate retry without the SWD readback
+pause, it found the radio 0.92 seconds after disconnect and connected to
+Legacy DFU after 1.53 seconds. Nordic's Android service selection was
+tested separately on a host JVM. No phone was connected during the hardware test.
+
 ## MercerWoodMesh Pi hardware results
 
 The SWD-connected RAK3401 was identity-checked before programming. Only its

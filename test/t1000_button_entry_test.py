@@ -530,6 +530,11 @@ int main(int argc, char **argv) {
             self.assertEqual((legacy["legacy_only"], legacy["ble_calls"], legacy["usb_calls"]), (1, 1, 0))
             self.assertEqual(normal["legacy_only"], 0)
             self.assertEqual(legacy["recovery_magic"], normal["recovery_magic"])
+            # A bootloader-owned watchdog survives the retry's software reset.
+            retry = self.run_entry(board=board, magic=0x76)
+            self.assertEqual((retry["legacy_only"], retry["ble_calls"], retry["usb_calls"]), (1, 1, 0))
+            self.assertEqual(retry["insert_watch"], 3)
+            self.assertEqual(retry["recovery_magic"], 0xac)
         stick = self.run_entry(board="gat562", second_held=True, pin_reset=True)
         self.assertEqual((stick["legacy_only"], stick["ble_calls"]), (1, 1))
         both = self.run_entry(10000, board="gat562", second_held=True, pin_reset=True)

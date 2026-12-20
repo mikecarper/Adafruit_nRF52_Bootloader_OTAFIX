@@ -757,6 +757,7 @@ ifeq ($(BOARD):$(OTAFIX_DUAL_BLE),wiscore_rak4631_auto:1)
 ifeq ($(filter 1,$(SIGNED_FW) $(DFU_COMPACT_UI)),)
 # Unsigned Secure DFU with populated USB information files on the three-backend RAK4631.
 CFLAGS += -fno-builtin-memcmp -fno-ipa-modref
+CFLAGS += -flto-partition=1to1
 endif
 endif
 SECURE_BL_BOARDS := gat562_mesh_watch13 lilygo_techo_card nano_g2_ultra heltec_t1 \

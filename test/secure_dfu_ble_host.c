@@ -10,12 +10,32 @@
 #define TEST_APP_BASE 0x26000u
 #endif
 #define DFU_BANK_0_REGION_START TEST_APP_BASE
+static uint16_t installed_fwid = 0xB6u;
 #undef SD_FWID_GET
-#define SD_FWID_GET(base) 0xB6u
+#define SD_FWID_GET(base) installed_fwid
+static uint32_t gpregret;
+void test_ble_set_fwid(uint16_t id) { installed_fwid = id; }
+void test_ble_set_magic(uint32_t magic) { gpregret = magic; }
+uint32_t test_ble_magic(void) { return gpregret; }
 uint32_t bootloader_app_write_limit(uint32_t base) { return base + TEST_BLE_FLASH_BYTES; }
 #define DUAL_BLE_DFU 1
 #include "../src/secure_dfu_ble.c"
 #include <assert.h>
+uint32_t sd_power_gpregret_get(uint32_t id, uint32_t *value) {
+  assert(id == 0);
+  *value = gpregret;
+  return NRF_SUCCESS;
+}
+uint32_t sd_power_gpregret_clr(uint32_t id, uint32_t mask) {
+  assert(id == 0);
+  gpregret &= ~mask;
+  return NRF_SUCCESS;
+}
+uint32_t sd_power_gpregret_set(uint32_t id, uint32_t mask) {
+  assert(id == 0);
+  gpregret |= mask;
+  return NRF_SUCCESS;
+}
 volatile dfu_result_t dfu_result;
 static bool cancel_permitted;
 static bool low_power;
@@ -256,6 +276,8 @@ static void dispatch(ble_evt_t *event) {
   }
 }
 void test_ble_reset(void) {
+  installed_fwid = 0xB6u;
+  gpregret = 0;
   target_started = 0;
   accepted_packets = 0;
   diagnostic = DFU_UI_IDLE;

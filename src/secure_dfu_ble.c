@@ -4,6 +4,7 @@
 #include "boards.h"
 #include "bootloader.h"
 #include "dfu.h"
+#include "dfu_entry.h"
 #include "dfu_transport.h"
 #include "dfu_status.h"
 #include "dfu_recovery.h"
@@ -11,6 +12,7 @@
 #include "usb/uf2/uf2cfg.h"
 #endif
 #include "nrf_sdm.h"
+#include "nrf_soc.h"
 #include "pstorage.h"
 #include "system_reset.h"
 #include <string.h>
@@ -31,6 +33,7 @@ static bool              link_used;
 // Sticky across reconnects and replacement commands, even after a checksum
 // failure clears session.committed. Erase may already have been requested.
 static bool              flash_started;
+static bool              retry_legacy;
 static uint16_t          tx_pending;
 static uint8_t           boot_request; // target + 1 until the last notification drains
 static uint32_t          last_notification_attempt;
@@ -112,6 +115,20 @@ uint32_t secure_dfu_max_image(void) {
 uint16_t secure_dfu_fwid(void) {
   return SD_FWID_GET(MBR_SIZE);
 }
+
+static bool legacy_app_init(void) {
+#ifdef SIGNED_FW
+  return false;
+#else
+  // MeshCore and Meshtastic Legacy application ZIPs from adafruit-nrfutil:
+  // device 0x52, wildcard revision/version, one SoftDevice ID, then CRC16.
+  static const uint8_t header[] = {0x52, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 0};
+  const uint8_t *p = session.command;
+  return session.command_size == 14 && !memcmp(p, header, sizeof(header)) &&
+         (p[10] | (p[11] << 8)) == secure_dfu_fwid();
+#endif
+}
+
 uint32_t secure_dfu_app_base(void) {
   return DFU_BANK_0_REGION_START;
 }
@@ -264,6 +281,7 @@ static uint32_t characteristic(ble_dfu_t *service, uint16_t uuid, bool control) 
 uint32_t secure_dfu_ble_init(ble_dfu_t *service) {
   secure_dfu_init(&session);
   flash_started = false;
+  retry_legacy = false;
   final_receipt_pending = false;
   connection_blocked = true;
   owner = DFU_UNCLAIMED;
@@ -302,6 +320,18 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       service->conn_handle = BLE_CONN_HANDLE_INVALID;
       connection_blocked   = true;
       clear_receipts();
+      // Let the phone receive INVALID_OBJECT first. Rebuild the GATT table
+      // without FE59 for its next attempt, preserving watchdog ownership.
+      if (retry_legacy) {
+        uint32_t magic;
+        APP_ERROR_CHECK(sd_power_gpregret_get(0, &magic));
+        if (!magic || dfu_ble_recovery_magic(magic)) {
+          APP_ERROR_CHECK(sd_power_gpregret_clr(0, magic & ~DFU_MAGIC_OTA_WDT));
+          APP_ERROR_CHECK(sd_power_gpregret_set(0, DFU_MAGIC_OTA_LEGACY));
+          otafix_system_reset();
+        }
+        retry_legacy = false;
+      }
       // Session metadata, CRCs, and the partial object remain in RAM.
       break;
     case BLE_GATTS_EVT_HVN_TX_COMPLETE:
@@ -419,12 +449,15 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
         dfu_current.transport = DFU_DIAG_SECURE;
         lengths[slot] = control ? secure_dfu_control(&session, w->data, w->len, out)
                                 : secure_dfu_packet(&session, w->data, w->len, out);
-        // An invalid, complete COMMAND cannot resume (e.g. a Legacy ZIP on FE59).
-        // Keep this link Secure, but let the next connection choose either service.
-        // Partial commands and any transfer that touched flash retain ownership.
-        if (control && out[2] == 5 && session.selected == 1 && !flash_started &&
-            session.command_offset == session.command_size) {
-          session.command_size = session.command_offset = session.command_crc = 0;
+        // A replacement COMMAND supersedes a pending retry. Only a complete
+        // rejection before any erase can release Secure ownership on disconnect.
+        if (control && session.command_size) {
+          retry_legacy = false;
+          if (out[2] == 5 && session.selected == 1 && !flash_started &&
+              session.command_offset == session.command_size) {
+            retry_legacy = legacy_app_init();
+            session.command_size = session.command_offset = session.command_crc = 0;
+          }
         }
         dfu_current.received = session.committed + session.object_offset;
         dfu_current.total = session.image.size;

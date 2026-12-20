@@ -557,7 +557,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
   // Use the normal BLE watchdog and recovery markers after consuming this
   // request. An ordinary reset returns to the dual-service configuration.
-  if (gpregret == DFU_MAGIC_OTA_LEGACY
+  if ((gpregret & ~DFU_MAGIC_OTA_WDT) == DFU_MAGIC_OTA_LEGACY
 #ifdef BUTTON_JOYSTICK_LEGACY_DFU
       || (!gpregret && (dfu_boot_context[0] & POWER_RESETREAS_RESETPIN_Msk) &&
           button_pressed(BUTTON_DFU_OTA) && !button_pressed(BUTTON_DFU))
@@ -566,7 +566,9 @@ static void check_dfu_mode(uint8_t requested_entry) {
 #ifdef DUAL_BLE_DFU
     dfu_legacy_only = true;
 #endif
-    NRF_POWER->GPREGRET = gpregret = DFU_MAGIC_OTA_RESET;
+    // RESET with our watchdog bit would exit to a valid app below.
+    gpregret = (gpregret & DFU_MAGIC_OTA_WDT) ? DFU_MAGIC_OTA_RESUME | DFU_MAGIC_OTA_WDT : DFU_MAGIC_OTA_RESET;
+    NRF_POWER->GPREGRET = gpregret;
   }
   bool user_switch = false;
 #if defined(BUTTON_DFU) && (defined(DISPLAY_PIN_SCK) || defined(DFU_MUZI_SH1107))

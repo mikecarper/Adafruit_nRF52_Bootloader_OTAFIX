@@ -96,16 +96,23 @@ Avoid another erase. [RAK3401 recovery tests](docs/rak3401-legacy-handoff.md)
 explain why the bootloader can report an image error even after installation.
 
 Nordic's Android app can [choose Secure DFU first](https://github.com/NordicSemiconductor/Android-DFU-Library/blob/3d1c42b43fb6e1ebbb514843fd7ad044cf6a8c4d/lib/dfu/src/main/java/no/nordicsemi/android/dfu/DfuServiceProvider.java#L45-L55)
-when both services are present. Use a Secure application ZIP there, or
-send the Legacy ZIP through an explicitly Legacy client or USB serial.
+when both services are present. For a first-try install on standard OTAFIX
+2.4.13 or later, choose **Nordic app ZIP (Secure DFU)** in the web flasher
+or [convert an unsigned Legacy application ZIP](https://mikecarper.github.io/meshfirmware/convert.html)
+for your exact board. USB serial and Legacy Bluetooth clients use the original ZIP.
 
-Both Bluetooth services are available by default. Starting with the next
-bootloader build after 2.4.20, updated MeshCore builds can request Legacy
-Bluetooth alone for one session with `start ota legacy` (GPREGRET `0x72`).
+**Starting with the next standard bootloader build after 2.4.20**, if Nordic
+reports `INVALID OBJECT` at the start of a MeshCore or Meshtastic Legacy
+application update, wait for the radio to reappear, select it again and
+**retry the same ZIP once**. When the bootloader recognizes a matching
+Legacy header before erasing flash, it restarts in Legacy-only Bluetooth
+DFU on disconnect. A normal reboot restores both services.
+
+To start directly in Legacy mode, use `start ota legacy` (GPREGRET `0x72`)
+in a MeshCore build that supports it.
 On GAT562 carriers with a joystick, hold the joystick down by itself, tap
 RESET and release the joystick. Open the Legacy application ZIP in the
-Nordic app. A normal reboot restores the default services. This selection
-does not change signature requirements.
+Nordic app. Signature requirements stay the same in either mode.
 
 The USB lock controls access to both wired paths. With the default settings, DFU checks
 the image integrity and accepts either ZIP format without authenticating the

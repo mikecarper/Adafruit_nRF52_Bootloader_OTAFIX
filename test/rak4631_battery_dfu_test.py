@@ -175,6 +175,17 @@ class Rak4631BatteryDfuTest(BleReceiver):
         self.assertFalse(self.lib.test_ble_failed())
         self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
 
+    def test_unsigned_legacy_init_does_not_switch_signed_only_radio(self):
+        dat = bytes.fromhex('5200ffffffffffff0100b600f1b3')
+        self.lib.test_ble_connection(True)
+        self.write(3, b'\x01\x00')
+        self.write(2, b'\x01\x01' + struct.pack('<I', len(dat)))
+        self.write(4, dat)
+        self.assertEqual(self.write(2, b'\x04'), b'\x60\x04\x05')
+        self.lib.test_ble_connection(False)
+        self.assertEqual(self.lib.test_ble_resets(), 0)
+        self.assertEqual(self.lib.test_ble_begins(), 0)
+
     def test_preexisting_session_is_rejected_before_any_new_erase(self):
         with zipfile.ZipFile(self.archive) as archive:
             command = archive.read('application.dat')

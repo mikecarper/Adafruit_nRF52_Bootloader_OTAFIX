@@ -291,23 +291,76 @@ class SecureDfuBleTest(BleReceiver):
         self.assertEqual(self.lib.test_ble_activations(), 1)
         self.assertEqual(ctypes.string_at(self.lib.test_ble_flash(), len(self.image)), self.image)
 
-    def send_legacy_init_over_secure(self):
-        # A dual-service client can pick FE59 for a Legacy MeshCore RAK3401 ZIP.
-        dat = bytes.fromhex('5200ffffffffffff0100b600f1b3')
+    # Legacy application init packet used by MeshCore and Meshtastic.
+    legacy_init = bytes.fromhex('5200ffffffffffff0100b600f1b3')
+
+    def send_legacy_init_over_secure(self, dat=legacy_init):
         self.create(1, len(dat))
         self.write(4, dat)
         self.control(b'\x04', 5)
 
-    def test_rejected_init_releases_legacy_only_on_reconnect(self):
-        self.send_legacy_init_over_secure()
+    def test_legacy_retry_only_on_disconnect_for_matching_stack(self):
+        for fwid, marker, expected in ((0xb6, 0, 0x72), (0xb6, 0xa8, 0x72),
+                                       (0x123, 0xac, 0x76), (0xb6, 0xad, 0x76)):
+            with self.subTest(fwid=fwid, marker=marker):
+                self.lib.test_ble_reset()
+                self.connect()
+                self.lib.test_ble_set_fwid(fwid)
+                self.lib.test_ble_set_magic(marker)
+                self.send_legacy_init_over_secure(self.legacy_init[:10] + struct.pack('<HH', fwid, 0xabcd))
+                self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+                self.assertEqual(self.lib.test_ble_begins(), 0)
+                self.assertEqual(self.lib.test_ble_writes(), 0)
+                self.assertEqual(self.lib.test_ble_resets(), 0)
+                self.assertEqual(self.lib.test_ble_magic(), marker)
+                self.lib.test_ble_connection(False)
+                self.assertEqual(self.lib.test_ble_resets(), 1)
+                self.assertEqual(self.lib.test_ble_magic(), expected)
+
+    def test_legacy_header_without_crc_stays_resumable(self):
+        self.create(1, len(self.legacy_init))
+        self.write(4, self.legacy_init[:-2])
+        self.control(b'\x04', 5)
+        self.lib.test_ble_connection(False)
+        self.assertEqual(self.lib.test_ble_resets(), 0)
+        self.connect()
         self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
-        self.assertEqual(self.lib.test_ble_begins(), 0)
-        self.assertEqual(self.lib.test_ble_writes(), 0)
+        self.assertEqual(self.select(1)[1:], (12, zlib.crc32(self.legacy_init[:-2])))
+        self.write(4, self.legacy_init[-2:])
+        self.control(b'\x04', 5)
         self.lib.test_ble_connection(False)
-        self.connect()
-        self.assertTrue(self.lib.secure_dfu_ble_claim_legacy())
+        self.assertEqual(self.lib.test_ble_magic(), 0x72)
+
+    def test_replacement_secure_command_cancels_legacy_retry(self):
+        self.send_legacy_init_over_secure()
+        self.begin()
         self.lib.test_ble_connection(False)
+        self.assertEqual(self.lib.test_ble_resets(), 0)
         self.connect()
+        self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
+        self.finish(0)
+
+    def test_pending_ota_handoff_takes_priority_over_legacy_retry(self):
+        self.lib.test_ble_set_magic(0x6a)
+        self.send_legacy_init_over_secure()
+        self.lib.test_ble_connection(False)
+        self.assertEqual(self.lib.test_ble_resets(), 0)
+        self.assertEqual(self.lib.test_ble_magic(), 0x6a)
+
+    def test_other_invalid_commands_release_either_service_without_reset(self):
+        dat = self.legacy_init
+        malformed = [dat[:-1], dat + b'\0']
+        for i in range(12):
+            malformed.append(dat[:i] + bytes([dat[i] ^ 1]) + dat[i + 1:])
+        for bad in malformed:
+            with self.subTest(dat=bad.hex()):
+                self.send_legacy_init_over_secure(bad)
+                self.lib.test_ble_connection(False)
+                self.assertEqual(self.lib.test_ble_resets(), 0)
+                self.connect()
+                self.assertTrue(self.lib.secure_dfu_ble_claim_legacy())
+                self.lib.test_ble_connection(False)
+                self.connect()
         self.assertEqual(self.select(1)[1:], (0, 0))
         self.begin()
         self.finish(0)
@@ -317,6 +370,7 @@ class SecureDfuBleTest(BleReceiver):
         self.write(4, self.dat[:5])
         self.control(b'\x04', 5)
         self.lib.test_ble_connection(False)
+        self.assertEqual(self.lib.test_ble_resets(), 0)
         self.connect()
         self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
         self.assertEqual(self.select(1)[1:], (5, zlib.crc32(self.dat[:5])))
@@ -330,6 +384,7 @@ class SecureDfuBleTest(BleReceiver):
         self.control(b'\x04')
         self.send_legacy_init_over_secure()
         self.lib.test_ble_connection(False)
+        self.assertEqual(self.lib.test_ble_resets(), 0)
         self.connect()
         self.assertFalse(self.lib.secure_dfu_ble_claim_legacy())
         self.begin()
