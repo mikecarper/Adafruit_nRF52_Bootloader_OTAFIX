@@ -545,8 +545,19 @@ static bool erase_bootloader_staging(WriteState* state) {
 
 #if defined(NRF52840_XXAA)
   if (!state->bootloaderEraseOffset && !bootloader_staging_begin(true)) {
-    state->aborted = true;
-    return false;
+#if defined(DUALBANK_FW) || defined(SIGNED_FW)
+    const bool can_overwrite = false;
+#else
+    const bool can_overwrite = DFU_BANK_0_REGION_START <= BOOTLOADER_ADDR_NEW_RECEIVED;
+#endif
+    if (!can_overwrite) {
+      state->aborted = true;
+      return false;
+    }
+    // With no separate slot, bootloader_staging_address() defaults to
+    // application flash below ExtraFS. Invalidate before the first erase
+    // so an interrupted copy cannot boot the overwritten application.
+    flash_nrf5x_invalidate_app_settings();
   }
 #endif
 

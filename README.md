@@ -2,6 +2,8 @@
 
 ## OTAFIX 2.4.21
 
+[2.4.22 build notes](docs/release-2.4.22.md) cover bootloader UF2 updates when there is no separate 40 KiB slot.
+
 [Download 2.4.21](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.21) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
 Choose the exact board and back up your application and settings first.
 See the [release notes](docs/release-2.4.21.md) for application size limits,
@@ -505,7 +507,7 @@ candidates are not release artifacts.
 
   The running application authenticates the package signature and writes `APRV`; the bootloader rechecks the source, target/identity/geometry, vector table, complete payload SHA-256, board-bound embedded manifest/CRC, and exactly one valid incoming `MOTABLDR` continuity marker before modifying the slot. It consumes the trigger and clears approval first, verifies every compacted page, the complete raw SHA-256, and the embedded metadata again, then asks the Nordic MBR to replace the bootloader. A reset before MBR can damage only the staged package: the application and installed bootloader remain byte-identical, and the consumed trigger prevents retry. Retained results are: `C1` gate entered, `C2` source/container/approval missing, `C3` package policy, identity, or live-app boundary rejected, `C4` vectors/payload integrity rejected, `C5` embedded manifest/CRC or continuity capability rejected, `C6` approval clear failed, `C7` in-place compaction/readback failed, `C8` MBR handoff has begun, and `C9` MBR unexpectedly returned.
 
-  The current nRF52840 bootloader receives a bootloader UF2 in `0xCA000..0xD4000` (end exclusive), below Companion contact and channel storage. On mOTA boards it verifies the running application's extent using its firmware trailer, or a sealed DFU record for a stock application without that trailer. The stock-app path requires the staging area to be blank or contain an exact copy of the installed bootloader. With a damaged application, the entire staging area must already be blank.
+  For a bootloader UF2, nRF52840 first looks for a separate 40 KiB slot. It checks the default range at `0xCA000..0xD4000` (end exclusive) and can use ten contiguous blank pages above it. See [what happens when no slot fits](#keeping-meshcore-during-a-bootloader-update) before copying a file.
 
   If 2.4.13 refuses a bootloader UF2 while running a stock application without a firmware trailer, save the radio's settings, install the exact board's bootloader-only ZIP over USB serial DFU, then reinstall the application and check its settings. Use the same route when there is too little staging space. Earlier bootloaders can use `0xE0000` for manual UF2 staging and overwrite internal ExtraFS there.
 
@@ -722,7 +724,18 @@ until restart. An interruption can leave a partial image in those pages.
 afterward if the board stays in DFU. A Legacy ZIP containing the same
 SoftDevice can reuse it after byte comparison. A mismatch during a staged
 update stops the transfer. Use the matching package for the installed stack.
-Bootloader UF2 and signed LoRa updates keep their existing installation policies.
+
+**Bootloader UF2 on standard single-bank nRF52840 builds starting with 2.4.22.**
+When no separate slot fits, the bootloader marks the app invalid before
+erasing the ten pages at `0xCA000..0xD4000` (end exclusive). This leaves
+ExtraFS and the primary filesystem outside the erase range. The app needs
+reinstalling even if the copy stops or the file fails final validation.
+The board and image checks still run before replacing the bootloader.
+Signed-only, dual-bank and LoRa update policies are unchanged.
+
+**Already running 2.4.21?** It still refuses a bootloader UF2 without a
+separate slot. Use the matching Nordic DFU ZIP over USB serial or Bluetooth
+and have the application ready to reinstall.
 
 ## Switching between USB and BLE
 
@@ -840,11 +853,14 @@ On supported boards, the running firmware allocates external storage and records
 
 - Three consecutive watchdog or CPU lockup resets following an application
   handoff enter USB recovery with Bluetooth fallback. A pending trial rollback
-  takes priority. Compatible MeshCore apps mark startup healthy after ten
-  seconds of normal operation and any required trial confirmation. Their next
-  watchdog reset starts a fresh count. Older apps can still boot. An app that
-  clears the retained word, a pin reset, a normal restart or power loss resets
-  the count.
+  takes priority. Bluetooth defaults to Legacy when the app still passes
+  validation. Without a valid app, recovery offers both services.
+  Compatible MeshCore apps mark startup healthy after ten seconds in the
+  main loop and any required trial confirmation. A later watchdog reset
+  starts a fresh count. The bootloader does not measure elapsed time
+  between resets. Apps that leave the startup marker armed can accumulate
+  failures even days apart. Clearing the marker, pressing RESET, restarting
+  normally or losing power clears the count.
 - After a power cut during a journaled slot copy, leave the original storage
   in place. The loader rechecks the source, skips matching pages, rewrites
   incomplete pages and checks the full result. An interrupted trial install
@@ -1149,7 +1165,7 @@ The available paths have different preservation guarantees:
 | Path | Release artifact | Application and node data |
 | --- | --- | --- |
 | Signed LoRa bootloader update | `OTAFIX-2.4.21-bootloader-mota.zip`, containing `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.21.mota` | Preserved by design |
-| Dedicated USB bootloader-family UF2 (not an application UF2) | `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.21_mbr.uf2` | Preserved when the guarded staging check accepts the running application |
+| Dedicated USB bootloader-family UF2 (not an application UF2) | `update-wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.21_mbr.uf2` | Preserved if a separate slot fits. See [overwrite behavior by installed version](#keeping-meshcore-during-a-bootloader-update). |
 | Serial or BLE Legacy DFU | `wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.21_s140_6.1.1.zip` | Application must be reinstalled; application-owned data is not guaranteed |
 | SWD sector programming | `wiscore_rak4631_auto_bootloader-v0.11.0-OTAFIX2.4.21_s140_6.1.1.hex` | Normally preserved without a chip recover; a recover erases everything |
 
@@ -1211,11 +1227,9 @@ Use this for a local USB upgrade when the RAK4631 exposes its UF2 volume.
    the UF2 to it and wait for the device to reboot.
 4. Confirm `get bootloader.ver` reports OTAFIX 2.4.21.
 
-This is a bootloader-family UF2 and uses the guarded bootloader staging path;
-it is not the application-UF2 partial-page path that regressed in OTAFIX 2.4.3.
-If the live application's verified end overlaps the fixed manual staging area,
-the bootloader refuses the UF2 before erasing that area. Use the signed `.mota`
-path or one of the recovery paths below instead of trying to force it.
+The installed version controls [whether this bootloader UF2 can overwrite
+the application](#keeping-meshcore-during-a-bootloader-update). Back up your
+settings and keep a matching application image available.
 
 #### Option 3: Legacy serial DFU with `meshfirmware` or `adafruit-nrfutil`
 

@@ -22,6 +22,8 @@ _Static_assert(CFG_TUD_MSC == 1, "Expected a UF2 volume");
 
 static uint8_t flash_image[1024u * 1024u];
 static unsigned erases, programs, invalidations, bootloader_writes, bootloader_validations;
+static unsigned erases_at_invalidation;
+static bool reject_bootloader;
 static bool live_app_fits = true;
 static unsigned endf_checks;
 static bool app_valid = true;
@@ -99,7 +101,10 @@ void flash_nrf5x_erase(uint32_t dst, uint32_t len) {
 }
 void flash_nrf5x_discard(void) {}
 bool dfu_serial_write_active(void) { return serial_active; }
-void flash_nrf5x_invalidate_app_settings(void) { invalidations++; }
+void flash_nrf5x_invalidate_app_settings(void) {
+  erases_at_invalidation = erases;
+  invalidations++;
+}
 bool flash_nrf5x_write_erased(uint32_t dst, const void *src, uint32_t len) {
   assert(dst >= DFU_BANK_0_REGION_START && dst + len <= USER_FLASH_END);
   memcpy(flash_image + dst, src, len);
@@ -136,7 +141,7 @@ uint32_t dfu_image_policy_validate(const uint8_t *image, uint32_t size,
          packet->bl_image_size == size && packet->sd_image_size == 0 &&
          packet->app_image_size == 0);
   bootloader_validations++;
-  return NRF_SUCCESS;
+  return reject_bootloader ? 1u : NRF_SUCCESS;
 }
 
 static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -461,14 +466,12 @@ static void test_bootloader_writes(void) {
   assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&uicr, &state) == -1);
   assert(state.aborted);
 
-  // The completed bootloader update reboots before this independent image.
+  // Checking for a separate slot must never authorize an overlapping app.
   bootloader_staging_reset();
-  state = (WriteState){0};
   live_app_fits = false;
   app_settings.bank_0_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START + 4u;
   unsigned const previous_erases = erases;
-  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
-  assert(state.aborted && erases == previous_erases);
+  assert(!bootloader_staging_begin(true) && erases == previous_erases);
 #if defined(MOTA_QSPI_BOOTLOADER_UPDATE)
   // A stock app lacks EndF. Its sealed size alone cannot authorize unknown scratch.
   // A fresh boot forgets ownership of the previous transfer's staging pages.
@@ -487,14 +490,10 @@ static void test_bootloader_writes(void) {
   assert(endf_checks == checks + 1 && erases == previous_erases);
   bootloader_staging_reset();
   live_app_fits = false;
-  state = (WriteState){0};
-  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
-  assert(state.aborted && erases == previous_erases);
+  assert(!bootloader_staging_begin(true) && erases == previous_erases);
   memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
   app_settings.format_version = 0xffff;
-  state = (WriteState){0};
-  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
-  assert(state.aborted && erases == previous_erases);
+  assert(!bootloader_staging_begin(true) && erases == previous_erases);
   app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
   state = (WriteState){0};
   send_bootloader_block(&first, &state);
@@ -504,10 +503,7 @@ static void test_bootloader_writes(void) {
   state = (WriteState){0};
   send_bootloader_block(&first, &state);
   bootloader_staging_reset();
-  state = (WriteState){0};
-  unsigned const before_retry = erases;
-  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
-  assert(state.aborted && erases == before_retry);
+  assert(!bootloader_staging_available());
   // A subsequent bootloader update can reuse a byte-identical prior staging copy.
   app_valid = true;
   memcpy(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, flash_image + BOOTLOADER_ADDR_START,
@@ -518,10 +514,7 @@ static void test_bootloader_writes(void) {
   live_app_fits = true;
   bootloader_staging_reset();
   app_valid = false;
-  unsigned const before_damaged = erases;
-  state = (WriteState){0};
-  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
-  assert(state.aborted && erases == before_damaged);
+  assert(!bootloader_staging_available());
   memset(flash_image + BOOTLOADER_ADDR_NEW_RECEIVED, 0xff, DFU_BL_IMAGE_MAX_SIZE);
   state = (WriteState){0};
   send_bootloader_block(&first, &state);
@@ -546,9 +539,11 @@ static void test_alternate_bootloader_staging(void) {
   memset(flash_image + ALTERNATE_BOOTLOADER_STAGE, 0xff, DFU_BL_IMAGE_MAX_SIZE);
   flash_image[ALTERNATE_BOOTLOADER_STAGE] = 0x4du;
   assert(!bootloader_staging_available());
-  unsigned const before = erases;
-  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == 0);
-  assert(state.aborted && erases == before);
+  unsigned const before = invalidations;
+  send_bootloader_block(&first, &state);
+  assert(invalidations == before + 1 && bootloader_staging_address() == BOOTLOADER_ADDR_NEW_RECEIVED);
+  assert(flash_image[ALTERNATE_BOOTLOADER_STAGE] == 0x4du);
+  bootloader_staging_reset();
 
   // With the complete alternate slot blank, a large valid app can keep
   // running while UF2 uses the same 40 KiB MBR source as MeshCore mOTA.
@@ -558,6 +553,7 @@ static void test_alternate_bootloader_staging(void) {
   send_bootloader_block(&first, &state);
   assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
   assert(state.numWritten == 1u && flash_image[BOOTLOADER_ADDR_NEW_RECEIVED] == primary_byte);
+  assert(invalidations == before + 1);
 
   // An erased page may invalidate the recorded full-bank app CRC. The
   // selected slot still belongs to this boot, but not to a later boot.
@@ -586,6 +582,72 @@ static void test_alternate_bootloader_staging(void) {
   live_app_fits = true;
 }
 #endif
+
+static void test_bootloader_overwrite(void) {
+  const uint32_t count = DFU_BL_IMAGE_MAX_SIZE / UF2_TRANSFER_BLOCK_SIZE;
+  const uint32_t lba = BPB_TOTAL_SECTORS - 1u;
+  UF2_Block first = bootloader_block(0, count);
+  WriteState state = {0};
+  bootloader_staging_reset();
+  live_app_fits = false;
+  app_valid = true;
+  app_settings.bank_0 = BANK_VALID_APP;
+  app_settings.bank_0_size = USER_FLASH_END - DFU_BANK_0_REGION_START;
+  memset(flash_image, 0x5a, sizeof(flash_image));
+  erases = invalidations = bootloader_validations = 0;
+  assert(!bootloader_staging_available());
+
+  // A probe, low supply, or another active writer cannot trigger the fallback.
+  low_power = true;
+  assert(write_block(lba, (uint8_t *)&first, &state) == -1 && state.aborted);
+  low_power = false;
+  state = (WriteState){0};
+  serial_active = true;
+  assert(write_block(lba, (uint8_t *)&first, &state) == UF2_WRITE_CONFLICT);
+  serial_active = false;
+  assert(!erases && !invalidations);
+
+  assert(write_block(lba, (uint8_t *)&first, &state) == 0);
+#if defined(SIGNED_FW) || defined(DUALBANK_FW)
+  assert(state.aborted && !erases && !invalidations);
+#else
+  const uint32_t start = BOOTLOADER_ADDR_NEW_RECEIVED;
+  // Interrupt after one page. The old app must already be marked invalid.
+  assert(!state.aborted && erases == 1 && invalidations == 1 && erases_at_invalidation == 0);
+  assert(!bootloader_validations && !state.numWritten);
+  app_valid = false;
+  bootloader_staging_reset();
+  assert(!bootloader_staging_available());
+  state = (WriteState){0};
+  for (uint32_t i = 0; i < count; ++i) {
+    UF2_Block block = bootloader_block(i, count);
+    send_bootloader_block(&block, &state);
+    if (!i) send_bootloader_block(&block, &state);
+    assert(memcmp(flash_image + start + i * block.payloadSize, block.data, block.payloadSize) == 0);
+  }
+  assert(bootloader_staging_address() == start && state.numWritten == count);
+  assert(bootloader_validations == 1 && invalidations == 2 && erases_at_invalidation == 1);
+  assert(erases == 1 + DFU_BL_IMAGE_MAX_SIZE / CODE_PAGE_SIZE);
+  for (uint32_t i = 0; i < sizeof(flash_image); ++i) {
+    if (i < start || i >= start + DFU_BL_IMAGE_MAX_SIZE) assert(flash_image[i] == 0x5a);
+  }
+
+  // Even after an overwrite, only the normal image policy can allow installation.
+  bootloader_staging_reset();
+  state = (WriteState){0};
+  reject_bootloader = true;
+  for (uint32_t i = 0; i < count; ++i) {
+    UF2_Block block = bootloader_block(i, count);
+    if (i + 1 < count) send_bootloader_block(&block, &state);
+    else assert(write_block(lba, (uint8_t *)&block, &state) == 512 && state.aborted);
+  }
+  assert(bootloader_validations == 2);
+  reject_bootloader = false;
+  app_valid = true;
+#endif
+  live_app_fits = true;
+  bootloader_staging_reset();
+}
 
 static void test_blank_page_scan(void) {
   const uint32_t first = MOTA_NRF52_EXTRAFS_START + CODE_PAGE_SIZE;
@@ -643,6 +705,7 @@ int main(void) {
   test_alternate_bootloader_staging();
 #endif
   test_blank_page_scan();
+  test_bootloader_overwrite();
   puts("UF2 CURRENT readback, read-only FAT extent and firmware writes PASS");
   return 0;
 }

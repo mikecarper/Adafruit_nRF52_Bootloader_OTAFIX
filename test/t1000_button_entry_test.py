@@ -386,6 +386,14 @@ int main(int argc, char **argv) {
             self.assertEqual(self.run_entry(board=board, faults=3)["usb_calls"], 1)
         self.assertEqual(self.run_entry(board="rak_recovery", faults=3, rollback=True)["dfu_calls"], 0)
 
+    def test_crash_loop_keeps_legacy_while_missing_app_offers_both(self):
+        for board in ("heltec_t096", "heltec_t114", "wiscore_rak3401_auto", "gat562"):
+            with self.subTest(board=board):
+                crash = self.run_entry(board=board, faults=3, host=False)
+                self.assertEqual((crash["ble_calls"], crash["legacy_only"]), (1, 1))
+                missing = self.run_entry(board=board, valid_app=False, host=False)
+                self.assertEqual((missing["ble_calls"], missing["legacy_only"]), (1, 0))
+
     def test_electrical_contract_and_idle_boot(self):
         state = self.run_entry()
         self.assertEqual((state["button"], state["pull"]), (6, 1))
