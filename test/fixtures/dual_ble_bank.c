@@ -247,6 +247,16 @@ static void check_loader(bool ble, bool available, unsigned prefix, bool corrupt
     stage_allows_endf = true;
     assert(!dfu_start_pkt_handle(&start));
     assert(!stage_allows_endf);
+#ifdef SIGNED_FW
+    /* Both Legacy transports must reject a replacement loader without the owner's signature. */
+    const uint8_t crc[] = {@CRC_BL_INIT_0@}, crc_combined[] = {@CRC_BL_INIT_252@};
+    const uint8_t wrong[] = {@WRONG_BL_INIT_0@}, wrong_combined[] = {@WRONG_BL_INIT_252@};
+    assert(!dfu_init_bytes_handle(prefix ? crc_combined : crc, sizeof(crc)));
+    assert(dfu_init_pkt_complete() == NRF_ERROR_INVALID_LENGTH);
+    assert(!dfu_init_bytes_handle(prefix ? wrong_combined : wrong, sizeof(wrong)));
+    assert(dfu_init_pkt_complete() == NRF_ERROR_INVALID_DATA);
+    assert(!erases && !invalidations && !dfu_staged_bootloader_ready());
+#endif
     assert(!dfu_init_bytes_handle(prefix ? combined : plain, sizeof(plain)) && !dfu_init_pkt_complete());
     unsigned total = prefix + sizeof(staged);
     for (unsigned pos = 0; pos < total;) {
