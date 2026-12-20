@@ -858,9 +858,9 @@ static void check_dfu_mode(uint8_t requested_entry) {
     }
 
     if (_ota_dfu) {
-#if defined(DUAL_BLE_DFU) && !defined(SIGNED_FW)
-      // Manual entry on standard builds selects Legacy for Nordic's app.
-      // Signed-only builds and recovery keep Secure DFU available.
+#ifdef DUAL_BLE_DFU
+      // Manual Bluetooth entry defaults to Legacy for Nordic's phone app.
+      // Keep both services available during recovery without a working CLI.
       if (valid_app && !explicit_ble) dfu_legacy_only = true;
 #endif
       ble_watchdog_arm(valid_app);

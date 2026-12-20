@@ -5,8 +5,9 @@
 See the [2.4.16 candidate notes](release-2.4.16.md) for Bluetooth
 bootloader upgrade prerequisites and recovery after a lost connection.
 
-Manual Bluetooth entry on standard 2.4.21 builds with a valid application
-selects Legacy DFU. Explicit Secure entry and automatic recovery advertise
+Manual Bluetooth entry on 2.4.21 builds with a valid application selects
+Legacy DFU. Signed-only builds require the owner's signature in both modes.
+Explicit Secure entry and automatic recovery advertise
 both Nordic Secure DFU (`FE59`) and Legacy DFU
 (`00001530-1212-efde-1523-785feabcd123`). Enter Bluetooth DFU once and
 connect with an updater for the package you have. The first protocol command

@@ -101,7 +101,7 @@ when both services are present. For dual-service mode on standard OTAFIX
 or [convert an unsigned Legacy application ZIP](https://mikecarper.github.io/meshfirmware/convert.html)
 for your exact board. USB serial and Legacy Bluetooth clients use the original ZIP.
 
-With standard OTAFIX 2.4.21 and a valid application, manual Bluetooth
+With OTAFIX 2.4.21 and a valid application, manual Bluetooth
 entry defaults to **Legacy only**. The behavior of `start ota` depends
 on the installed MeshCore build. Use the Legacy
 ZIP in the Nordic app. On GAT562 carriers with a joystick, hold it down
@@ -111,11 +111,12 @@ Use `start ota secure` for a Nordic Secure DFU ZIP or the web flasher.
 It enables both services for one session. The existing application handoff
 (`0xA8`) and automatic recovery without a valid application keep both services
 so a radio with no CLI can still accept Secure DFU. `start ota legacy`
-explicitly requests Legacy alone (`0x72`). Manual entry on signed-only builds
-keeps Secure DFU available. Signature requirements stay the same.
+explicitly requests Legacy alone (`0x72`). On signed-only builds, sign the
+Legacy ZIP with your own key or password. Both Bluetooth modes and Nordic
+USB serial DFU require the owner's signature on those builds.
 
-If Nordic reports `INVALID OBJECT` at the
-start of a MeshCore or Meshtastic Legacy application update, wait for the
+On standard builds, if Nordic reports `INVALID OBJECT` at the start of
+a MeshCore or Meshtastic Legacy application update, wait for the
 radio to reappear, select it again and **retry the same ZIP once**. When
 the bootloader recognizes a matching Legacy header before erasing flash,
 it restarts in Legacy-only Bluetooth DFU on disconnect.

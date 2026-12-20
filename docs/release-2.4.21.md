@@ -4,7 +4,7 @@
 
 ## Bluetooth updates in the Nordic app
 
-On standard nRF52840 boards with a working application, manual Bluetooth
+On nRF52840 boards with a working application, manual Bluetooth
 DFU now opens Legacy mode. Select the original **Legacy application ZIP**
 for your exact board. This works with MeshCore and Meshtastic.
 
@@ -19,16 +19,17 @@ RESET and release the joystick for Legacy mode. On older MeshCore builds,
 `start ota` can still open both services. Check the command support in
 your installed application.
 
-If the Nordic app reports **INVALID OBJECT** at the start of a Legacy
+On standard builds, if Nordic reports **INVALID OBJECT** at the start of a Legacy
 application update, wait for the radio to reappear, select it again and
 **retry the same ZIP once**. The bootloader recognizes the 14-byte Legacy
 header with a matching SoftDevice ID before any erase. On disconnect it
 restarts with just Legacy DFU for one session. Partial Secure transfers
 remain resumable. If the problem persists, check the board and ZIP format.
 
-The optional signed-only edition still requires the owner's signature.
-Manual Bluetooth entry on signed-only builds keeps Secure DFU available.
-The standard release accepts unsigned application updates.
+The standard release accepts unsigned application updates. On signed-only
+builds, manual entry also selects Legacy. Use a Legacy ZIP signed with the
+owner's key or password. Both Bluetooth modes and Nordic USB serial DFU
+enforce that signature for application and bootloader updates.
 
 ## Choosing a download
 

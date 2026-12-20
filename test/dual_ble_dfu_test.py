@@ -1,4 +1,5 @@
 """Exercise the BLE protocol boundaries in the same dual-service test build."""
+import binascii
 import hashlib
 import os
 from pathlib import Path
@@ -12,13 +13,14 @@ from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
 from ble_recovery_test import CORE, ROOT, function
 from secure_dfu_ble_test import signed_receiver_flags
+from otafix_bootloader import derive_dfu_key
 
 
 class DualBleDfuTests(unittest.TestCase):
     def test_both_services_advertise_register_and_route_their_protocol(self):
         self.check_gatt([])
 
-    def test_signed_only_advertises_secure_unless_legacy_requested(self):
+    def test_signed_only_routes_legacy_and_explicit_dual_service_sessions(self):
         self.check_gatt(signed_receiver_flags(ec.generate_private_key(ec.SECP256R1())))
 
     def check_gatt(self, flags):
@@ -61,8 +63,11 @@ class DualBleDfuTests(unittest.TestCase):
         bank = bank.replace('(const uint8_t *)mp_storage_handle_active->block_id', 'received_image()')
         bank = bank.replace('(uint8_t *)mp_storage_handle_active->block_id', 'received_image()')
         fixture = (ROOT / 'test/fixtures/dual_ble_bank.c').read_text()
-        key = ec.generate_private_key(ec.SECP256R1())
-        public = key.public_key().public_numbers()
+        # Recreate the signing key as a field user would after provisioning.
+        password = os.urandom(16).hex()
+        public = derive_dfu_key(password).public_key().public_numbers()
+        key = derive_dfu_key(password)
+        other_key = derive_dfu_key(password + '-different')
         key_flags = [f'-DSIGNED_FW_Q{axis}=' + ','.join(map(str, n.to_bytes(32, 'big')))
                      for axis, n in [('X', public.x), ('Y', public.y)]]
         digest = hashlib.sha256(struct.pack('<II', 0x20004000, 0x26005)).digest()
@@ -84,6 +89,11 @@ class DualBleDfuTests(unittest.TestCase):
             r, s = decode_dss_signature(key.sign(meta, ec.ECDSA(hashes.SHA256())))
             init = meta + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
             fixture = fixture.replace(f'@BL_INIT_{prefix}@', ','.join(map(str, init)))
+            r, s = decode_dss_signature(other_key.sign(meta, ec.ECDSA(hashes.SHA256())))
+            plain = meta[:12] + struct.pack('<H', binascii.crc_hqx(image, 0xffff))
+            fixture = fixture.replace(f'@CRC_BL_INIT_{prefix}@', ','.join(map(str, plain)))
+            wrong = meta + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+            fixture = fixture.replace(f'@WRONG_BL_INIT_{prefix}@', ','.join(map(str, wrong)))
         tinycrypt = ROOT/'lib/tinycrypt/lib'
         sdk = ROOT / 'lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_API/include'
         includes = [CORE, ROOT/'src', ROOT/'lib/sdk/components/libraries/util',

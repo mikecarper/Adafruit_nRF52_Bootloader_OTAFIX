@@ -526,14 +526,14 @@ int main(int argc, char **argv) {
                                       state["dfu_calls"]), (0, 0, 0))
                     self.assertLessEqual(state["elapsed_ms"], 3000)
 
-    def test_signed_only_keeps_secure_available_by_default(self):
+    def test_signed_only_defaults_to_legacy_and_preserves_secure_entry(self):
         for board in ("signed_t096", "signed_t114", "signed_gat562"):
-            for options in (dict(held_ms=10000, pin_reset=True), dict(double_reset=True),
-                            dict(magic=0xa8), dict(valid_app=False)):
+            for options, legacy_only in ((dict(held_ms=10000, pin_reset=True), 1), (dict(double_reset=True), 1),
+                                         (dict(magic=0x72), 1), (dict(magic=0xa8), 0),
+                                         (dict(magic=0xab), 0), (dict(valid_app=False), 0)):
                 with self.subTest(board=board, options=options):
                     state = self.run_entry(board=board, host=False, **options)
-                    self.assertEqual((state["ble_calls"], state["legacy_only"]), (1, 0))
-            self.assertEqual(self.run_entry(board=board, magic=0x72)["legacy_only"], 1)
+                    self.assertEqual((state["ble_calls"], state["legacy_only"]), (1, legacy_only))
         stick = self.run_entry(board="signed_gat562", second_held=True, pin_reset=True)
         self.assertEqual((stick["ble_calls"], stick["legacy_only"]), (1, 1))
 
