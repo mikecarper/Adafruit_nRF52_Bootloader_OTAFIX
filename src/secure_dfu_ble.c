@@ -33,7 +33,7 @@ static bool              link_used;
 // Sticky across reconnects and replacement commands, even after a checksum
 // failure clears session.committed. Erase may already have been requested.
 static bool              flash_started;
-static bool              retry_legacy;
+static uint8_t           mode_on_disconnect;
 static uint16_t          tx_pending;
 static uint8_t           boot_request; // target + 1 until the last notification drains
 static uint32_t          last_notification_attempt;
@@ -44,10 +44,20 @@ static enum { DFU_UNCLAIMED, DFU_LEGACY, DFU_SECURE } owner;
 
 bool secure_dfu_ble_claim_legacy(void) {
   // An unclaimed read-only status response still belongs to FE59.
-  if (boot_request || owner == DFU_SECURE || (owner == DFU_UNCLAIMED && queue_count)) return false;
+  if (mode_on_disconnect || boot_request || owner == DFU_SECURE || (owner == DFU_UNCLAIMED && queue_count)) return false;
   owner = DFU_LEGACY;
   dfu_current.transport = DFU_DIAG_LEGACY;
   notifications_enabled = true; // Legacy CCCD checked before claiming.
+  return true;
+}
+
+// Both advertising modes expose the Legacy control point. Switch only after
+// the client has had a chance to receive its response and disconnect.
+bool secure_dfu_ble_request_mode(const ble_gatts_evt_write_t *write) {
+  if (write->op != BLE_GATTS_OP_WRITE_REQ || write->offset || write->len != 2) return false;
+  uint8_t mode = write->data[1];
+  if (mode != DFU_MAGIC_OTA_LEGACY && mode != DFU_MAGIC_OTA_RESUME) return false;
+  mode_on_disconnect = mode;
   return true;
 }
 
@@ -281,7 +291,7 @@ static uint32_t characteristic(ble_dfu_t *service, uint16_t uuid, bool control) 
 uint32_t secure_dfu_ble_init(ble_dfu_t *service) {
   secure_dfu_init(&session);
   flash_started = false;
-  retry_legacy = false;
+  mode_on_disconnect = 0;
   final_receipt_pending = false;
   connection_blocked = true;
   owner = DFU_UNCLAIMED;
@@ -320,17 +330,16 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
       service->conn_handle = BLE_CONN_HANDLE_INVALID;
       connection_blocked   = true;
       clear_receipts();
-      // Let the phone receive INVALID_OBJECT first. Rebuild the GATT table
-      // without FE59 for its next attempt, preserving watchdog ownership.
-      if (retry_legacy) {
+      // Rebuild the GATT table for an explicit request or a Legacy ZIP retry.
+      if (mode_on_disconnect) {
         uint32_t magic;
         APP_ERROR_CHECK(sd_power_gpregret_get(0, &magic));
         if (!magic || dfu_ble_recovery_magic(magic)) {
           APP_ERROR_CHECK(sd_power_gpregret_clr(0, magic & ~DFU_MAGIC_OTA_WDT));
-          APP_ERROR_CHECK(sd_power_gpregret_set(0, DFU_MAGIC_OTA_LEGACY));
+          APP_ERROR_CHECK(sd_power_gpregret_set(0, mode_on_disconnect));
           otafix_system_reset();
         }
-        retry_legacy = false;
+        mode_on_disconnect = 0;
       }
       // Session metadata, CRCs, and the partial object remain in RAM.
       break;
@@ -452,10 +461,10 @@ __attribute__((noinline)) void secure_dfu_ble_event(ble_dfu_t *service, ble_evt_
         // A replacement COMMAND supersedes a pending retry. Only a complete
         // rejection before any erase can release Secure ownership on disconnect.
         if (control && session.command_size) {
-          retry_legacy = false;
+          mode_on_disconnect = 0;
           if (out[2] == 5 && session.selected == 1 && !flash_started &&
               session.command_offset == session.command_size) {
-            retry_legacy = legacy_app_init();
+            if (legacy_app_init()) mode_on_disconnect = DFU_MAGIC_OTA_LEGACY;
             session.command_size = session.command_offset = session.command_crc = 0;
           }
         }

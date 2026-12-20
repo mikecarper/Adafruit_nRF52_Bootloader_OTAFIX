@@ -742,6 +742,8 @@ CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap -fno-c
 ifeq ($(BOARD):$(DFU_VERIFY_SIGNATURES),lilygo_techo_lite:1)
 # Group data to reduce address loads in the optional-key e-paper build.
 CFLAGS += -DDFU_COMPACT_UI=1 -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps -fno-data-sections
+else ifeq ($(BOARD),lilygo_techo_lite)
+CFLAGS += -fno-builtin-memcmp
 endif
 endif
 endif

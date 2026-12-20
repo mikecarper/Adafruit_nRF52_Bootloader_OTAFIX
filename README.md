@@ -115,6 +115,14 @@ explicitly requests Legacy alone (`0x72`). On signed-only builds, sign the
 Legacy ZIP with your own key or password. Both Bluetooth modes and Nordic
 USB serial DFU require the owner's signature on those builds.
 
+**Already in Bluetooth DFU?** On OTAFIX 2.4.21 or later, disconnect
+other apps and open **Switch Bluetooth DFU mode** in the web flasher.
+Choose **Request Secure DFU** for the flasher or a Nordic Secure ZIP, or
+**Request Legacy DFU** for an original Legacy ZIP in the Nordic app.
+Select the radio, wait for it to reappear, then select it in your updater.
+The choice lasts one session and leaves signature requirements unchanged.
+Earlier versions require the entry methods above.
+
 On standard builds, if Nordic reports `INVALID OBJECT` at the start of
 a MeshCore or Meshtastic Legacy application update, wait for the
 radio to reappear, select it again and **retry the same ZIP once**. When

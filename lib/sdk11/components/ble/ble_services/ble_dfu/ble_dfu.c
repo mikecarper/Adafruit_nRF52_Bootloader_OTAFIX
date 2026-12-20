@@ -39,6 +39,7 @@ enum
     OP_CODE_SYS_RESET          = 6,                                             /**< Value of the Op code field for 'Reset System' command.*/
     OP_CODE_IMAGE_SIZE_REQ     = 7,                                             /**< Value of the Op code field for 'Report received image size' command.*/
     OP_CODE_PKT_RCPT_NOTIF_REQ = 8,                                             /**< Value of the Op code field for 'Request packet receipt notification.*/
+    OP_CODE_OTAFIX_MODE        = 0xd7,                                          /**< Select the next Bluetooth DFU service set. */
     OP_CODE_RESPONSE           = 16,                                            /**< Value of the Op code field for 'Response.*/
     OP_CODE_PKT_RCPT_NOTIF     = 17                                             /**< Value of the Op code field for 'Packets Receipt Notification'.*/
 };
@@ -237,6 +238,8 @@ __attribute__((noinline)) static uint32_t on_ctrl_pt_write(ble_dfu_t * p_dfu, bl
         status = BLE_GATT_STATUS_ATTERR_INVALID_ATT_VAL_LENGTH;
     }
 #ifdef DUAL_BLE_DFU
+    // A mode request must be the first control command on an idle link.
+    const bool legacy_active = secure_dfu_ble_legacy_active();
     if (status == BLE_GATT_STATUS_SUCCESS && !secure_dfu_ble_claim_legacy())
     {
         status = BLE_GATT_STATUS_ATTERR_WRITE_NOT_PERMITTED;
@@ -253,6 +256,13 @@ __attribute__((noinline)) static uint32_t on_ctrl_pt_write(ble_dfu_t * p_dfu, bl
     ble_dfu_evt_t ble_dfu_evt;
 
     const uint8_t opcode = p_ble_write_evt->data[0];
+#ifdef DUAL_BLE_DFU
+    if (opcode == OP_CODE_OTAFIX_MODE) {
+        const bool accepted = !legacy_active && secure_dfu_ble_request_mode(p_ble_write_evt);
+        return ble_dfu_response_send(p_dfu, (ble_dfu_procedure_t)opcode,
+                                     accepted ? BLE_DFU_RESP_VAL_SUCCESS : BLE_DFU_RESP_VAL_OPER_FAILED);
+    }
+#endif
     if (opcode >= OP_CODE_START_DFU && opcode <= OP_CODE_SYS_RESET) {
         ble_dfu_evt.ble_dfu_evt_type = (ble_dfu_evt_type_t)(opcode - 1u);
         if (opcode <= OP_CODE_RECEIVE_INIT) {

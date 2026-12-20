@@ -447,6 +447,8 @@ if (BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$" AND OTAFIX_PACKED_CODE AND O
     # Group data to reduce address loads in the optional-key e-paper build.
     target_compile_definitions(bootloader PRIVATE DFU_COMPACT_UI=1)
     list(APPEND display_size_options -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps -fno-data-sections)
+  elseif (BOARD STREQUAL "lilygo_techo_lite")
+    list(APPEND display_size_options -fno-builtin-memcmp)
   endif ()
   target_compile_options(bootloader PRIVATE ${display_size_options})
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)

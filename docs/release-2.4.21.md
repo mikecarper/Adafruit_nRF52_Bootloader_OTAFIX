@@ -14,6 +14,14 @@ for your exact board. This works with MeshCore and Meshtastic.
 | Secure ZIP or web flasher update | Use `start ota secure` on MeshCore builds that support it. The original `0xA8` application request also enables both services. |
 | Application on a radio with no valid app | Bluetooth recovery offers both services. Use the ZIP for your updater and board. |
 
+Already in Bluetooth DFU? Disconnect other apps and open **Switch Bluetooth
+DFU mode** in the [web flasher](https://mikecarper.github.io/meshfirmware/).
+Choose **Request Secure DFU** to enable both services or **Request Legacy
+DFU** to offer Legacy alone. Select the radio and wait for it to reappear
+before reconnecting in your updater. The change lasts one session, sends
+no firmware and preserves signature requirements. Finish any active transfer
+first. Earlier bootloaders require the entry methods above.
+
 On GAT562 carriers with a joystick, hold the joystick down by itself, tap
 RESET and release the joystick for Legacy mode. On older MeshCore builds,
 `start ota` can still open both services. Check the command support in

@@ -15,6 +15,29 @@ selects the protocol for that connection. The bootloader preserves a resumable
 Secure transfer across a disconnect. A Legacy transfer that has accepted START
 sizes restarts from the beginning after a disconnect.
 
+### Switching an idle Bluetooth DFU session
+
+Builds with mode switching accept an OTAFIX request on the Legacy control
+point (`00001531-1212-efde-1523-785feabcd123`), which both modes expose.
+Subscribe to notifications, then use a write with response as the first
+command on a fresh connection. Send exactly two bytes.
+
+| Request | Services after disconnect and restart |
+| --- | --- |
+| `D7 AB` | Secure (`FE59`) and Legacy |
+| `D7 72` | Legacy only |
+
+Expect `10 D7 01` before disconnecting. An ATT write acknowledgement alone
+does not confirm the request. Older OTAFIX builds return `10 D7 03`.
+Malformed requests and busy links can return `10 D7 06` or an ATT error.
+Reconnect and discover the services again. Cached advertisements can
+still list the previous services. Test both directions on the same radio
+without sending a firmware object. Confirm that an existing Legacy session
+and a resumable Secure transfer refuse the change. Signed-only builds
+continue to require a valid signature in both modes.
+
+### Choosing a package
+
 Use a Secure DFU package for the Secure service or a Legacy DFU package for
 the Legacy service. The included `tools/otafix_legacy_ble_dfu.py` selects Legacy
 explicitly. Nordic's Android DFU library tries Secure first when it recognizes

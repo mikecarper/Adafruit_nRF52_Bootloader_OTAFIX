@@ -109,8 +109,40 @@ static void subscribe_both(void) {
     write_value(m_dfu.dfu_ctrl_pt_handles.cccd_handle, enable, 2, false);
     if (!dfu_legacy_only) write_value(m_secure_dfu.dfu_ctrl_pt_handles.cccd_handle, enable, 2, false);
 }
+extern void test_ble_disconnect_and_reset(void (*connection)(bool));
+extern void test_ble_set_magic(uint32_t);
+extern uint32_t test_ble_magic(void), test_ble_resets(void), test_ble_begins(void), test_ble_writes(void);
+
+static void check_switch(uint16_t lc, uint8_t target) {
+    const uint8_t request[] = {0xd7, target, 0}, invalid[] = {0xd7, 0xaa};
+    connection(true);
+    write_value(lc, request, 2, true);
+    assert(auth_status == BLE_GATT_STATUS_ATTERR_CPS_CCCD_CONFIG_ERROR);
+    for (unsigned n = 1; n <= 3; n++) {
+        subscribe_both();
+        write_value(lc, n == 2 ? invalid : request, n, true);
+        secure_dfu_ble_poll(&m_dfu);
+        assert(reply_len == 3 && !memcmp(reply, "\x10\xd7\x06", 3));
+        connection(false);
+        assert(!test_ble_magic() && !test_ble_resets());
+        connection(true);
+    }
+    test_ble_set_magic(0xac); // A running application watchdog must survive the switch.
+    subscribe_both();
+    write_value(lc, request, 2, true);
+    assert(auth_status == BLE_GATT_STATUS_SUCCESS && !reply_len);
+    secure_dfu_ble_poll(&m_dfu);
+    assert(notification_handle == lc && reply_len == 3 && !memcmp(reply, "\x10\xd7\x01", 3));
+    write_value(lc, (const uint8_t[]){1, 4}, 2, true);
+    assert(auth_status == BLE_GATT_STATUS_ATTERR_WRITE_NOT_PERMITTED);
+    assert(test_ble_magic() == 0xac && !test_ble_resets());
+    test_ble_disconnect_and_reset(connection);
+    assert(test_ble_magic() == (target | 4));
+    assert(!test_ble_begins() && !test_ble_writes() && !legacy_packets && !legacy_control);
+}
+
 int main(int argc, char **argv) {
-    dfu_legacy_only = argc == 2 && !strcmp(argv[1], "legacy");
+    dfu_legacy_only = argc >= 2 && !strcmp(argv[1], "legacy");
     static const uint8_t legacy_uuid[16] = {0x23,0xd1,0xbc,0xea,0x5f,0x78,0x23,0x15,0xde,0xef,0x12,0x12,0x30,0x15,0,0};
     static const uint8_t secure_base[16] = {0x50,0xea,0xda,0x30,0x88,0x83,0xb8,0x9f,0x60,0x4f,0x15,0xf3,0,0,0xc9,0x8e};
     services_init();
@@ -138,6 +170,11 @@ int main(int argc, char **argv) {
     const uint8_t count[] = {7}, select[] = {6,1}, create[] = {1,1,8,0,0,0}, packet[] = {0x12};
     uint16_t lc = m_dfu.dfu_ctrl_pt_handles.value_handle, lp = m_dfu.dfu_pkt_handles.value_handle;
     uint16_t sc = m_secure_dfu.dfu_ctrl_pt_handles.value_handle, sp = m_secure_dfu.dfu_pkt_handles.value_handle;
+    const uint8_t mode[] = {0xd7, dfu_legacy_only ? 0xab : 0x72};
+    if (argc == 3) {
+        check_switch(lc, mode[1]);
+        return 0;
+    }
     connection(true); subscribe_both();
     write_value(lp, packet, 1, false);
     if (!dfu_legacy_only) write_value(sp, packet, 1, false);
@@ -151,6 +188,9 @@ int main(int argc, char **argv) {
     secure_dfu_ble_poll(&m_dfu);
     assert(auth_status == BLE_GATT_STATUS_SUCCESS && legacy_control == 1 && notification_handle == lc);
     assert(reply_len == 7 && reply[0] == 0x10 && reply[1] == 0x07 && reply[2] == 1);
+    write_value(lc, mode, sizeof(mode), true);
+    secure_dfu_ble_poll(&m_dfu);
+    assert(reply_len == 3 && !memcmp(reply, "\x10\xd7\x06", 3));
     if (!dfu_legacy_only) {
         write_value(sc, create, sizeof(create), false);
         assert(reply_len == 0 && !secure_dfu_ble_has_session());
@@ -166,6 +206,8 @@ int main(int argc, char **argv) {
     connection(false); connection(true); subscribe_both();
     write_value(lc, count, 1, true);
     assert(auth_status == BLE_GATT_STATUS_ATTERR_WRITE_NOT_PERMITTED && legacy_control == 1 && !reply_len);
+    write_value(lc, mode, sizeof(mode), true);
+    assert(auth_status == BLE_GATT_STATUS_ATTERR_WRITE_NOT_PERMITTED && !reply_len);
     write_value(lp, packet, 1, false);
     assert(legacy_packets == 1);
     write_value(sc, select, sizeof(select), false);

@@ -122,6 +122,15 @@ __attribute__((noreturn)) void otafix_system_reset(void) {
   ++reset_requests;
   longjmp(fault_return, 1);
 }
+#ifdef TEST_DUAL_GATT
+void test_ble_disconnect_and_reset(void (*connection)(bool)) {
+  if (!setjmp(fault_return)) {
+    connection(false);
+    assert(0 && "mode change did not reset");
+  }
+  assert(!fault_code && reset_requests == 1);
+}
+#endif
 uint32_t app_timer_cnt_get(void) {
   return clock_ticks++ & 0xFFFFFFu;
 }
