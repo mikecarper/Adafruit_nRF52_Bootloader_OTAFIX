@@ -1,6 +1,6 @@
 # Seven-board pin provenance follow-up
 
-Current release: [OTAFIX 2.4.17](release-2.4.17.md). [Download 2.4.17](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17). Historical versions and qualification evidence below are retained as recorded.
+[Current release and downloads](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest). Historical versions and qualification evidence below are retained as recorded.
 
 Update 2026-11-11: MeshTracker X1 is now a supported next-release internal
 profile, following upstream OTAFIX 2.5 and 2.6.0 support. The earlier pending

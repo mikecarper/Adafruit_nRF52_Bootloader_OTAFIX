@@ -1,6 +1,6 @@
 # Mesh Solar internal-staging qualification candidate
 
-Current release: [OTAFIX 2.4.17](release-2.4.17.md). [Download 2.4.17](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17).
+[Current release and downloads](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
 This is a source/build candidate, **not a physically qualified download**.
 `OTAFIX_BOARD_QUALIFICATION_PENDING` remains set, and both build systems require

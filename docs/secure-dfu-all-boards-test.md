@@ -1,11 +1,12 @@
 # Secure and Legacy BLE DFU on nRF52840
 
-Current release: [OTAFIX 2.4.17](release-2.4.17.md). [Download 2.4.17](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17).
+[Current release and downloads](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
 See the [2.4.16 candidate notes](release-2.4.16.md) for Bluetooth
 bootloader upgrade prerequisites and recovery after a lost connection.
 
-Standard single-bank nRF52840 builds from this source advertise
+Manual Bluetooth entry on standard 2.4.21 builds with a valid application
+selects Legacy DFU. Explicit Secure entry and automatic recovery advertise
 both Nordic Secure DFU (`FE59`) and Legacy DFU
 (`00001530-1212-efde-1523-785feabcd123`). Enter Bluetooth DFU once and
 connect with an updater for the package you have. The first protocol command
@@ -36,8 +37,8 @@ the entire signed package. Set `SIGNED_FW` on to require a signature for DFU ZIP
 
 Install the packed-build dependencies with
 `python -m pip install -r tools/requirements-packed.txt` and
-`cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr`. Tagged builds enable
-both Bluetooth services by default. For a Legacy-only build, set
+`cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr`. Standard builds include
+both Bluetooth services. For a Legacy-only build, set
 `DUAL_BLE_DFU=OFF` in CMake or `DUAL_BLE_DFU=0` in Make. The historical
 recovery and dual-bank profiles use Legacy BLE. The `SECURE_DFU_TEST`
 qualification flag and its RAK3401-only alias still require an explicit test version.
