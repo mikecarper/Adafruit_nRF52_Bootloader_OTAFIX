@@ -96,23 +96,28 @@ Avoid another erase. [RAK3401 recovery tests](docs/rak3401-legacy-handoff.md)
 explain why the bootloader can report an image error even after installation.
 
 Nordic's Android app can [choose Secure DFU first](https://github.com/NordicSemiconductor/Android-DFU-Library/blob/3d1c42b43fb6e1ebbb514843fd7ad044cf6a8c4d/lib/dfu/src/main/java/no/nordicsemi/android/dfu/DfuServiceProvider.java#L45-L55)
-when both services are present. For a first-try install on standard OTAFIX
+when both services are present. For dual-service mode on standard OTAFIX
 2.4.13 or later, choose **Nordic app ZIP (Secure DFU)** in the web flasher
 or [convert an unsigned Legacy application ZIP](https://mikecarper.github.io/meshfirmware/convert.html)
 for your exact board. USB serial and Legacy Bluetooth clients use the original ZIP.
 
-**Starting with the next standard bootloader build after 2.4.20**, if Nordic
-reports `INVALID OBJECT` at the start of a MeshCore or Meshtastic Legacy
-application update, wait for the radio to reappear, select it again and
-**retry the same ZIP once**. When the bootloader recognizes a matching
-Legacy header before erasing flash, it restarts in Legacy-only Bluetooth
-DFU on disconnect. A normal reboot restores both services.
+With updated MeshCore and the next standard bootloader after 2.4.20,
+`start ota` and manual BLE entry default to **Legacy only**. Use the Legacy
+ZIP in the Nordic app. On GAT562 carriers with a joystick, hold it down
+by itself, tap RESET and release it to request Legacy explicitly.
 
-To start directly in Legacy mode, use `start ota legacy` (GPREGRET `0x72`)
-in a MeshCore build that supports it.
-On GAT562 carriers with a joystick, hold the joystick down by itself, tap
-RESET and release the joystick. Open the Legacy application ZIP in the
-Nordic app. Signature requirements stay the same in either mode.
+Use `start ota secure` for a Nordic Secure DFU ZIP or the web flasher.
+It enables both services for one session. The existing application handoff
+(`0xA8`) and automatic recovery without a valid application keep both services
+so a radio with no CLI can still accept Secure DFU. `start ota legacy`
+explicitly requests Legacy alone (`0x72`). These choices do not change
+signature requirements.
+
+Starting with that bootloader, if Nordic reports `INVALID OBJECT` at the
+start of a MeshCore or Meshtastic Legacy application update, wait for the
+radio to reappear, select it again and **retry the same ZIP once**. When
+the bootloader recognizes a matching Legacy header before erasing flash,
+it restarts in Legacy-only Bluetooth DFU on disconnect.
 
 The USB lock controls access to both wired paths. With the default settings, DFU checks
 the image integrity and accepts either ZIP format without authenticating the
@@ -730,8 +735,8 @@ At **Hold to Select DFU Mode**, hold USER until you see **Release USER**.
 Release to open the selector. Tap once to switch between BLE and USB.
 Double-tap to exit to MeshCore, or hold and release to start the displayed mode.
 For USB, connect a data cable to a computer first.
-On supported Companion builds, the local CLI commands are `start ota` for
-BLE and `uf2reset` for USB.
+On updated Companion builds, use `start ota` for Legacy Bluetooth,
+`start ota secure` for Secure DFU and `uf2reset` for USB.
 
 ## BLE advertising names
 

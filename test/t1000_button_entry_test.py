@@ -523,7 +523,7 @@ int main(int argc, char **argv) {
                                       state["dfu_calls"]), (0, 0, 0))
                     self.assertLessEqual(state["elapsed_ms"], 3000)
 
-    def test_one_session_legacy_ble(self):
+    def test_legacy_default_and_secure_entry(self):
         for board in ("heltec_t096", "heltec_t114", "gat562", "t1000_e"):
             legacy = self.run_entry(board=board, magic=0x72)
             normal = self.run_entry(board=board, magic=0xa8)
@@ -538,9 +538,16 @@ int main(int argc, char **argv) {
         stick = self.run_entry(board="gat562", second_held=True, pin_reset=True)
         self.assertEqual((stick["legacy_only"], stick["ble_calls"]), (1, 1))
         both = self.run_entry(10000, board="gat562", second_held=True, pin_reset=True)
-        self.assertEqual((both["legacy_only"], both["ble_calls"]), (0, 1))
+        self.assertEqual((both["legacy_only"], both["ble_calls"]), (1, 1))
         user = self.run_entry(10000, board="gat562", pin_reset=True)
-        self.assertEqual((user["legacy_only"], user["ble_calls"]), (0, 1))
+        self.assertEqual((user["legacy_only"], user["ble_calls"]), (1, 1))
+        for board in ("heltec_t096", "heltec_t114", "t1000_e"):
+            manual = self.run_entry(10000, board=board, host=False, pin_reset=True)
+            self.assertEqual((manual["legacy_only"], manual["ble_calls"]), (1, 1), board)
+            rescue = self.run_entry(board=board, host=False, valid_app=False)
+            self.assertEqual((rescue["legacy_only"], rescue["ble_calls"]), (0, 1), board)
+            resume = self.run_entry(board=board, magic=0xab)
+            self.assertEqual((resume["legacy_only"], resume["ble_calls"]), (0, 1), board)
         for args in (dict(pin_reset=False), dict(pin_reset=True, magic=0xa8)):
             self.assertEqual(self.run_entry(board="gat562", second_held=True, **args)["legacy_only"], 0)
 

@@ -556,7 +556,8 @@ int main(void) {
 static void check_dfu_mode(uint8_t requested_entry) {
   uint32_t gpregret = NRF_POWER->GPREGRET;
   // Use the normal BLE watchdog and recovery markers after consuming this
-  // request. An ordinary reset returns to the dual-service configuration.
+  // one-session Legacy request. A8 remains the Secure-capable entry for
+  // existing applications and the explicit "start ota secure" command.
   if ((gpregret & ~DFU_MAGIC_OTA_WDT) == DFU_MAGIC_OTA_LEGACY
 #ifdef BUTTON_JOYSTICK_LEGACY_DFU
       || (!gpregret && (dfu_boot_context[0] & POWER_RESETREAS_RESETPIN_Msk) &&
@@ -857,6 +858,11 @@ static void check_dfu_mode(uint8_t requested_entry) {
     }
 
     if (_ota_dfu) {
+#ifdef DUAL_BLE_DFU
+      // Manual Bluetooth entry defaults to Legacy for Nordic's phone app.
+      // Keep both services available during recovery without a working CLI.
+      if (valid_app && !explicit_ble) dfu_legacy_only = true;
+#endif
       ble_watchdog_arm(valid_app);
 #ifdef DFU_HAS_DISPLAY
       if (board_display_init()) {
