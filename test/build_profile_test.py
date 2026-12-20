@@ -456,6 +456,8 @@ class BuildProfileTest(unittest.TestCase):
                 self.assertTrue(end)
                 self.assertIn("-fno-ipa-modref", exception)
                 self.assertIn("-fno-builtin-memcpy", exception)
+                self.assertIn("-fno-data-sections", exception)
+                self.assertNotIn("-fno-data-sections", shared)
                 self.assertIn("DFU_COMPACT_UI=1", exception)
                 self.assertNotIn("DFU_COMPACT_UI=1", shared)
                 contents = before + shared + after

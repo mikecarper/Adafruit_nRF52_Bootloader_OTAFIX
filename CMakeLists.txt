@@ -444,9 +444,9 @@ if (BOARD MATCHES "^(lilygo_techo_lite|muzi_base)$" AND OTAFIX_PACKED_CODE AND O
     -mslow-flash-data -fno-shrink-wrap -fno-caller-saves
     -fno-reorder-blocks -fno-if-conversion2 -flto-partition=1to1)
   if (BOARD STREQUAL "lilygo_techo_lite" AND DFU_VERIFY_SIGNATURES)
-    # Keep e-paper and CURRENT.UF2 with both the optional key and Secure self-update.
+    # Group data to reduce address loads in the optional-key e-paper build.
     target_compile_definitions(bootloader PRIVATE DFU_COMPACT_UI=1)
-    list(APPEND display_size_options -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps)
+    list(APPEND display_size_options -fno-ipa-modref -fno-builtin-memcmp -fno-tree-dse -fno-optimize-strlen -fno-builtin-memcpy -fno-cse-follow-jumps -fno-data-sections)
   endif ()
   target_compile_options(bootloader PRIVATE ${display_size_options})
   target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
