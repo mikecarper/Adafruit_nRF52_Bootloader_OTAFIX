@@ -262,6 +262,8 @@ int main(int argc, char **argv) {
 }
 '''
         profiles = {
+            "signed_t096": ("heltec_t096", ["-DDUAL_BLE_DFU=1", "-DSIGNED_FW=1"]),
+            "signed_t114": ("heltec_t114", ["-DDUAL_BLE_DFU=1", "-DSIGNED_FW=1"]),
             "gat562": ("gat562", ["-DDUAL_BLE_DFU=1"]),
             "heltec_t096": ("heltec_t096", ["-DDUAL_BLE_DFU=1"]),
             "heltec_t114": ("heltec_t114", ["-DDUAL_BLE_DFU=1"]),
@@ -522,6 +524,15 @@ int main(int argc, char **argv) {
                     self.assertEqual((state["usb_calls"], state["ble_calls"],
                                       state["dfu_calls"]), (0, 0, 0))
                     self.assertLessEqual(state["elapsed_ms"], 3000)
+
+    def test_signed_only_keeps_secure_available_by_default(self):
+        for board in ("signed_t096", "signed_t114"):
+            for options in (dict(held_ms=10000, pin_reset=True), dict(double_reset=True),
+                            dict(magic=0xa8), dict(valid_app=False)):
+                with self.subTest(board=board, options=options):
+                    state = self.run_entry(board=board, host=False, **options)
+                    self.assertEqual((state["ble_calls"], state["legacy_only"]), (1, 0))
+            self.assertEqual(self.run_entry(board=board, magic=0x72)["legacy_only"], 1)
 
     def test_legacy_default_and_secure_entry(self):
         for board in ("heltec_t096", "heltec_t114", "gat562", "t1000_e"):
