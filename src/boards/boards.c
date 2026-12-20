@@ -390,8 +390,13 @@ static void put_number(char *end, unsigned value) {
 }
 
 static void status_columns(uint8_t *columns, dfu_ui_state_t state, uint32_t now) {
+#ifdef OTAFIX_PACKED_CODE
+  // Keep the text with the table in .ram_code so the packer sees both.
+  static const char dfu_status_labels[][sizeof("VERIFIED - REBOOTING")] = {
+#else
   static const char *const dfu_status_labels[] = {
-    NULL, "BLE CONNECTED", "TIMED OUT", "UPDATE FAILED", "LINK LOST",
+#endif
+    [DFU_UI_CONNECTED] = "BLE CONNECTED", "TIMED OUT", "UPDATE FAILED", "LINK LOST",
     "BLE START FAILED", "NO SPACE", "CHECKSUM FAILED", "BLE STALLED",
     "ERASING", "WRITING", "VERIFYING", "RESTARTING", "VERIFIED - REBOOTING",
   };
