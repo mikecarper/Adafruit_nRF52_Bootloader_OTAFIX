@@ -56,10 +56,23 @@ typedef struct {
 #if defined(MOTA_PREAPP_PAGES)
   uint8_t preapp[8]; // MOTAGPxx immediately follows MOTAFS01.
 #if defined(MOTA_RESIDENT_BRIDGE)
-  uint8_t resident[8]; // MOTASD01 for GP24 migration, MOTASD02 for GP37 S140 restoration.
+  uint8_t resident[8]; // MOTASD01 for GP24, MOTASD02/03 for GP37 without/with Zephyr.
+#if defined(MOTA_GP37_ZEPHYR)
+  uint8_t s140_file_sha[32];   // SHA-256 of the exact signed file, APRV normalized to zero.
+  uint8_t zephyr_file_sha[32];
+  uint8_t app_sha[32];         // Complete app, including EndF.
+  uint8_t app2_sha[32];        // All zero when no second app was enrolled.
+#endif
 #endif
 #endif
 } mota_ram_capabilities_t;
+#if defined(MOTA_GP37_ZEPHYR)
+_Static_assert(offsetof(mota_ram_capabilities_t, s140_file_sha) == 40u &&
+               offsetof(mota_ram_capabilities_t, zephyr_file_sha) == 72u &&
+               offsetof(mota_ram_capabilities_t, app_sha) == 104u &&
+               offsetof(mota_ram_capabilities_t, app2_sha) == 136u &&
+               sizeof(mota_ram_capabilities_t) == 168u, "Unexpected MOTASD03 pin offsets");
+#endif
 
 #if defined(MOTA_RAK_AUTO_STORE) || defined(MOTA_SD_DUAL_STORE)
 typedef char mota_ram_capabilities_size_must_be_40[(sizeof(mota_ram_capabilities_t) == 40u) ? 1 : -1];

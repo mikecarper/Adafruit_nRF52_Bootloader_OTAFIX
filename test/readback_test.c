@@ -352,6 +352,13 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
     tail += n;
 #if defined(MOTA_PREAPP_PAGES)
     unsigned dedicated = TEST_PREAPP_PAGES;
+    unsigned origin = TEST_PREAPP_START;
+#if defined(MOTA_GP37_ZEPHYR)
+    if (ota_resident_has_zephyr()) {
+      dedicated = 24;
+      origin = 0xE000u;
+    }
+#endif
 #if defined(MOTA_RESIDENT_BRIDGE)
     if (ota_resident_has_s140()) {
       dedicated = 0;
@@ -361,7 +368,7 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
 #endif
     for (unsigned i = 0; i < dedicated && left; ++i) {
       n = left < page ? left : page;
-      memcpy(FLASH + TEST_PREAPP_START + i * page, tail, n);
+      memcpy(FLASH + origin + i * page, tail, n);
       mask += 0x100u;
       left -= n;
       tail += n;
@@ -426,9 +433,13 @@ static bool run_hybrid_case(const uint8_t *mota, uint32_t total,
 static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
                                     uint32_t prefix, bool start_sd) {
     resident_is_sd = start_sd;
+    bool const start_zephyr = !start_sd && zephyr;
+#if defined(MOTA_GP37_ZEPHYR)
+    resident_is_zephyr = start_zephyr;
+#endif
     unsigned last = 3;
 #if defined(MOTA_GP37)
-    if (prefix) last = 5;
+    if (prefix) last = start_zephyr && g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE + 2u * PAGE ? 6 : 5;
 #endif
     for (unsigned fault = 0; fault <= last; ++fault) {
         uint8_t saved[64];
@@ -443,10 +454,24 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
         else stage_flash();
         memcpy(g_mota, saved, sizeof(saved));
         if (start_sd) memcpy(FLASH + 0x1000, sd + 797, 151552);
-#if !defined(MOTA_GP37)
-        else memcpy(FLASH + 0x1000, zephyr + 413, 53248);
+        if (start_zephyr) memcpy(FLASH + 0x1000, zephyr + 413, 53248);
+#if defined(MOTA_GP37_ZEPHYR)
+        if (fault == 5 && last == 6) {
+            // Damaged Zephyr changes the inferred origin. Even when the
+            // same page count fits, reject the altered source digest.
+            FLASH[0x2000] ^= 1;
+            flash_mutations = 0;
+            if (ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_zephyr() ||
+                ota_delta_check_and_apply() || (g_gpregret2 != 0xBA && g_gpregret2 != 0xBE) ||
+                flash_mutations || g_settings_writes || !g_committed) return false;
+            resident_is_zephyr = true;
+            continue;
+        }
 #endif
         if (ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != start_sd) return false;
+#if defined(MOTA_GP37_ZEPHYR)
+        if (ota_resident_has_zephyr() != start_zephyr) return false;
+#endif
         if (fault == last) break;
         unsigned rejection = 0xBD;
 #if defined(MOTA_GP37)
@@ -460,7 +485,8 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
         } else if (fault == 4) {
             // Corruption in the final low page must be included in the hash.
             unsigned pages = HYBRID_HANDOFF.reserved >> 8;
-            if (pages) FLASH[TEST_PREAPP_START + (pages - 1u) * PAGE] ^= 1;
+            unsigned origin = start_zephyr ? 0xE000u : TEST_PREAPP_START;
+            if (pages) FLASH[origin + (pages - 1u) * PAGE] ^= 1;
             else HYBRID_RAM[0] ^= 1;
             rejection = 0xBA;
         }
@@ -470,7 +496,7 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
             g_settings_writes || !g_committed) return false;
     }
     printf("[%s] %s delta source=0x%X flash=%u suffix=%u map=0x%04X\n", TEST_PREAPP_MARKER,
-           start_sd ? "S140" : "low pages", g_write_start, prefix ? prefix : (unsigned)g_mota_n,
+           start_sd ? "S140" : start_zephyr ? "Zephyr" : "low pages", g_write_start, prefix ? prefix : (unsigned)g_mota_n,
            HYBRID_HANDOFF.ram_len, HYBRID_HANDOFF.reserved);
     g_ws_lo = APP_BASE;
     g_ws_hi = g_write_start;
@@ -481,7 +507,11 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
         memcmp(FLASH + MOTA_NRF52_APP_END, SNAPSHOT + MOTA_NRF52_APP_END, 7u * PAGE)) return false;
 
 #if defined(MOTA_GP37)
-    if (ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != start_sd) return false;
+    if (ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != start_sd ||
+        g_gpregret2 != 0xB8u) return false;
+#if defined(MOTA_GP37_ZEPHYR)
+    if (ota_resident_has_zephyr() != start_zephyr) return false;
+#endif
     if (start_sd) return true;
     for (unsigned step = 0; step < 1; ++step) {
         bool to_sd = true;
@@ -499,7 +529,7 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
         }
         memcpy(stage + 201, "APRV", 4);
         g_gpregret = RESIDENT_APPLY;
-        if (ota_resident_boot() != OTA_RESIDENT_RESET || g_gpregret2 != 0xB8u ||
+        if (ota_resident_boot() != OTA_RESIDENT_RESET || g_gpregret2 != RESIDENT_SUCCESS ||
             ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != to_sd ||
             memcmp(FLASH + APP_BASE, g_expect, g_exp_n)) return false;
     }
@@ -532,12 +562,16 @@ static bool resident_after_delta(const char *sd_path, const char *zephyr_path) {
     long sd_len = load(sd_path, &sd);
     zephyr = NULL;
     bool ok = sd_len == 152354;
-#if !defined(MOTA_GP37)
+#if defined(MOTA_HAS_ZEPHYR)
     ok = ok && load(zephyr_path, &zephyr) == 53666;
 #endif
     if (ok && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + (2u + TEST_FS_PAGES) * PAGE))
         ok = resident_delta_sequence(sd, zephyr, prefix, true);
-    if (ok) ok = resident_delta_sequence(sd, zephyr, prefix, false);
+    if (ok && zephyr && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + (26u + TEST_FS_PAGES) * PAGE))
+        ok = resident_delta_sequence(sd, zephyr, prefix, false);
+#if defined(MOTA_GP37)
+    if (ok) ok = resident_delta_sequence(sd, NULL, prefix, false);
+#endif
     free(sd);
     free(zephyr);
     return ok;

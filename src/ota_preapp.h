@@ -16,11 +16,21 @@
     #include <stdbool.h>
     #define MOTA_PREAPP_START  0x01000u
     #define MOTA_GP37 1
+    #if defined(MOTA_RESIDENT_ZEPHYR_SHA) != defined(MOTA_RESIDENT_ZEPHYR_FILE_SHA)
+      #error "GP37 requires both Zephyr pins or neither"
+    #endif
+    #if defined(MOTA_RESIDENT_ZEPHYR_SHA)
+      #define MOTA_GP37_ZEPHYR 1
+      #define MOTA_HAS_ZEPHYR 1
+bool ota_resident_has_zephyr(void);
+bool ota_resident_probe_active(void);
+    #endif
 bool ota_resident_has_s140(void);
 bool ota_resident_ble_allowed(bool explicit_ble);
   #elif MOTA_PREAPP_PAGES == 24 && defined(MOTA_RESIDENT_BRIDGE)
     #include <stdbool.h>
     #define MOTA_PREAPP_START  0x0E000u
+    #define MOTA_HAS_ZEPHYR 1
 bool ota_resident_has_s140(void);
 bool ota_resident_probe_active(void);
   #elif MOTA_PREAPP_PAGES == 16 && !defined(MOTA_RESIDENT_BRIDGE)

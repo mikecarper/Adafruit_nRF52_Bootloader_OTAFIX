@@ -187,7 +187,15 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
   .spill = {'M', 'O', 'T', 'A', 'F', 'S', '0', '1'},
 #if defined(MOTA_PREAPP_PAGES)
   .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '0' + MOTA_PREAPP_PAGES / 10, '0' + MOTA_PREAPP_PAGES % 10},
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37_ZEPHYR)
+  .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '3'},
+  .s140_file_sha = MOTA_RESIDENT_S140_FILE_SHA,
+  .zephyr_file_sha = MOTA_RESIDENT_ZEPHYR_FILE_SHA,
+  .app_sha = MOTA_RESIDENT_APP_SHA,
+#if defined(MOTA_RESIDENT_APP2_SHA)
+  .app2_sha = MOTA_RESIDENT_APP2_SHA,
+#endif
+#elif defined(MOTA_GP37)
   .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '2'},
 #elif defined(MOTA_RESIDENT_BRIDGE)
   .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '1'},
@@ -225,7 +233,11 @@ static const uint8_t APRV[4]    = {'A', 'P', 'R', 'V'};
 static void record_apply_result(uint32_t v) {
   // Mirror the existing mOTA diagnostic while it is still available.
   if (v != 0xACu && v != GPREGRET2_BL_MBR_HANDOFF) {
-    uint8_t outcome = v == 0xB8u ? DFU_SAVED :
+    bool saved = v == 0xB8u;
+#if defined(MOTA_GP37_ZEPHYR)
+    saved |= v == 0xA9u;
+#endif
+    uint8_t outcome = saved ? DFU_SAVED :
                       v == 0xB1u || v == GPREGRET2_BL_GATE ? DFU_INTERRUPTED : DFU_REJECTED;
     dfu_record(DFU_DIAG_MOTA, outcome, v);
   }
@@ -614,7 +626,11 @@ static int hybrid_staged_read(uint32_t address, void *dst, uint32_t len) {
   if (offset < preapp_len) {
     uint32_t n = preapp_len - offset;
     if (n > len) n = len;
-    fl_read(MOTA_PREAPP_START + offset, out, n);
+    uint32_t start = MOTA_PREAPP_START;
+#if defined(MOTA_GP37_ZEPHYR)
+    if (ota_resident_has_zephyr()) start = MOTA_PREAPP_END - 24u * PAGE;
+#endif
+    fl_read(start + offset, out, n);
     if (n == len) return 1;
     offset += n;
     out += n;

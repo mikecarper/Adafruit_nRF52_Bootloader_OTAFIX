@@ -359,7 +359,8 @@ int main(void) {
   }
 #if defined(MOTA_GP37)
   if (resident == OTA_RESIDENT_RECOVER) copy_needs_recovery = true;
-#else
+#endif
+#if defined(MOTA_HAS_ZEPHYR)
   if (resident == OTA_RESIDENT_PROBE) {
     *dbl_reset_mem = 0;
     NRF_POWER->POFCON = 0;

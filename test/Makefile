@@ -351,6 +351,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	python3 manifest_patcher_test.py
 	python3 resident_bridge_test.py
 	python3 resident_bridge_test.py --pages 37
+	python3 resident_bridge_test.py --pages 37 --zephyr
 	python3 cf2_guard_test.py
 	python3 peer_data_linker_test.py
 	python3 bootloader_handoff_test.py

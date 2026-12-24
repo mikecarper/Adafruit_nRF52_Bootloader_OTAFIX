@@ -90,18 +90,31 @@ static void check_boot(bool sd) {
   assert(ota_resident_ble_allowed(true) == sd);
   // Settings-only and low-page layouts are mutually exclusive while an
   // exact S140 is present. Cover the transition at byte 148 KiB + 1.
+  bool loan = !sd;
+#if defined(MOTA_GP37_ZEPHYR)
+  const bool zephyr = ota_resident_has_zephyr();
+  loan &= !zephyr;
+  assert(valid_map(184u * 1024u, 0x181Eu) == zephyr);
+  assert(valid_map(192u * 1024u, 0x187Eu) == zephyr);
+  assert(valid_map(184u * 1024u, 0x1C00u) == loan);
+#endif
   assert(valid_map(88u * 1024u, 0x001Eu) == sd);
   assert(valid_map(88u * 1024u, 0x0400u) == !sd);
-  assert(valid_map(220u * 1024u, 0x2500u) == !sd);
-  assert(valid_map(220u * 1024u + 1u, 0x2502u) == !sd);
-  assert(valid_map(236u * 1024u, 0x251Eu) == !sd);
-  assert(valid_map(244u * 1024u, 0x257Eu) == !sd);
+  assert(valid_map(220u * 1024u, 0x2500u) == loan);
+  assert(valid_map(220u * 1024u + 1u, 0x2502u) == loan);
+  assert(valid_map(236u * 1024u, 0x251Eu) == loan);
+  assert(valid_map(244u * 1024u, 0x257Eu) == loan);
   assert(!valid_map(244u * 1024u + 1u, 0x257Eu));
   assert(!valid_map(236u * 1024u, 0x243Eu));
   assert(!valid_map(236u * 1024u, 0x260Eu));
   assert(!valid_map(236u * 1024u, 0x250Fu));
   start(RESIDENT_PROBE, MOTA_RESETREAS_SOFTWARE);
-  assert(ota_resident_boot() == OTA_RESIDENT_READY && !request && result == RESIDENT_FAIL);
+#if defined(MOTA_GP37_ZEPHYR)
+  if (zephyr) {
+    assert(ota_resident_boot() == OTA_RESIDENT_PROBE && !request && ota_resident_probe_active());
+  } else
+#endif
+    assert(ota_resident_boot() == OTA_RESIDENT_READY && !request && result == RESIDENT_FAIL);
 #else
   assert(ota_resident_has_s140() == sd && !ota_resident_probe_active());
   start(RESIDENT_PROBE, MOTA_RESETREAS_SOFTWARE);
@@ -177,7 +190,7 @@ static void run(const char *file, const resident_pin_t *pin) {
     }
   }
   start(RESIDENT_APPLY, 4);
-  assert(ota_resident_boot() == OTA_RESIDENT_RESET && result == 0xB8u && !request);
+  assert(ota_resident_boot() == OTA_RESIDENT_RESET && result == RESIDENT_SUCCESS && !request);
   const unsigned operations = writes;
   assert(operations > 3);
   // Simulate losing power part way through every individual program/erase.
@@ -196,7 +209,7 @@ static void run(const char *file, const resident_pin_t *pin) {
       assert(!memcmp(flash, snapshot, APP_BASE));
       continue;
     }
-    assert(ota_resident_boot() == OTA_RESIDENT_RESET && result == 0xB8u);
+    assert(ota_resident_boot() == OTA_RESIDENT_RESET && result == RESIDENT_SUCCESS);
     check_boot(sd);
   }
   memcpy(flash, snapshot, sizeof(flash));
@@ -215,20 +228,21 @@ static void run(const char *file, const resident_pin_t *pin) {
     flash[0x25FFF] ^= 1;
   }
   start(0, 0);
-  assert(ota_resident_boot() == OTA_RESIDENT_RESET && result == 0xB8u);
+  assert(ota_resident_boot() == OTA_RESIDENT_RESET && result == RESIDENT_SUCCESS);
   assert(!memcmp(flash, snapshot, RESIDENT_START));
   assert(!memcmp(flash + APP_BASE, snapshot + APP_BASE, RESIDENT_LOG_START - APP_BASE));
   if (sd) {
     assert(!memcmp(flash + 0x0E000, snapshot + 0x0E000, 98304u));
   } else {
-    for (unsigned i = MOTA_PREAPP_START; i < APP_BASE; ++i) assert(flash[i] == 255);
-    memset(flash + MOTA_PREAPP_START, 0xAB, APP_BASE - MOTA_PREAPP_START);
+    for (unsigned i = 0xE000; i < APP_BASE; ++i) assert(flash[i] == 255);
+    memset(flash + 0xE000, 0xAB, APP_BASE - 0xE000);
   }
   check_boot(sd);
   start(RESIDENT_APPLY, 4);
 #if defined(MOTA_GP37)
-  assert(ota_resident_boot() == OTA_RESIDENT_RESET && !writes && result == 0xB8u);
-  printf("GP37: authorized S140 restore, %u interrupted operations, revalidation passed\n", operations);
+  assert(ota_resident_boot() == OTA_RESIDENT_RESET && !writes && result == RESIDENT_SUCCESS);
+  printf("GP37: authorized %s, %u interrupted operations, revalidation passed\n",
+         sd ? "S140" : "Zephyr", operations);
 #else
   assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes && result == RESIDENT_FAIL);
   printf("%s: both-way authorization, probe, %u interrupted operations, revalidation passed\n",
@@ -261,8 +275,20 @@ int main(int argc, char **argv) {
   load(argv[2], container, sizeof(container));
   memcpy(flash + RESIDENT_START, container + 797u, RESIDENT_SD_SIZE);
 #if defined(MOTA_GP37)
-  assert(!memcmp((const uint8_t *)&g_mota_ram_capabilities + 16,
-                 "MOTAFS01MOTAGP37MOTASD02", 24));
+  const uint8_t *caps = (const uint8_t *)&g_mota_ram_capabilities;
+#if defined(MOTA_GP37_ZEPHYR)
+  assert(RESIDENT_SUCCESS == 0xA9u && !memcmp(caps + 16, "MOTAFS01MOTAGP37MOTASD03", 24));
+  assert(!memcmp(caps + 40, resident_s140.file, 32));
+  assert(!memcmp(caps + 72, resident_zephyr.file, 32));
+  assert(!memcmp(caps + 104, resident_app_sha, 32));
+  #if defined(MOTA_RESIDENT_APP2_SIZE)
+  assert(!memcmp(caps + 136, resident_app2_sha, 32));
+  #else
+  assert(!memcmp(caps + 136, (uint8_t[32]){0}, 32));
+  #endif
+#else
+  assert(RESIDENT_SUCCESS == 0xB8u && !memcmp(caps + 16, "MOTAFS01MOTAGP37MOTASD02", 24));
+#endif
   check_boot(true);
   // Every torn page, even with an otherwise plausible S140 header, must
   // remain bootable as a standalone app with no BLE recovery capability.
@@ -272,11 +298,31 @@ int main(int argc, char **argv) {
     assert(ota_resident_boot() == OTA_RESIDENT_READY && !ota_resident_ble_allowed(true) && !writes);
     flash[page + 100] ^= 1;
   }
+#if defined(MOTA_GP37_ZEPHYR)
+  run(argv[3], &resident_zephyr);
+  check_boot(false);
+  assert(ota_resident_has_zephyr() && !ota_resident_ble_allowed(true));
+  flash[APP_BASE + 100] ^= 1;
+  start(RESIDENT_PROBE, MOTA_RESETREAS_SOFTWARE);
+  assert(ota_resident_boot() == OTA_RESIDENT_RECOVER && !ota_resident_probe_active() && !writes);
+  flash[APP_BASE + 100] ^= 1;
+  for (uint32_t page = 0x1000; page < 0xE000; page += PAGE) {
+    flash[page + 10] ^= 1;
+    check_boot(false);
+    assert(!ota_resident_has_zephyr());
+    flash[page + 10] ^= 1;
+  }
+  run(argv[2], &resident_s140);
+#endif
   memset(flash + 0x1000, 0xff, 37u * PAGE);
   check_boot(false);
   run(argv[2], &resident_s140);
 #if defined(MOTA_RESIDENT_APP2_SIZE)
   activate(argv[4], MOTA_RESIDENT_APP2_SIZE);
+#if defined(MOTA_GP37_ZEPHYR)
+  run(argv[3], &resident_zephyr);
+  run(argv[2], &resident_s140);
+#endif
   memset(flash + 0x1000, 0xab, 37u * PAGE);
   check_boot(false);
   run(argv[2], &resident_s140);

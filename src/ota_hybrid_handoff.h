@@ -106,6 +106,9 @@ static inline int mota_hybrid_handoff_valid(const mota_hybrid_handoff_t *record)
   if (pages > MOTA_PREAPP_PAGES) pages = MOTA_PREAPP_PAGES;
   #if defined(MOTA_RESIDENT_BRIDGE)
   if (ota_resident_has_s140()) pages = 0u;
+    #if defined(MOTA_GP37_ZEPHYR)
+  if (ota_resident_has_zephyr() && pages > 24u) pages = 24u;
+    #endif
   #endif
   if ((record->reserved >> 8) != pages || (record->reserved & 0x81u)) return 0;
   capacity += pages * 4096u;

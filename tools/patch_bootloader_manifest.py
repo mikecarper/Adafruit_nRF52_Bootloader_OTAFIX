@@ -34,10 +34,19 @@ def preapp_layout_valid(image, start, size):
         return False
     marker = b"MOTARAMA" + struct.pack("<HHI", 1, 72, 65536)
     region = image.tobinstr(start=start, size=size)
-    return (region.count(marker) == 1 and region.index(marker) % 4 == 0
-            and (marker + b"MOTAFS01MOTAGP16" in region
-                 or marker + b"MOTAFS01MOTAGP24MOTASD01" in region
-                 or marker + b"MOTAFS01MOTAGP37MOTASD02" in region))
+    if region.count(marker) != 1 or region.index(marker) % 4:
+        return False
+    caps = region.split(marker, 1)[1]
+    optional = b"MOTAFS01MOTAGP37MOTASD03"
+    if caps.startswith(optional):
+        # Require complete S140, Zephyr and app pins. Only the second app
+        # may be omitted, represented by a full slot of zero bytes.
+        pins = caps[len(optional):len(optional) + 128]
+        return len(pins) == 128 and all(
+            pins[i:i + 32] != b"\xff" * 32 and (i == 96 or pins[i:i + 32] != bytes(32))
+            for i in range(0, 128, 32))
+    return caps.startswith((b"MOTAFS01MOTAGP16", b"MOTAFS01MOTAGP24MOTASD01",
+                            b"MOTAFS01MOTAGP37MOTASD02"))
 
 
 def find_manifest(image):

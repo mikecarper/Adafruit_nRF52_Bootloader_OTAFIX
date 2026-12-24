@@ -398,10 +398,18 @@ signature verification and tests the loader's checks only.
 ### GP37 app staging in the entire S140 region
 
 Use this separate SWD-only profile for a standalone app that runs at
-`0x26000` and never calls S140. It advertises `MOTAFS01MOTAGP37MOTASD02`.
-It requires the correct board pins and `MOTA_RESIDENT_PREAPP_PAGES=37`.
+`0x26000` and never calls S140. It requires the correct board pins and
+`MOTA_RESIDENT_PREAPP_PAGES=37`. With only S140 enrolled the loader advertises
+`MOTAFS01MOTAGP37MOTASD02`. To enable an intermediate level, supply both
+`MOTA_RESIDENT_ZEPHYR_SHA` and `MOTA_RESIDENT_ZEPHYR_FILE_SHA`. This announces
+`MOTAFS01MOTAGP37MOTASD03` followed by four consecutive 32-byte SHA-256
+digests. In order, they identify the exact signed S140 and Zephyr files
+(APRV normalized to zero), then the first and second apps through EndF.
+Only the second app slot may be all zero, meaning no second app was enrolled.
+These raw pins allow the client to check compatibility before transfer.
 RAK3401 uses board ID `0x5A340110` and T096 uses `0x5A009610`. The S140
-container target is that ID plus two. Omit Zephyr pins. Supply exact
+container target is that ID plus two. Zephyr uses the GP24 packed binary
+in a new signed container for the GP37 ID plus one. Supply exact
 application pins through EndF and the independently verified S140 and
 S140 container digests as for GP24.
 
@@ -422,9 +430,17 @@ A running app can stage a signed delta in the low pages without first
 changing boot modes. Applying the delta still requires a software reset
 and a valid 72-byte hybrid handoff. The loader checks the exact count of
 low pages in the high byte of `reserved` and the settings page mask in
-bits 1 through 6. With an intact S140, that count must be zero. Otherwise
-the stream fills 64 KiB of SRAM, two workspace pages, up to 37 consecutive
-pages at `0x1000` through `0x25FFF`, then selected settings pages.
+bits 1 through 6. The stream fills 64 KiB of SRAM, two workspace pages,
+the applicable low pages and finally selected settings pages. The loader
+independently checks flash after reset, selecting one of three layouts.
+
+- A complete pinned S140 owns all 37 low pages. Staging skips them.
+- A pinned Zephyr occupies 13 pages. The 24 pages from `0xE000` through
+  `0x25FFF` are staging space, even if partially written.
+- Otherwise all 37 pages from `0x1000` through `0x25FFF` are staging space.
+  If a torn write damaged Zephyr, the loader checks the new source geometry
+  and full staged digest before accepting a delta.
+
 The MBR occupies the protected first 4 KiB and is never staging space.
 
 For a 696 KiB app and 704 KiB detools workspace, the flash prefix starts
@@ -434,17 +450,27 @@ at `0xD6000` and occupies 92 KiB. Representative replay cases follow.
 | --- | ---: | ---: | --- |
 | 180 KiB with intact S140 | 0 | 4 | `0x001E` |
 | 180 KiB without S140 | 4 | 0 | `0x0400` |
-| 328 KiB without S140 | 37 | 4 | `0x251E` |
+| 276 KiB with Zephyr | 24 | 4 | `0x181E` |
+| 328 KiB without a resident | 37 | 4 | `0x251E` |
 
 Restoring S140 requires the GP37 signed package and software-reset
 request `0x69`. The loader authenticates the top 14 pages and the 24
 in-place tail pages exactly as in GP24, journals the operation and only
 copies the first 13 S140 pages. An interrupted restore resumes before
 app dispatch and rechecks the package. Damage to a pending source or
-journal can require SWD recovery. GP37 has no low-resident probe.
+journal can require SWD recovery.
+
+With MOTASD03, the same software-reset request also accepts the pinned
+Zephyr package. On success either resident activation returns GPREGRET2
+`0xA9`. Ordinary app deltas still return `0xB8`. A fresh software reset with
+`0x68` enters the verified Zephyr probe only when both the app and the
+resident are recognized. The probe is a separate BLE demonstration. Nordic
+BLE DFU requires the full S140. MOTASD02 keeps its original `0xB8` success
+result for S140 activation and rejects the probe request.
 
 ```sh
 python3 test/resident_bridge_test.py --pages 37
+python3 test/resident_bridge_test.py --pages 37 --zephyr
 python3 test/resident_bridge_test.py --pages 37 --board t096 --pack "$P/pair" \
   --delta "$P/loan/forward.mota"
 python3 test/resident_bridge_test.py --pages 37 --board t096 --pack "$P/pair" \
@@ -454,8 +480,9 @@ python3 test/resident_bridge_test.py --pages 37 --board t096 --pack "$P/pair" \
 The synthetic test covers page-count boundaries, torn low pages, missing
 or corrupt pins and power cuts during S140 restoration. Signed replay uses
 a separately verified directory with `app.bin`, `app2.bin`, `s140.mota`
-and `resident.h`. The host emulates app approval and checks the loader's
-handling of that approval. It does not test radio transmission.
+and `resident.h`. Include `zephyr.mota` with MOTASD03. The host emulates
+app approval and checks the loader's handling of that approval. It does
+not test radio transmission.
 
 ### Historical qualification
 

@@ -19,7 +19,7 @@ def sha(data):
     return hashlib.sha256(data).digest()
 
 
-def synthetic_pack(directory, board):
+def synthetic_pack(directory, board, with_zephyr):
     # Only exercise loader policy and fault handling here. Production lab
     # packages must have been independently signed and verified before pinning.
     original = (ROOT / "test/vectors/base.img").read_bytes()
@@ -39,7 +39,7 @@ def synthetic_pack(directory, board):
         ("S140", 2, sd.tobinstr(start=0x1000, size=151552)),
         ("ZEPHYR", 1, zephyr),
     ]:
-        if name == "ZEPHYR" and board & 0x10:
+        if name == "ZEPHYR" and board & 0x10 and not with_zephyr:
             continue
         header = bytearray(205 + 4 * (len(image) // 1024))
         struct.pack_into("<4sIBBBIIIIB", header, 0, b"mOTA", len(header) + len(image) + 5,
@@ -72,7 +72,7 @@ def run(pack, build, board, app_delta, reverse, pages):
     ]
     # Invalid app pairs and partial digests must not produce a loader.
     invalid = build / "invalid.h"
-    for defines, error in [
+    invalid_cases = [
         ("#undef MOTA_RESIDENT_APP_SIZE\n#define MOTA_RESIDENT_APP_SIZE 712705u", "696 KiB limit"),
         ("#define MOTA_RESIDENT_APP2_SIZE 712705u\n"
          "#define MOTA_RESIDENT_APP2_SHA MOTA_RESIDENT_APP_SHA", "696 KiB limit"),
@@ -80,7 +80,15 @@ def run(pack, build, board, app_delta, reverse, pages):
         ("#define MOTA_RESIDENT_APP2_SHA MOTA_RESIDENT_APP_SHA", "both size and SHA-256"),
         ("#define MOTA_RESIDENT_APP2_SIZE 4096u\n"
          "#define MOTA_RESIDENT_APP2_SHA {0}", "complete second application SHA-256"),
-    ]:
+    ]
+    if pages == 37:
+        invalid_cases.extend([
+            ("#undef MOTA_RESIDENT_ZEPHYR_FILE_SHA\n"
+             "#define MOTA_RESIDENT_ZEPHYR_SHA MOTA_RESIDENT_APP_SHA", "both Zephyr pins"),
+            ("#undef MOTA_RESIDENT_ZEPHYR_SHA\n#define MOTA_RESIDENT_ZEPHYR_SHA {0}\n"
+             "#define MOTA_RESIDENT_ZEPHYR_FILE_SHA MOTA_RESIDENT_APP_SHA", "complete resident SHA-256 pins"),
+        ])
+    for defines, error in invalid_cases:
         invalid.write_text("#undef MOTA_RESIDENT_APP2_SIZE\n#undef MOTA_RESIDENT_APP2_SHA\n"
                            + defines + "\n", encoding="ascii")
         reject = subprocess.run(flags + ["-include", str(invalid), "-fsyntax-only",
@@ -89,8 +97,10 @@ def run(pack, build, board, app_delta, reverse, pages):
         if not reject.returncode or error not in reject.stderr:
             raise AssertionError("invalid app pins did not trigger " + error)
 
-    files = [pack / f for f in ("app.bin", "s140.mota", "zephyr.mota" if pages == 24 else "s140.mota")]
-    if "MOTA_RESIDENT_APP2_SIZE" in (pack / "resident.h").read_text(encoding="ascii"):
+    header = (pack / "resident.h").read_text(encoding="ascii")
+    with_zephyr = "MOTA_RESIDENT_ZEPHYR_SHA" in header
+    files = [pack / f for f in ("app.bin", "s140.mota", "zephyr.mota" if with_zephyr else "s140.mota")]
+    if "MOTA_RESIDENT_APP2_SIZE" in header:
         second = pack / "app2.bin"
         if not second.is_file():
             raise ValueError("paired resident.h requires app2.bin")
@@ -98,6 +108,12 @@ def run(pack, build, board, app_delta, reverse, pages):
     binary = build / "roundtrip"
     subprocess.run(flags + ["test/resident_bridge_test.c", "-o", binary], check=True, cwd=ROOT)
     subprocess.run([binary] + files, check=True, cwd=ROOT / "test")
+    if pages == 37 and with_zephyr and pack == build:
+        single = build / "single.h"
+        single.write_text("#undef MOTA_RESIDENT_APP2_SIZE\n#undef MOTA_RESIDENT_APP2_SHA\n", encoding="ascii")
+        subprocess.run(flags + ["-include", str(single), "test/resident_bridge_test.c", "-o", binary],
+                       check=True, cwd=ROOT)
+        subprocess.run([binary] + files[:3], check=True, cwd=ROOT / "test")
 
     if app_delta:
         if len(files) != 4:
@@ -141,10 +157,11 @@ def run(pack, build, board, app_delta, reverse, pages):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pack", type=Path, help="Directory containing app.bin, s140.mota, zephyr.mota, resident.h")
+    parser.add_argument("--pack", type=Path, help="Directory with app.bin, s140.mota, resident.h and any pinned app2.bin, zephyr.mota")
     parser.add_argument("--board", choices=("rak3401", "t096"), default="rak3401")
     parser.add_argument("--delta", type=Path, help="Previously verified app.bin to app2.bin delta")
     parser.add_argument("--pages", type=int, choices=(24, 37), default=24)
+    parser.add_argument("--zephyr", action="store_true", help="include Zephyr in the synthetic GP37 test")
     parser.add_argument("--reverse", action="store_true", help="Replay an app2.bin to app.bin delta")
     args = parser.parse_args()
     if args.reverse and not args.delta:
@@ -155,5 +172,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         if not args.pack:
-            synthetic_pack(root, target)
+            synthetic_pack(root, target, args.zephyr)
         run(args.pack.resolve() if args.pack else root, root, target, args.delta, args.reverse, args.pages)

@@ -31,6 +31,17 @@
 #define RESIDENT_APPLY 0x69u
 #define RESIDENT_PROBE 0x68u
 #define RESIDENT_FAIL  0xBFu
+#if defined(MOTA_GP37_ZEPHYR)
+  // Distinguish a resident activation from the ordinary app delta result.
+  #define RESIDENT_SUCCESS 0xA9u
+_Static_assert(sizeof((uint8_t[])MOTA_RESIDENT_S140_SHA) == 32 &&
+               sizeof((uint8_t[])MOTA_RESIDENT_S140_FILE_SHA) == 32 &&
+               sizeof((uint8_t[])MOTA_RESIDENT_ZEPHYR_SHA) == 32 &&
+               sizeof((uint8_t[])MOTA_RESIDENT_ZEPHYR_FILE_SHA) == 32,
+               "Need complete resident SHA-256 pins");
+#else
+  #define RESIDENT_SUCCESS 0xB8u
+#endif
 
 _Static_assert(APP_BASE == MOTA_PREAPP_END && RESIDENT_APP_LIMIT == 696u * 1024u &&
                APP_BASE + RESIDENT_APP_LIMIT + 100u * 1024u == MOTA_NRF52_APP_END &&
@@ -64,7 +75,7 @@ static const uint8_t resident_app2_sha[] = MOTA_RESIDENT_APP2_SHA;
 _Static_assert(sizeof(resident_app2_sha) == 32, "Need the complete second application SHA-256");
 #endif
 
-#if !defined(MOTA_GP37)
+#if defined(MOTA_HAS_ZEPHYR)
 static const resident_pin_t resident_zephyr = {
   MOTA_RESIDENT_BOARD | 1u, RESIDENT_Z_SIZE, MOTA_RESIDENT_ZEPHYR_SHA, MOTA_RESIDENT_ZEPHYR_FILE_SHA
 };
@@ -77,7 +88,12 @@ bool ota_resident_has_s140(void) { return resident_is_sd; }
 
 #if defined(MOTA_GP37)
 bool ota_resident_ble_allowed(bool explicit_ble) { return explicit_ble && resident_is_sd; }
-#else
+#endif
+#if defined(MOTA_GP37_ZEPHYR)
+static bool resident_is_zephyr;
+bool ota_resident_has_zephyr(void) { return resident_is_zephyr; }
+#endif
+#if defined(MOTA_HAS_ZEPHYR)
 static bool resident_probe;
 bool ota_resident_probe_active(void) { return resident_probe; }
 #endif
@@ -86,8 +102,14 @@ static const resident_pin_t *resident_identity(void) {
 #if defined(MOTA_GP37)
   // Neither an erased page nor a plausible information word is evidence
   // of a usable SoftDevice. Only a complete pinned image can run BLE.
-  return region_hash_valid(RESIDENT_START, RESIDENT_SD_SIZE, resident_s140.image, false, UINT32_MAX)
-           ? &resident_s140 : NULL;
+  if (region_hash_valid(RESIDENT_START, RESIDENT_SD_SIZE, resident_s140.image, false, UINT32_MAX))
+    return &resident_s140;
+#if defined(MOTA_GP37_ZEPHYR)
+  // The other 24 pages may already contain the app delta or S140 tail.
+  if (region_hash_valid(RESIDENT_START, RESIDENT_Z_SIZE, resident_zephyr.image, false, UINT32_MAX))
+    return &resident_zephyr;
+#endif
+  return NULL;
 #else
   uint32_t info[3];
   fl_read(0x3004u, info, sizeof(info));
@@ -226,7 +248,7 @@ static bool resident_journal(uint32_t *slot, const resident_pin_t **pending) {
     }
     if (r.done == 0 || r.armed == UINT32_MAX) continue;
     const resident_pin_t *target = r.armed == resident_s140.id ? &resident_s140 : NULL;
-#if !defined(MOTA_GP37)
+#if defined(MOTA_HAS_ZEPHYR)
     if (r.armed == resident_zephyr.id) target = &resident_zephyr;
 #endif
     if (!target) continue;
@@ -277,7 +299,10 @@ int ota_resident_boot(void) {
   const uint32_t trigger = gpregret_get();
   const bool software = resetreas_get() == MOTA_RESETREAS_SOFTWARE;
   resident_is_sd = false;
-#if !defined(MOTA_GP37)
+#if defined(MOTA_GP37_ZEPHYR)
+  resident_is_zephyr = false;
+#endif
+#if defined(MOTA_HAS_ZEPHYR)
   resident_probe = false;
 #endif
   if (trigger == RESIDENT_APPLY || trigger == RESIDENT_PROBE) gpregret_set(0);
@@ -289,7 +314,15 @@ int ota_resident_boot(void) {
     gpregret_set(0);
 #if defined(MOTA_GP37)
     const resident_pin_t *target = &resident_s140;
-    bool const admitted = pending || (software && (current || slot));
+#if defined(MOTA_GP37_ZEPHYR)
+    // A durable record always chooses the target on resume. A fresh
+    // request may only select a compiled pin, checked in full below.
+    uint8_t id[4];
+    fl_read(RESIDENT_STAGE + offsetof(mota_fixed_header_t, target_id), id, sizeof(id));
+    if (rd_u32(id) == resident_zephyr.id) target = &resident_zephyr;
+    if (pending) target = pending;
+#endif
+    bool const admitted = pending || (software && (current == target || slot));
 #else
     const resident_pin_t *target = pending ? pending :
       current == &resident_s140 ? &resident_zephyr : &resident_s140;
@@ -301,7 +334,7 @@ int ota_resident_boot(void) {
       if (pending) return OTA_RESIDENT_HALT;
     } else if (!pending && current == target) {
       // The in-place tail may already have completed the exact S140.
-      gpregret2_set(0xB8u);
+      gpregret2_set(RESIDENT_SUCCESS);
       return OTA_RESIDENT_RESET;
     } else {
       const uint32_t done = 0;
@@ -310,7 +343,7 @@ int ota_resident_boot(void) {
         gpregret2_set(RESIDENT_FAIL);
         return OTA_RESIDENT_HALT;
       }
-      gpregret2_set(0xB8u);
+      gpregret2_set(RESIDENT_SUCCESS);
       return OTA_RESIDENT_RESET;
     }
   }
@@ -318,17 +351,21 @@ int ota_resident_boot(void) {
 #if defined(MOTA_GP37)
   // An abandoned or partly written transfer cannot strand a pinned app.
   // Keep DFU available if the app itself is invalid or unrecognized.
-  if (trigger == RESIDENT_PROBE) gpregret2_set(RESIDENT_FAIL);
-  return resident_app_valid() ? OTA_RESIDENT_READY : OTA_RESIDENT_RECOVER;
+  if (!resident_app_valid()) return OTA_RESIDENT_RECOVER;
+#if defined(MOTA_GP37_ZEPHYR)
+  resident_is_zephyr = current == &resident_zephyr;
+#endif
 #else
   if (!current) return OTA_RESIDENT_HALT;
+#endif
   if (trigger == RESIDENT_PROBE) {
-    if (software && !resident_is_sd) {
+#if defined(MOTA_HAS_ZEPHYR)
+    if (software && current == &resident_zephyr) {
       resident_probe = true;
       return OTA_RESIDENT_PROBE;
     }
+#endif
     gpregret2_set(RESIDENT_FAIL);
   }
   return OTA_RESIDENT_READY;
-#endif
 }
