@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "crc32.h"
+#include "ota_preapp.h"
 
 #define MOTA_HYBRID_HANDOFF_ADDRESS     0x20006008u
 #define MOTA_HYBRID_HANDOFF_VERSION     1u
@@ -28,7 +29,7 @@ typedef struct {
   uint16_t length;
   uint8_t  purpose;
   uint8_t  format_ver;
-  uint16_t reserved;  // Bit mask of borrowed InternalFS pages (bits 1..6 only).
+  uint16_t reserved;  // Bits 1..6: InternalFS map. High byte: MOTAGP11 page count, otherwise zero.
   uint32_t container_total;
   uint32_t flash_start;
   uint32_t flash_len;
@@ -96,8 +97,20 @@ static inline int mota_hybrid_handoff_valid(const mota_hybrid_handoff_t *record)
   // Bits 1..6 select additional free InternalFS pages in ascending order.
   // Page zero is never eligible. Require exactly the pages that are used.
   uint32_t capacity = MOTA_HYBRID_ARENA_SIZE + 8192u;
-  if (record->reserved & ~0x7eu) return 0;
-  for (unsigned mask = record->reserved; mask; mask &= mask - 1u) capacity += 4096u;
+  unsigned mask = record->reserved;
+#if defined(MOTA_PREAPP_PAGES)
+  // Fill dedicated pages first, including the last partial page. Settings
+  // spill cannot substitute for an unused dedicated page.
+  const uint32_t extra = record->ram_len > capacity ? record->ram_len - capacity : 0;
+  uint32_t pages = extra ? 1u + (extra - 1u) / 4096u : 0u;
+  if (pages > MOTA_PREAPP_PAGES) pages = MOTA_PREAPP_PAGES;
+  if ((record->reserved >> 8) != pages || (record->reserved & 0x81u)) return 0;
+  capacity += pages * 4096u;
+  mask &= 0x7eu;
+#else
+  if (mask & ~0x7eu) return 0;
+#endif
+  for (; mask; mask &= mask - 1u) capacity += 4096u;
   if (record->ram_len > capacity || (record->reserved && record->ram_len <= capacity - 4096u)) return 0;
   const uint32_t crc = mota_hybrid_handoff_crc32((const uint8_t *)record, offsetof(mota_hybrid_handoff_t, crc32));
   return crc == record->crc32 && record->crc32_inv == ~crc;

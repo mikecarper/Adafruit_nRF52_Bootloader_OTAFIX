@@ -34,6 +34,9 @@ static uint16_t read_le16(uint8_t const* data) {
 
 uint32_t dfu_start_packet_validate(dfu_start_packet_t const* start_packet,
                                    uint32_t* image_size_out) {
+#if defined(MOTA_PREAPP_PAGES)
+  if (start_packet->dfu_update_mode != DFU_UPDATE_APP) return NRF_ERROR_NOT_SUPPORTED;
+#endif
   uint8_t const populated_mode =
     (start_packet->sd_image_size ? DFU_UPDATE_SD : 0U) |
     (start_packet->bl_image_size ? DFU_UPDATE_BL : 0U) |

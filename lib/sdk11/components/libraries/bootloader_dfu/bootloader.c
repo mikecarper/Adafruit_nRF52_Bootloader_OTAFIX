@@ -920,8 +920,12 @@ void bootloader_app_start(void)
   {
     PRINTF("SoftDevice not exist\r\n");
 
+#if defined(MOTA_PREAPP_PAGES)
+    app_addr = DFU_BANK_0_REGION_START;
+#else
     // App starts right after MBR
     app_addr = MBR_SIZE;
+#endif
     sd_mbr_command_t command =
     {
       .command = SD_MBR_COMMAND_IRQ_FORWARD_ADDRESS_SET,
@@ -946,6 +950,10 @@ void bootloader_app_start(void)
 
 
 static bool bootloader_update_settings_valid(const bootloader_settings_t *settings) {
+#if defined(MOTA_PREAPP_PAGES)
+  // Never resume a prior layout's pending SoftDevice/loader copy.
+  return false;
+#endif
   if (!bootloader_settings_integrity_valid(settings)) {
     return false;
   }

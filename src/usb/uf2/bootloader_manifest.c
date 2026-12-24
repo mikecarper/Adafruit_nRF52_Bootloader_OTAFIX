@@ -45,7 +45,12 @@ __attribute__((used, section(".bootloaderManifest"))) const bootloader_update_en
       .softdevice_family = MOTA_SOFTDEVICE_FAMILY,
       .softdevice_fwid = MOTA_SOFTDEVICE_FWID,
       .app_base = MOTA_APP_BASE,
-      .layout_abi = BOOTLOADER_UPDATE_LAYOUT_ABI,
+      .layout_abi =
+#if defined(MOTA_PREAPP_PAGES)
+        2u, // SWD-only split layout. Not compatible with any SoftDevice.
+#else
+        BOOTLOADER_UPDATE_LAYOUT_ABI,
+#endif
       .compat_flags = 0,
       .reserved = 0,
     },

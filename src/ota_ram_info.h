@@ -53,6 +53,9 @@ typedef struct {
   } app;
 #endif
   uint8_t spill[8];  // MOTAFS01: work pages and read-only InternalFS page map.
+#if defined(MOTA_PREAPP_PAGES)
+  uint8_t preapp[8]; // MOTAGP11 immediately follows MOTAFS01.
+#endif
 } mota_ram_capabilities_t;
 
 #if defined(MOTA_RAK_AUTO_STORE) || defined(MOTA_SD_DUAL_STORE)

@@ -279,8 +279,13 @@ uint32_t dfu_init_prevalidate(uint8_t * p_init_data,
 	{
 		uint16_t const required_softdevice =
 			uint16_decode(p_init_data + softdevice_offset + (i * sizeof(uint16_t)));
+#if defined(MOTA_PREAPP_PAGES)
+		// The old FWID address has no meaning on a split-layout board.
+		if (required_softdevice == DFU_SOFTDEVICE_ANY)
+#else
 		if (required_softdevice == DFU_SOFTDEVICE_ANY ||
 			required_softdevice == SD_FWID_GET(MBR_SIZE))
+#endif
 		{
 			// Found a match. Break the loop.
 			break;

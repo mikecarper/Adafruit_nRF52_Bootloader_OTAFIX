@@ -263,6 +263,38 @@ both XIAO and GAT562 sources, the pinned GAT562 receiver prerequisite, exact
 identity gating, and content checksums. Historical nonrelease 2.4.5
 qualification used packed version `0x02040501`.
 
+### Experimental MBR-only hybrid staging
+
+The Make-only lab profile supports `heltec_t096` and `wiscore_rak3401`.
+Build each with the board-qualified compiler and host packer installed.
+
+```sh
+make BOARD=heltec_t096 MOTA_PREAPP_PAGES=11 MOTA_BOOTLOADER_TEST_BUILD=1 \
+  MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=0x020416FE all
+make -C test readback_preapp_test dfu_image_policy_preapp_test
+(cd test && ./readback_preapp_test && ./dfu_image_policy_preapp_test)
+```
+
+The `*-preapp11_mbr.hex` output is for a clean SWD installation with a
+separately verified backup. The HEX omits S140, the application and activation
+settings. Applying a sparse HEX alone will leave any old S140 installation in
+place. A surviving S140 signature or v6/v7 size word halts startup. The app
+must link at `0x26000` and use its own controller and NVMC flash driver. The
+MBR and activation settings remain protected. This profile supports USB app
+recovery when unlocked. BLE recovery, loader replacement and SoftDevice
+installation are disabled. Keep SWD available to restore the original layout.
+
+The loader advertises `MOTAGP11` immediately after `MOTAFS01`. A format-2
+hybrid source starts with its ordinary flash prefix, then 64 KiB of retained
+SRAM, two work pages, up to eleven dedicated pages starting at `0x1B000`,
+then the selected settings pages. The high byte of the handoff's reserved
+field counts the dedicated pages in ascending order, including a final partial
+page. Bits 1 through 6 still select settings pages. The exact count and the
+full container digest are checked before application writes. The extra 44 KiB
+is staging space only. No page is borrowed based on its erased contents.
+
+### Historical qualification
+
 The OTAFIX 2.4.6 hybrid-source tests split authenticated format-2 application
 containers at a page-aligned boundary between internal flash and the fixed top
 64 KiB SRAM arena. They exercise reads across the boundary, full-container

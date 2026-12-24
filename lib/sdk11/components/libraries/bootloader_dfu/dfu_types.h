@@ -60,9 +60,15 @@
 #define NRF_UICR_BOOT_START_ADDRESS         (NRF_UICR_BASE + 0x14)      /**< Register where the bootloader start address is stored in the UICR register. */
 #define NRF_UICR_MBR_PARAMS_PAGE_ADDRESS    (NRF_UICR_BASE + 0x18)      /**< Register where the mbr params page is stored in the UICR register. (Only in use in nRF52 MBR).*/
 
+// The split profile reserves the entire low range even without a SoftDevice.
+#if defined(MOTA_PREAPP_PAGES)
+  #include "ota_preapp.h"
+  #define CODE_REGION_1_START MOTA_PREAPP_END
+#else
 // Application address is either after MBR or SD (if existed)
 #define CODE_REGION_1_START                 (is_sd_existed() ? SD_SIZE_GET(MBR_SIZE) : MBR_SIZE)       /**< This field should correspond to the size of Code Region 0, (which is identical to Start of Code Region 1), found in UICR.CLEN0 register. This value is used for compile safety, as the linker will fail if application expands into bootloader. Runtime, the bootloader will use the value found in UICR.CLEN0. */
 
+#endif
 #define SOFTDEVICE_REGION_START             MBR_SIZE                    /**< This field should correspond to start address of the bootloader, found in UICR.RESERVED, 0x10001014, register. This value is used for sanity check, so the bootloader will fail immediately if this value differs from runtime value. The value is used to determine max application size for updating. */
 #define CODE_PAGE_SIZE                      0x1000                      /**< Size of a flash codepage. Used for size of the reserved flash space in the bootloader region. Will be runtime checked against NRF_UICR->CODEPAGESIZE to ensure the region is correct. */
 
@@ -87,12 +93,17 @@
 #endif
 
 static inline bool is_sd_existed(void) {
+#if defined(MOTA_PREAPP_PAGES)
+  // main checks the low identification words before starting any transport.
+  return false;
+#else
   const uint32_t size = SD_SIZE_GET(MBR_SIZE);
   // A reset can leave the magic intact but the size word partially erased.
   return *((uint32_t *)(SOFTDEVICE_INFO_STRUCT_ADDRESS + 4)) == SD_MAGIC_NUMBER &&
          size > MBR_SIZE + SOFTDEVICE_INFO_STRUCT_OFFSET &&
          size <= BOOTLOADER_REGION_START - DFU_APP_DATA_RESERVED - CODE_PAGE_SIZE &&
          (size & (CODE_PAGE_SIZE - 1u)) == 0;
+#endif
 }
 
 #define DFU_REGION_TOTAL_SIZE           (BOOTLOADER_REGION_START - CODE_REGION_1_START)                 /**< Total size of the region between SD and Bootloader. */

@@ -25,6 +25,19 @@ def read_bytes(image, address, size):
     return bytes(image[address + offset] for offset in range(size))
 
 
+def preapp_layout_valid(image, start, size):
+    # The SWD loader (optionally plus the MBR) must leave all of low flash
+    # after the MBR free. Require the exact, uncompressed capability chain.
+    if (start, size) != (0xF4000, 0xA000):
+        return False
+    if any(lo < start and hi > 0x1000 for lo, hi in image.segments()):
+        return False
+    marker = b"MOTARAMA" + struct.pack("<HHI", 1, 72, 65536)
+    region = image.tobinstr(start=start, size=size)
+    return (region.count(marker) == 1 and region.index(marker) % 4 == 0
+            and marker + b"MOTAFS01MOTAGP11" in region)
+
+
 def find_manifest(image):
     signature = struct.pack("<II", MAGIC0, MAGIC1)
     matches = []
@@ -59,11 +72,13 @@ def find_manifest(image):
             and ext_size == EXT_SIZE
             and boot_version not in (0, 0xFFFFFFFF)
             and boot_version & 0xFF
-            and sd_family not in (0, 0xFFFF)
-            and sd_fwid not in (0, 0xFFFF)
             and app_base != 0
             and app_base % 0x1000 == 0
-            and layout_abi == 1
+            and ((layout_abi == 1 and sd_family not in (0, 0xFFFF)
+                  and sd_fwid not in (0, 0xFFFF))
+                 or (layout_abi == 2 and sd_family == sd_fwid == 0
+                     and app_base == 0x26000
+                     and preapp_layout_valid(image, image_start, image_size)))
             and compat_flags == 0
             and reserved == 0
         ):

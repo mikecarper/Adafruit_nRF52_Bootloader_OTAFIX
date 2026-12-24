@@ -35,6 +35,28 @@ ifeq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
   $(warning R_ recovery profile: manual bootloader replacement retains basic compatibility checks)
 endif
 
+# Opt-in, SWD-only lab layout. Never emit a mixed SoftDevice archive or a
+# bootloader update for an existing production installation.
+ifneq ($(MOTA_PREAPP_PAGES),)
+  ifneq ($(MOTA_PREAPP_PAGES):$(MOTA_BOOTLOADER_TEST_BUILD),11:1)
+    $(error MOTAGP11 requires MOTA_PREAPP_PAGES=11 and MOTA_BOOTLOADER_TEST_BUILD=1)
+  endif
+  ifeq ($(strip $(MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE)),)
+    $(error MOTAGP11 requires a test version)
+  endif
+  ifeq ($(filter heltec_t096 wiscore_rak3401,$(BOARD)),)
+    $(error MOTAGP11 supports only heltec_t096 and wiscore_rak3401)
+  endif
+  ifneq ($(filter 1,$(RECOVERY_ALLOW_ALL_BOARDS) $(SIGNED_FW) $(DUALBANK_FW) $(DEBUG) $(SECURE_DFU_TEST)),)
+    $(error MOTAGP11 requires the dedicated single-bank lab profile)
+  endif
+  ifneq ($(filter-out all clean,$(MAKECMDGOALS)),)
+    $(error MOTAGP11 generates only an MBR + loader hex via make all)
+  endif
+  override DUAL_BLE_DFU := 0
+  CFLAGS += -DMOTA_PREAPP_PAGES=11
+endif
+
 # Select the board before loading board-specific configuration.
 BOARD_LIST := $(sort $(notdir $(patsubst %/,%,$(dir $(wildcard src/boards/*/board.mk)))))
 
@@ -186,6 +208,9 @@ endif
 
 # compiled file name
 OUT_NAME = $(BOARD)_bootloader-$(GIT_VERSION)
+ifneq ($(MOTA_PREAPP_PAGES),)
+OUT_NAME := $(OUT_NAME)-preapp11
+endif
 ifeq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
 OUT_NAME = R_$(BOARD)_bootloader-$(patsubst R_%,%,$(GIT_VERSION))
 endif
@@ -320,6 +345,12 @@ ifeq ($(MOTA_APP_BASE),)
 endif
 
 #----------------------------------
+# Split firmware still uses the SDK headers for Nordic MBR calls.
+ifneq ($(MOTA_PREAPP_PAGES),)
+MOTA_SOFTDEVICE_FAMILY := 0
+MOTA_SOFTDEVICE_FWID := 0
+endif
+
 # ANT_LICENSE_KEY handling
 #----------------------------------
 ifdef ANT_LICENSE_KEY
@@ -383,6 +414,9 @@ endif
 
 ifeq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
 PACKED_VARIANT := $(filter $(BOARD),$(file <tools/packed_recovery_boards.txt))
+endif
+ifneq ($(MOTA_PREAPP_PAGES),)
+PACKED_VARIANT += $(BOARD)
 endif
 ifeq ($(DUALBANK_FW),1)
 PACKED_VARIANT += $(filter $(BOARD),heltec_t096 heltec_t114)
@@ -906,7 +940,11 @@ else
   DEFAULT_DFU_ZIP = $(BUILD)/$(MERGED_FILE).zip
 endif
 
+ifneq ($(MOTA_PREAPP_PAGES),)
+all: $(BUILD)/$(OUT_NAME)_mbr.hex
+else
 all: $(BUILD)/$(OUT_NAME).out $(BUILD)/$(OUT_NAME)_mbr.hex $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(MERGED_FILE).hex $(DEFAULT_DFU_ZIP)
+endif
 
 .PHONY: signed-package-skipped
 signed-package-skipped:

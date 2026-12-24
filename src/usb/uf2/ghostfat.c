@@ -153,12 +153,17 @@ STATIC_ASSERT(FAT_ENTRIES_PER_SECTOR                       ==       256); // FAT
 #endif
 
 #if !defined(UF2_EMPTY_RECOVERY_FILES)
+#if defined(MOTA_PREAPP_PAGES)
+  #define UF2_STACK_INFO "SoftDevice: none (MOTAGP11)\r\n"
+#else
+  #define UF2_STACK_INFO "SoftDevice: S" STR(MOTA_SOFTDEVICE_FAMILY) " " STR(MOTA_SOFTDEVICE_FWID) "\r\n"
+#endif
 #define INFO_UF2_INITIAL_CONTENT                                                   \
   "UF2 Bootloader " UF2_VERSION "\r\n"                                             \
   "Model: " UF2_PRODUCT_NAME "\r\n"                                                \
   "Board-ID: " UF2_BOARD_ID "\r\n"                                                 \
   UF2_BUILD_DATE_LINE                                                              \
-  "SoftDevice: S" STR(MOTA_SOFTDEVICE_FAMILY) " " STR(MOTA_SOFTDEVICE_FWID) "\r\n"
+  UF2_STACK_INFO
 
 static char const infoUf2File[] = INFO_UF2_INITIAL_CONTENT;
 
@@ -643,9 +648,11 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
       update_kind = UF2_UPDATE_KIND_APPLICATION;
       break;
 
+#if !defined(MOTA_PREAPP_PAGES)
     case CFG_UF2_FAMILY_BOOT_ID:
       update_kind = UF2_UPDATE_KIND_BOOTLOADER;
       break;
+#endif
 
     default:
       return -1;

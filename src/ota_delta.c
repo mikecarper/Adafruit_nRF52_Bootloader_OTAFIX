@@ -144,7 +144,7 @@ __attribute__((used, aligned(4))) const mota_bl_info_t g_mota_bl_info = {
 #elif defined(MOTA_QSPI_FLASH) && (!defined(MOTA_RAK_AUTO_STORE) || !defined(MOTA_INTERNAL_BOOTLOADER_UPDATE))
   (uint16_t)((1u << 0) | (1u << 2)), // QSPI: full images and in-place deltas
   {MOTA_QSPI_STORAGE_FLAGS, 0, 0, 0},
-#elif defined(MOTA_INTERNAL_BOOTLOADER_UPDATE)
+#elif defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) && !defined(MOTA_PREAPP_PAGES)
   (uint16_t)((1u << 0) | (1u << 2)), // internal staging: bootloader full image + app in-place delta
   {MOTA_BOOT_UPDATE_STORAGE_FLAGS, 0, 0, 0},
 #else
@@ -185,6 +185,9 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
   },
 #endif
   .spill = {'M', 'O', 'T', 'A', 'F', 'S', '0', '1'},
+#if defined(MOTA_PREAPP_PAGES)
+  .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '1', '1'},
+#endif
 };
 #endif
 
@@ -505,6 +508,11 @@ static uint8_t g_hybrid_work[2 * PAGE];
 static int hybrid_handoff_take(void) {
   hybrid_handoff_read_and_consume(&g_hybrid);
 
+#if defined(MOTA_PREAPP_PAGES)
+  uint32_t sd_info[2];
+  fl_read(0x3004u, sd_info, sizeof(sd_info));
+  if (APP_BASE != MOTA_PREAPP_END || !mota_preapp_layout_safe(sd_info[0], sd_info[1])) goto invalid;
+#endif
   if (resetreas_get() != MOTA_RESETREAS_SOFTWARE || !mota_hybrid_handoff_valid(&g_hybrid) ||
       (g_hybrid.flash_start & (PAGE - 1u)) != 0u || (g_hybrid.flash_len & (PAGE - 1u)) != 0u ||
       g_hybrid.flash_start < APP_BASE || g_hybrid.flash_start > UINT32_MAX - g_hybrid.flash_len) {
@@ -579,8 +587,24 @@ static int hybrid_staged_read(uint32_t address, void *dst, uint32_t len) {
     out += n;
     len -= n;
   }
+  if (!len) return 1;
+  unsigned mask = g_hybrid.reserved;
   offset -= sizeof(g_hybrid_work);
-  for (unsigned mask = g_hybrid.reserved, page = 0; mask && len; mask >>= 1, page++) {
+#if defined(MOTA_PREAPP_PAGES)
+  mask &= 0x7eu;
+  const uint32_t preapp_len = (g_hybrid.reserved >> 8) * PAGE;
+  if (offset < preapp_len) {
+    uint32_t n = preapp_len - offset;
+    if (n > len) n = len;
+    fl_read(MOTA_PREAPP_START + offset, out, n);
+    if (n == len) return 1;
+    offset += n;
+    out += n;
+    len -= n;
+  }
+  offset -= preapp_len;
+#endif
+  for (unsigned page = 0; mask && len; mask >>= 1, page++) {
     if (!(mask & 1u)) continue;
     if (offset >= PAGE) {
       offset -= PAGE;
@@ -1821,6 +1845,9 @@ __attribute__((noinline, noclone)) static bool apply_bootloader_update(void) {
   const uint32_t source = gpregret2_get();
   gpregret_set(0); // consume first: every validation/copy failure is fail-closed
   gpregret2_set(GPREGRET2_BL_GATE);
+#if defined(MOTA_PREAPP_PAGES)
+  return fail_apply(GPREGRET2_BL_POLICY);
+#endif
 #if defined(MOTA_APP_PREPARED_BOOTLOADER)
   if (source == MOTA_RAW_BOOT_SOURCE) {
     return apply_prepared_bootloader();

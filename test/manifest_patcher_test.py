@@ -62,6 +62,24 @@ class ManifestPatcherTest(unittest.TestCase):
         self.assertEqual((address, start, size, name),
                          (FIXED_OFFSET, IMAGE_START, IMAGE_SIZE, "TOWER_V2_OTA"))
 
+    def test_split_loader_requires_empty_low_region_and_unique_capability(self):
+        image = envelope()
+        image.puts(FIXED_OFFSET + MODULE.HEADER_SIZE + 16, struct.pack("<HHIH", 0, 0, 0x26000, 2))
+        with self.assertRaises(ValueError):
+            MODULE.find_manifest(image)
+        marker = b"MOTARAMA" + struct.pack("<HHI", 1, 72, 65536) + b"MOTAFS01MOTAGP11"
+        image.puts(IMAGE_START + 64, marker)
+        image[0xfff] = 0
+        self.assertEqual(MODULE.find_manifest(image)[0], FIXED_OFFSET)
+        for address in (0x1000, 0x3004, 0x1b000, 0x25fff):
+            image[address] = 0xff
+            with self.assertRaises(ValueError):
+                MODULE.find_manifest(image)
+            del image[address]
+        image.puts(IMAGE_START + 128, marker)
+        with self.assertRaises(ValueError):
+            MODULE.find_manifest(image)
+
     def test_relocated_only_envelope_is_rejected(self):
         with self.assertRaises(ValueError):
             MODULE.find_manifest(envelope(IMAGE_START + 0x9E00))

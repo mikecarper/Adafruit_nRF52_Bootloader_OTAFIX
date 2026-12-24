@@ -319,6 +319,14 @@ static uint8_t pending_copy_transport(void) {
 }
 
 int main(void) {
+#if defined(MOTA_PREAPP_PAGES)
+  // SWD-only installation: do not touch settings, run a pending copy, start
+  // DFU, or jump to code if an S140 installation still occupies low flash.
+  const volatile uint32_t *sd_info = (const volatile uint32_t *)0x3004u;
+  if (!mota_preapp_layout_safe(sd_info[0], sd_info[1])) {
+    for (;;) __WFE();
+  }
+#endif
   // bootloader_util_app_start() protects MBR and settings with ACL/BPROT;
   // bootloader code and MBR parameters remain writable. Adafruit BLEDfu enters with a
   // direct jump and B1, so bounce that path through a real reset before any
@@ -833,6 +841,12 @@ static void check_dfu_mode(uint8_t requested_entry) {
 
   // Enter DFU mode accordingly to input
   if (dfu_start || !valid_app) {
+#if defined(MOTA_PREAPP_PAGES)
+    // No BLE stack is present. Keep wired policy authoritative and wait for
+    // a host in USB mode instead of falling back to a reset loop.
+    _ota_dfu = false;
+    probe_usb = false;
+#endif
     if (wired_locked) {
       _ota_dfu = true;
       probe_usb = false;
