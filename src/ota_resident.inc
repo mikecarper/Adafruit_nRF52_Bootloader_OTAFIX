@@ -45,6 +45,16 @@ typedef struct {
 
 static const uint8_t resident_app_sha[] = MOTA_RESIDENT_APP_SHA;
 _Static_assert(sizeof(resident_app_sha) == 32, "Need the complete application SHA-256");
+#if defined(MOTA_RESIDENT_APP2_SIZE) != defined(MOTA_RESIDENT_APP2_SHA)
+  #error "The second resident app needs both size and SHA-256"
+#endif
+#if defined(MOTA_RESIDENT_APP2_SIZE)
+_Static_assert(MOTA_RESIDENT_APP2_SIZE > ENDF_LEN && MOTA_RESIDENT_APP2_SIZE <= RESIDENT_APP_LIMIT,
+               "Second resident application exceeds the 696 KiB limit");
+static const uint8_t resident_app2_sha[] = MOTA_RESIDENT_APP2_SHA;
+_Static_assert(sizeof(resident_app2_sha) == 32, "Need the complete second application SHA-256");
+#endif
+
 static const resident_pin_t resident_zephyr = {
   MOTA_RESIDENT_BOARD | 1u, RESIDENT_Z_SIZE, MOTA_RESIDENT_ZEPHYR_SHA, MOTA_RESIDENT_ZEPHYR_FILE_SHA
 };
@@ -73,11 +83,26 @@ static const resident_pin_t *resident_identity(void) {
   return region_hash_valid(RESIDENT_START, pin->size, pin->image, false, UINT32_MAX) ? pin : NULL;
 }
 
+// The two builds can have identical lengths. Match each complete digest to
+// its own length, both before applying a delta and on every resident reboot.
+static bool resident_app_allowed(uint32_t size, const uint8_t digest[32]) {
+  if (size == MOTA_RESIDENT_APP_SIZE && !memcmp(digest, resident_app_sha, 32u)) return true;
+#if defined(MOTA_RESIDENT_APP2_SIZE)
+  if (size == MOTA_RESIDENT_APP2_SIZE && !memcmp(digest, resident_app2_sha, 32u)) return true;
+#endif
+  return false;
+}
+
+static bool resident_app_at_size(uint32_t size, uint32_t limit) {
+  if (size > limit) return false;
+  uint8_t endf[8], digest[32];
+  fl_read(APP_BASE + size - ENDF_LEN, endf, sizeof(endf));
+  if (memcmp(endf, ENDF, 4u) || rd_u32(endf + 4u) != size - ENDF_LEN) return false;
+  sha256_region(APP_BASE, size, digest);
+  return resident_app_allowed(size, digest);
+}
+
 static bool resident_app_valid(void) {
-  uint8_t endf[8];
-  fl_read(APP_BASE + MOTA_RESIDENT_APP_SIZE - ENDF_LEN, endf, sizeof(endf));
-  if (memcmp(endf, ENDF, 4u) ||
-      rd_u32(endf + 4u) != MOTA_RESIDENT_APP_SIZE - ENDF_LEN) return false;
 #ifdef OTA_DELTA_HOST_TEST
   uint32_t stored = 0;
   bool const bounded = otah_crc_bound_app_size(&stored);
@@ -88,8 +113,14 @@ static bool resident_app_valid(void) {
   bool const bounded = settings->bank_0 == BANK_VALID_APP_V && settings->bank_0_size != 0;
   uint32_t const stored = bounded ? bootloader_app_size(settings->bank_0_size) : 0;
 #endif
-  if (bounded && (stored < MOTA_RESIDENT_APP_SIZE || stored > RESIDENT_APP_LIMIT)) return false;
-  return region_hash_valid(APP_BASE, MOTA_RESIDENT_APP_SIZE, resident_app_sha, false, UINT32_MAX);
+  const uint32_t limit = bounded ? stored : RESIDENT_APP_LIMIT;
+  if (limit > RESIDENT_APP_LIMIT) return false;
+  if (resident_app_at_size(MOTA_RESIDENT_APP_SIZE, limit)) return true;
+#if defined(MOTA_RESIDENT_APP2_SIZE) && MOTA_RESIDENT_APP2_SIZE != MOTA_RESIDENT_APP_SIZE
+  return resident_app_at_size(MOTA_RESIDENT_APP2_SIZE, limit);
+#else
+  return false;
+#endif
 }
 
 // Only the pinned bridge uses this split layout. In both directions the

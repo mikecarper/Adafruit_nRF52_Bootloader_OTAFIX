@@ -40,7 +40,10 @@ bool ota_sd_read_bytes(uint32_t sector, uint32_t offset, void *dst, uint32_t len
 #endif
 
 // ----- simulated flash + a pre-apply SNAPSHOT used to model the LTO stale read -----
-#if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
+#if defined(MOTA_RESIDENT_BRIDGE)
+  #define FLASH_LEN 0x100000u  // Includes the resident journal at 0xFF080.
+static unsigned flash_mutations;
+#elif defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
   #define FLASH_LEN (MOTA_NRF52_APP_END + 7u * MOTA_NRF52_FLASH_PAGE)
 #else
   #define FLASH_LEN MOTA_NRF52_APP_END
@@ -98,6 +101,9 @@ void otah_read(uint32_t a, void* d, uint32_t n) {
     }
 }
 void     otah_erase(uint32_t page) {
+#if defined(MOTA_RESIDENT_BRIDGE)
+    ++flash_mutations;
+#endif
     if (page >= g_ws_lo && page < g_ws_hi && g_bank0 != 0xFF) g_app_write_while_valid++;
     if (page >= g_ws_hi && g_bank0 == 0xFF) g_app_write_past_source++;
     memset(FLASH + page, 0xFF, MOTA_NRF52_FLASH_PAGE);
@@ -110,6 +116,9 @@ void     otah_erase(uint32_t page) {
     }
 }
 void     otah_write_words(uint32_t a, const uint32_t* s, uint32_t nw) {
+#if defined(MOTA_RESIDENT_BRIDGE)
+    ++flash_mutations;
+#endif
     if (a >= g_ws_lo && a < g_ws_hi && g_bank0 != 0xFF) g_app_write_while_valid++;
     if (a >= g_ws_hi && g_bank0 == 0xFF) g_app_write_past_source++;
     uint32_t* dst = (uint32_t*)(FLASH + a);
@@ -398,6 +407,98 @@ static bool run_hybrid_case(const uint8_t *mota, uint32_t total,
 #endif
 #endif
 
+#if defined(MOTA_RESIDENT_BRIDGE)
+// Model the approved delta and both resident transitions on the same NOR.
+// Update the manifest before creating the handoff to exercise the pin gate
+// even when the incoming container digest and transfer geometry are valid.
+static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
+                                    uint32_t prefix, bool start_sd) {
+    resident_is_sd = start_sd;
+    for (unsigned fault = 0; fault <= 3; ++fault) {
+        uint8_t saved[64];
+        memcpy(saved, g_mota, sizeof(saved));
+        if (fault == 0) g_mota[9] &= ~MFLAG_SIGNED;
+        if (fault == 1) g_mota[63] ^= 1; // Last byte of the full app hash.
+        if (fault == 2) { // Wrong size with the second app digest.
+            uint32_t wrong_size = (uint32_t)g_base_n + (g_base_n == g_exp_n);
+            for (unsigned i = 0; i < 4; ++i) g_mota[19 + i] = (uint8_t)(wrong_size >> (8 * i));
+        }
+        if (prefix) stage_hybrid(g_mota, (uint32_t)g_mota_n, prefix);
+        else stage_flash();
+        memcpy(g_mota, saved, sizeof(saved));
+        if (start_sd) memcpy(FLASH + 0x1000, sd + 797, 151552);
+        else memcpy(FLASH + 0x1000, zephyr + 413, 53248);
+        if (ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != start_sd) return false;
+        if (fault == 3) break;
+        flash_mutations = 0;
+        if (ota_delta_check_and_apply() || g_gpregret2 != 0xBD || flash_mutations ||
+            g_settings_writes || !g_committed) return false;
+    }
+    printf("[GP24] %s delta source=0x%X flash=%u suffix=%u map=0x%04X\n",
+           start_sd ? "S140" : "Zephyr", g_write_start, prefix ? prefix : (unsigned)g_mota_n,
+           HYBRID_HANDOFF.ram_len, HYBRID_HANDOFF.reserved);
+    g_ws_lo = APP_BASE;
+    g_ws_hi = g_write_start;
+    memcpy(SNAPSHOT, FLASH, FLASH_LEN);
+    if (!resident_app_valid() || !ota_delta_check_and_apply() || !g_committed ||
+        g_size != g_exp_n || memcmp(FLASH + APP_BASE, g_expect, g_exp_n) || !resident_app_valid() ||
+        memcmp(FLASH, SNAPSHOT, APP_BASE) ||
+        memcmp(FLASH + MOTA_NRF52_APP_END, SNAPSHOT + MOTA_NRF52_APP_END, 7u * PAGE)) return false;
+
+    for (unsigned step = 0; step < 2; ++step) {
+        bool to_sd = start_sd == (step != 0);
+        uint8_t *stage = FLASH + 0xDF000;
+        if (to_sd) {
+            memcpy(stage, sd, 797 + 53248);
+            memcpy(FLASH + 0x0E000, sd + 797 + 53248, 98304);
+            memcpy(stage + 797 + 53248, sd + 797 + 151552, 5);
+        } else {
+            memcpy(stage, zephyr, 53666);
+        }
+        memcpy(stage + 201, "APRV", 4);
+        g_gpregret = RESIDENT_APPLY;
+        if (ota_resident_boot() != OTA_RESIDENT_RESET || g_gpregret2 != 0xB8u ||
+            ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != to_sd ||
+            memcmp(FLASH + APP_BASE, g_expect, g_exp_n)) return false;
+    }
+    return true;
+}
+
+static bool resident_after_delta(const char *sd_path, const char *zephyr_path) {
+    if (g_mota_n < 210 || g_mota_n > MOTA_NRF52_APP_END - APP_BASE ||
+        g_base_n <= ENDF_LEN || g_base_n > RESIDENT_APP_LIMIT || g_exp_n > RESIDENT_APP_LIMIT) return false;
+    uint32_t prefix = 0;
+    if (g_write_start < APP_BASE + g_base_n) {
+        // Keep the declared detools workspace intact, then use the longest
+        // page-aligned internal prefix that still fits above it.
+        unsigned power = g_mota[27];
+        if (!power || power > 24) return false;
+        uint32_t block = 1u << power;
+        uint32_t payload = rd_u32(g_mota + 23);
+        if (payload > g_mota_n) return false;
+        uint32_t offset = sizeof(mota_fixed_header_t) + ((payload + block - 1u) / block) * 4u;
+        uint32_t workspace;
+        if (offset + 5 > g_mota_n || !dt_header_u32(g_mota + offset + 1, 4, &workspace) ||
+            workspace < g_base_n || workspace > MOTA_NRF52_APP_END - APP_BASE - PAGE) return false;
+        prefix = (MOTA_NRF52_APP_END - APP_BASE - workspace) & ~(PAGE - 1u);
+        if (prefix > hybrid_flash_len_for_total(g_mota_n)) prefix = hybrid_flash_len_for_total(g_mota_n);
+        if (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE + (TEST_PREAPP_PAGES + 5u) * PAGE ||
+            (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE &&
+             APP_BASE + g_base_n + 2u * PAGE > MOTA_NRF52_APP_END - prefix)) return false;
+    }
+    uint8_t *sd, *zephyr;
+    long sd_len = load(sd_path, &sd);
+    long zephyr_len = load(zephyr_path, &zephyr);
+    bool ok = sd_len == 152354 && zephyr_len == 53666;
+    if (ok && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + 5u * PAGE))
+        ok = resident_delta_sequence(sd, zephyr, prefix, true);
+    if (ok) ok = resident_delta_sequence(sd, zephyr, prefix, false);
+    free(sd);
+    free(zephyr);
+    return ok;
+}
+#endif
+
 // [3] Source guard: the DEVICE fl_read (the on-hardware #else branch) must read flash through a
 // `volatile` pointer, or -flto reintroduces the stale-readback bug this whole file exists to prevent.
 // We can't catch a removed `volatile` behaviorally on the host, so we check the source directly.
@@ -435,11 +536,19 @@ int main(int argc, char** argv) {
 #else
     g_write_start = (uint32_t)((MOTA_NRF52_FS_START - g_mota_n) & ~(MOTA_NRF52_FLASH_PAGE - 1));
 #endif
-    if (g_write_start < MOTA_NRF52_APP_BASE + g_base_n) { fprintf(stderr, "mota overlaps app!\n"); return 2; }
 
     int fails = 0;
     int committed, matches; bool applied;
 
+#if defined(MOTA_RESIDENT_BRIDGE)
+    bool pair_only = argc == 7 && !strcmp(argv[6], "--pair-only");
+    bool pair_ok = (argc == 6 || pair_only) && resident_after_delta(argv[4], argv[5]);
+    printf("[GP24] reject unsigned/third app, apply delta, restore S140, reactivate Zephyr: %s\n",
+           pair_ok ? "PASS" : "FAIL");
+    if (pair_only) return pair_ok ? 0 : 1;
+    if (!pair_ok) fails++;
+#endif
+    if (g_write_start < MOTA_NRF52_APP_BASE + g_base_n) { fprintf(stderr, "mota overlaps app!\n"); return 2; }
     // [1] POSITIVE - coherent readback: the apply must succeed, commit, and reproduce the new image.
     printf("[1] positive (coherent readback): ");
     applied = run_case(/*stale=*/0, &committed, &matches);

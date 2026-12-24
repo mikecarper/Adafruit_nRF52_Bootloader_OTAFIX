@@ -27,10 +27,14 @@ def synthetic_pack(directory, board):
     body = original[:-56].ljust(696 * 1024 - 56, b"\xff")
     app = body + b"EndF" + struct.pack("<I", len(body)) + sha(body)[:8] + original[-40:]
     (directory / "app.bin").write_bytes(app)
+    # Same length, different build. Length alone must not pick the first pin.
+    body2 = body[:-1] + b"\x01"
+    app2 = body2 + b"EndF" + struct.pack("<I", len(body2)) + sha(body2)[:8] + original[-40:]
+    (directory / "app2.bin").write_bytes(app2)
     sd = IntelHex(str(ROOT / "lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_softdevice.hex"))
     zephyr = bytearray((index ^ (index >> 8)) & 255 for index in range(53248))
     struct.pack_into("<II", zephyr, 0, 0x20010000, 0x1041)
-    pins = {"APP": sha(app)}
+    pins = {"APP": sha(app), "APP2": sha(app2)}
     for name, identifier, image in [
         ("S140", 2, sd.tobinstr(start=0x1000, size=151552)),
         ("ZEPHYR", 1, zephyr),
@@ -48,11 +52,12 @@ def synthetic_pack(directory, board):
         print("#define MOTA_RESIDENT_BOARD", hex(board), file=config)
         print("#define MOTA_RESIDENT_PREAPP_PAGES 24u", file=config)
         print("#define MOTA_RESIDENT_APP_SIZE", len(app), file=config)
+        print("#define MOTA_RESIDENT_APP2_SIZE", len(app2), file=config)
         for name, digest in pins.items():
             print("#define MOTA_RESIDENT_" + name + "_SHA", "{" + ",".join(map(str, digest)) + "}", file=config)
 
 
-def run(pack, build, board):
+def run(pack, build, board, app_delta):
     pid, name = ("0x0029", "3401_DFU") if board == 0x5A340100 else ("0x0071", "T096_DFU")
     flags = [
         os.environ.get("CC", "cc"), "-O2", "-std=c11", "-Wall", "-Wextra",
@@ -63,32 +68,81 @@ def run(pack, build, board):
         "-DMOTA_RESIDENT_BRIDGE=1", "-DMOTA_RESIDENT_BUILD_BOARD=" + hex(board),
         "-include", str(pack / "resident.h"), "src/usb/uf2/bootloader_image.c", "src/sha256.c",
     ]
-    # A pin for a one-byte-larger app must fail even if signed correctly.
-    oversized = build / "oversized.h"
-    oversized.write_text("#undef MOTA_RESIDENT_APP_SIZE\n#define MOTA_RESIDENT_APP_SIZE 712705u\n",
-                         encoding="ascii")
-    reject = subprocess.run(flags + ["-include", str(oversized), "-fsyntax-only",
-                                     "test/resident_bridge_test.c"],
-                            cwd=ROOT, capture_output=True, text=True)
-    if not reject.returncode or "exceeds the 696 KiB limit" not in reject.stderr:
-        raise AssertionError("oversized app pin did not trigger the resident size guard")
-    for name, sources, arguments in [
-        ("roundtrip", ["test/resident_bridge_test.c"], [pack / f for f in ("app.bin", "s140.mota", "zephyr.mota")]),
-        ("readback", ["test/readback_test.c", "src/detools/detools.c"], []),
+    # Invalid app pairs and partial digests must not produce a loader.
+    invalid = build / "invalid.h"
+    for defines, error in [
+        ("#undef MOTA_RESIDENT_APP_SIZE\n#define MOTA_RESIDENT_APP_SIZE 712705u", "696 KiB limit"),
+        ("#define MOTA_RESIDENT_APP2_SIZE 712705u\n"
+         "#define MOTA_RESIDENT_APP2_SHA MOTA_RESIDENT_APP_SHA", "696 KiB limit"),
+        ("#define MOTA_RESIDENT_APP2_SIZE 4096u", "both size and SHA-256"),
+        ("#define MOTA_RESIDENT_APP2_SHA MOTA_RESIDENT_APP_SHA", "both size and SHA-256"),
+        ("#define MOTA_RESIDENT_APP2_SIZE 4096u\n"
+         "#define MOTA_RESIDENT_APP2_SHA {0}", "complete second application SHA-256"),
     ]:
-        binary = build / name
-        subprocess.run(flags + sources + ["-o", binary], check=True, cwd=ROOT)
-        subprocess.run([binary] + arguments, check=True, cwd=ROOT / "test")
+        invalid.write_text("#undef MOTA_RESIDENT_APP2_SIZE\n#undef MOTA_RESIDENT_APP2_SHA\n"
+                           + defines + "\n", encoding="ascii")
+        reject = subprocess.run(flags + ["-include", str(invalid), "-fsyntax-only",
+                                         "test/resident_bridge_test.c"],
+                                cwd=ROOT, capture_output=True, text=True)
+        if not reject.returncode or error not in reject.stderr:
+            raise AssertionError("invalid app pins did not trigger " + error)
+
+    files = [pack / f for f in ("app.bin", "s140.mota", "zephyr.mota")]
+    if "MOTA_RESIDENT_APP2_SIZE" in (pack / "resident.h").read_text(encoding="ascii"):
+        second = pack / "app2.bin"
+        if not second.is_file():
+            raise ValueError("paired resident.h requires app2.bin")
+        files.append(second)
+    binary = build / "roundtrip"
+    subprocess.run(flags + ["test/resident_bridge_test.c", "-o", binary], check=True, cwd=ROOT)
+    subprocess.run([binary] + files, check=True, cwd=ROOT / "test")
+
+    if app_delta:
+        if len(files) != 4:
+            raise ValueError("the supplied delta requires paired app pins")
+        stage = app_delta.read_bytes()
+        if not 210 <= len(stage) <= 0xed000 - 0x26000 or stage[:4] != b"mOTA":
+            raise ValueError("invalid internal app delta")
+        binary = build / "paired-delta"
+        subprocess.run(flags + ["test/readback_test.c", "src/detools/detools.c", "-o", binary],
+                       check=True, cwd=ROOT)
+        subprocess.run([binary, files[0], app_delta.resolve(), files[3],
+                        files[1], files[2], "--pair-only"], check=True, cwd=ROOT / "test")
+
+    # Exercise the actual detools fixture with its own exact, unequal-size
+    # pair of app pins. Keep the same board and resident package digests.
+    vectors = ROOT / "test/vectors"
+    pins = build / "delta-pins.h"
+    with pins.open("w", encoding="ascii") as header:
+        for key, filename in (("APP", "base.img"), ("APP2", "new.img")):
+            data = (vectors / filename).read_bytes()
+            prefix = "MOTA_RESIDENT_" + key
+            print("#undef", prefix + "_SIZE", file=header)
+            print("#undef", prefix + "_SHA", file=header)
+            print("#define", prefix + "_SIZE", len(data), file=header)
+            print("#define", prefix + "_SHA", "{" + ",".join(map(str, sha(data))) + "}", file=header)
+    # The loader consumes the application's approval. This test-only
+    # fixture exercises signed-flag policy, not signature verification.
+    delta = bytearray((vectors / "delta.mota").read_bytes())
+    delta[9] |= 2
+    signed = build / "approved-test.mota"
+    signed.write_bytes(delta)
+    binary = build / "readback"
+    subprocess.run(flags + ["-include", str(pins), "test/readback_test.c",
+                             "src/detools/detools.c", "-o", binary], check=True, cwd=ROOT)
+    subprocess.run([binary, vectors / "base.img", signed, vectors / "new.img",
+                    pack / "s140.mota", pack / "zephyr.mota"], check=True, cwd=ROOT / "test")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pack", type=Path, help="Directory containing app.bin, s140.mota, zephyr.mota, resident.h")
     parser.add_argument("--board", choices=("rak3401", "t096"), default="rak3401")
+    parser.add_argument("--delta", type=Path, help="Previously verified app.bin to app2.bin delta")
     args = parser.parse_args()
     target = 0x5A340100 if args.board == "rak3401" else 0x5A009600
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         if not args.pack:
             synthetic_pack(root, target)
-        run(args.pack.resolve() if args.pack else root, root, target)
+        run(args.pack.resolve() if args.pack else root, root, target, args.delta)

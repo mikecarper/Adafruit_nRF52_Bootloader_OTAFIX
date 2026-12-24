@@ -11,7 +11,7 @@
 static uint8_t flash[0x100000], snapshot[sizeof(flash)];
 static uint8_t container[152354];
 static bool installing_s140;
-static unsigned request, result, reason, writes, cut, faults, bound;
+static unsigned request, result, reason, writes, cut, faults, bound, live_size;
 static jmp_buf power_cut;
 
 void otah_read(uint32_t addr, void *dst, uint32_t size) {
@@ -65,7 +65,7 @@ static void start(unsigned cmd, unsigned reset) {
   request = cmd;
   reason = reset;
   writes = cut = faults = result = 0;
-  bound = MOTA_RESIDENT_APP_SIZE;
+  bound = live_size;
 }
 
 static void check_boot(bool sd) {
@@ -189,17 +189,39 @@ static void run(const char *file, const resident_pin_t *pin) {
          sd ? "S140" : "Zephyr", operations);
 }
 
+static void activate(const char *file, uint32_t size) {
+  memset(flash + APP_BASE, 255, RESIDENT_APP_LIMIT);
+  load(file, flash + APP_BASE, size);
+  live_size = size;
+  start(0, 0);
+  assert(resident_app_valid());
+  bound = size - 1;
+  assert(!resident_app_valid());
+}
+
 int main(int argc, char **argv) {
+#if defined(MOTA_RESIDENT_APP2_SIZE)
+  assert(argc == 5);
+#else
   assert(argc == 4);
+#endif
   assert(RESIDENT_STAGE == 0xDF000u && RESIDENT_APP_LIMIT == 712704u &&
          RESIDENT_TOTAL(RESIDENT_Z_SIZE) == 53248u + 413u + 5u);
   assert(RESIDENT_TRAILER(RESIDENT_SD_SIZE) == 0xEC31Du &&
          RESIDENT_TOTAL(RESIDENT_SD_SIZE) == 151552u + 797u + 5u);
   memset(flash, 255, sizeof(flash));
-  load(argv[1], flash + APP_BASE, MOTA_RESIDENT_APP_SIZE);
+  activate(argv[1], MOTA_RESIDENT_APP_SIZE);
   load(argv[2], container, sizeof(container));
   memcpy(flash + RESIDENT_START, container + 797u, RESIDENT_SD_SIZE);
   run(argv[3], &resident_zephyr);
+#if defined(MOTA_RESIDENT_APP2_SIZE)
+  // Model app replacement while Zephyr owns the radio. Both residents
+  // must be reachable under the new app and again after reactivation.
+  activate(argv[4], MOTA_RESIDENT_APP2_SIZE);
+  run(argv[2], &resident_s140);
+  run(argv[3], &resident_zephyr);
+  activate(argv[1], MOTA_RESIDENT_APP_SIZE);
+#endif
   run(argv[2], &resident_s140);
   return 0;
 }

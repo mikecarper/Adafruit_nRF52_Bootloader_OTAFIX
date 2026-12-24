@@ -2135,6 +2135,15 @@ static bool ota_apply_requested(void) {
     gpregret2_set(0xB3);
     goto reject;
   }
+#if defined(MOTA_RESIDENT_BRIDGE)
+  // A third app would lose the verified resident return path. The app has
+  // already authenticated the signed delta. Require its exact output pin
+  // before clearing approval or mutating flash. finish_app_update() checks
+  // the SHA-256 of the reconstructed bytes before committing activation.
+  if (!m.is_full && (!(m.flags & MFLAG_SIGNED) || !resident_app_allowed(m.image_size, m.image_hash))) {
+    return fail_apply(0xBD);
+  }
+#endif
 #if defined(MOTA_SD_CARD)
   if (g_sd_source && !sd_authorized_container_valid()) {
     gpregret2_set(0xBD);

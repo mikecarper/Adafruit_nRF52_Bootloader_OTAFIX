@@ -311,12 +311,34 @@ With the compact Zephyr image installed, 24 pages from `0x0E000` through
 and both work pages, before settings spill. The standalone GP16 loader
 cannot perform this transition.
 
+Stock OTAFIX 2.4.22 permits remote loader replacement only with the same
+SoftDevice identity and flash layout. This lab loader uses layout ABI 2.
+Install it by SWD with a matching GP24 app and the exact S140 6.1.1 or
+compact Zephyr resident. The radio can then switch residents over LoRa.
+Keep the original backup and SWD access available for recovery.
+
 Build the pins from independently signature-verified full v2 packages for
 the correct board. The loader verifies the complete container against that
 offline pin, normalizing only APRV. It also requires APRV to be present, the
 correct source resident, exact app digest through EndF, valid flash bounds,
 and a fresh software reset with GPREGRET `0x69`. It never uses addresses
 from an incoming packet to choose a destination.
+
+To keep both directions available after an app update, include the second
+app in the header before building the loader. `MOTA_RESIDENT_APP2_SIZE`
+and `MOTA_RESIDENT_APP2_SHA` are optional as a pair. As with
+`MOTA_RESIDENT_APP_SIZE` and `MOTA_RESIDENT_APP_SHA`, count every byte
+through EndF and use the full 32-byte SHA-256 initializer. Two builds can
+have equal sizes. Both must target this board and support GP24 migration.
+
+The app verifies the Ed25519 signature before approving an app delta. The
+GP24 loader requires the signed flag and an exact match for a pinned output
+size and SHA-256. A mismatch returns `0xBD` before any flash write. The
+loader verifies the reconstructed bytes before activation. A single-pin
+loader therefore cannot accept a different app over LoRa. To authorize
+a third app, provision a loader with the new pair by SWD. The gate covers
+LoRa app deltas. A replacement app installed by USB must also match a pin
+to switch residents.
 
 | Target | Resident bytes | Stage start | Payload offset |
 | --- | ---: | ---: | ---: |
@@ -358,6 +380,20 @@ that the compiler rejects one extra byte. It also checks corruption in each
 tail page before migration and a changed tail after a simulated power loss.
 The second replays the board-specific `app.bin`, `zephyr.mota`, `s140.mota` and
 `resident.h`, including interruptions in every low-flash erase and write.
+Include `app2.bin` when replaying paired pins. Add `--delta /path/to/app.mota`
+to replay a separately verified delta from `app.bin` to `app2.bin`. When the
+delta overlaps the app, the simulator derives the flash prefix from the
+detools workspace. It replays each supported placement, including up to
+three scattered settings pages. With a 696 KiB app, a 704 KiB workspace
+and a 176 KiB delta, the flash prefix starts at `0xD6000`. The last 12 KiB
+occupy settings pages 2, 4 and 6 on S140 or three GP24 pages on Zephyr.
+
+The simulator exercises
+both directions on each app and reactivates the first app. A separate
+detools test uses the repository's two fixture apps, verifies rejection
+of unsigned and unpinned outputs without flash changes, then updates the
+app and switches the resident twice. The host models approval after
+signature verification and tests the loader's checks only.
 
 ### Historical qualification
 
