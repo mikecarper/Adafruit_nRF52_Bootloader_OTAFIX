@@ -54,7 +54,7 @@ typedef struct {
 #endif
   uint8_t spill[8];  // MOTAFS01: work pages and read-only InternalFS page map.
 #if defined(MOTA_PREAPP_PAGES)
-  uint8_t preapp[8]; // MOTAGP16 immediately follows MOTAFS01.
+  uint8_t preapp[8]; // MOTAGPxx immediately follows MOTAFS01.
 #if defined(MOTA_RESIDENT_BRIDGE)
   uint8_t resident[8]; // MOTASD01, pinned two-way lab migration.
 #endif

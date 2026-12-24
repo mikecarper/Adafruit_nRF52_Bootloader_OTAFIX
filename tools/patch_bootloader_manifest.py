@@ -35,7 +35,8 @@ def preapp_layout_valid(image, start, size):
     marker = b"MOTARAMA" + struct.pack("<HHI", 1, 72, 65536)
     region = image.tobinstr(start=start, size=size)
     return (region.count(marker) == 1 and region.index(marker) % 4 == 0
-            and marker + b"MOTAFS01MOTAGP16" in region)
+            and (marker + b"MOTAFS01MOTAGP16" in region
+                 or marker + b"MOTAFS01MOTAGP24MOTASD01" in region))
 
 
 def find_manifest(image):

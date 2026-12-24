@@ -6,21 +6,35 @@
   #error "Resident pins must match this board"
 #endif
 
+#if MOTA_RESIDENT_PREAPP_PAGES != MOTA_PREAPP_PAGES
+  #error "Resident pins must match the pre-application layout"
+#endif
+
 #define RESIDENT_START 0x1000u
 #define RESIDENT_Z_SIZE (MOTA_PREAPP_START - RESIDENT_START)
 #define RESIDENT_SD_SIZE (MOTA_PREAPP_END - RESIDENT_START)
-#define RESIDENT_TOTAL(size) (MOTA_MIN_LEN + (size) + ((size) / 1024u) * 4u)
-#define RESIDENT_STAGE(size) ((MOTA_NRF52_APP_END - RESIDENT_TOTAL(size)) & ~(PAGE - 1u))
+#define RESIDENT_STAGE 0xDF000u
+#define RESIDENT_APP_LIMIT (0xD4000u - APP_BASE)
+#define RESIDENT_HEADER(size) (sizeof(mota_fixed_header_t) + ((size) / 1024u) * 4u)
+#define RESIDENT_TOTAL(size) (RESIDENT_HEADER(size) + (size) + sizeof(TRAILER))
+#define RESIDENT_PAYLOAD(size) (RESIDENT_STAGE + RESIDENT_HEADER(size))
+#define RESIDENT_TRAILER(size) (RESIDENT_PAYLOAD(size) + RESIDENT_Z_SIZE)
 #define RESIDENT_APPLY 0x69u
 #define RESIDENT_PROBE 0x68u
-#define RESIDENT_PROBE_COOKIE 0x68u
 #define RESIDENT_FAIL  0xBFu
 
-_Static_assert(APP_BASE == MOTA_PREAPP_END && RESIDENT_STAGE(RESIDENT_SD_SIZE) == 0xC7000u &&
-               RESIDENT_STAGE(RESIDENT_Z_SIZE) == 0xD7000u, "Unexpected resident staging geometry");
-_Static_assert(MOTA_RESIDENT_APP_SIZE > ENDF_LEN &&
-               MOTA_RESIDENT_APP_SIZE <= RESIDENT_STAGE(RESIDENT_SD_SIZE) - APP_BASE,
-               "Resident transfer would overlap the live app");
+_Static_assert(APP_BASE == MOTA_PREAPP_END && RESIDENT_APP_LIMIT == 696u * 1024u &&
+               APP_BASE + RESIDENT_APP_LIMIT + 100u * 1024u == MOTA_NRF52_APP_END &&
+               APP_BASE + RESIDENT_APP_LIMIT <= RESIDENT_STAGE,
+               "Resident app must reserve 100 KiB of internal flash");
+_Static_assert(RESIDENT_Z_SIZE == 53248u && RESIDENT_HEADER(RESIDENT_Z_SIZE) == 413u &&
+               RESIDENT_SD_SIZE - RESIDENT_Z_SIZE == 24u * PAGE &&
+               RESIDENT_HEADER(RESIDENT_SD_SIZE) == 797u &&
+               RESIDENT_TRAILER(RESIDENT_SD_SIZE) == 0xEC31Du &&
+               RESIDENT_TRAILER(RESIDENT_SD_SIZE) + sizeof(TRAILER) <= MOTA_NRF52_APP_END,
+               "Unexpected resident staging geometry");
+_Static_assert(MOTA_RESIDENT_APP_SIZE > ENDF_LEN && MOTA_RESIDENT_APP_SIZE <= RESIDENT_APP_LIMIT,
+               "Resident application exceeds the 696 KiB limit");
 
 typedef struct {
   uint32_t id;
@@ -59,10 +73,10 @@ static const resident_pin_t *resident_identity(void) {
   return region_hash_valid(RESIDENT_START, pin->size, pin->image, false, UINT32_MAX) ? pin : NULL;
 }
 
-static bool resident_app_valid(uint32_t limit) {
+static bool resident_app_valid(void) {
   uint8_t endf[8];
   fl_read(APP_BASE + MOTA_RESIDENT_APP_SIZE - ENDF_LEN, endf, sizeof(endf));
-  if (limit < APP_BASE + MOTA_RESIDENT_APP_SIZE || memcmp(endf, ENDF, 4u) ||
+  if (memcmp(endf, ENDF, 4u) ||
       rd_u32(endf + 4u) != MOTA_RESIDENT_APP_SIZE - ENDF_LEN) return false;
 #ifdef OTA_DELTA_HOST_TEST
   uint32_t stored = 0;
@@ -74,23 +88,58 @@ static bool resident_app_valid(uint32_t limit) {
   bool const bounded = settings->bank_0 == BANK_VALID_APP_V && settings->bank_0_size != 0;
   uint32_t const stored = bounded ? bootloader_app_size(settings->bank_0_size) : 0;
 #endif
-  if (bounded && (stored < MOTA_RESIDENT_APP_SIZE || stored > limit - APP_BASE)) return false;
+  if (bounded && (stored < MOTA_RESIDENT_APP_SIZE || stored > RESIDENT_APP_LIMIT)) return false;
   return region_hash_valid(APP_BASE, MOTA_RESIDENT_APP_SIZE, resident_app_sha, false, UINT32_MAX);
 }
 
-static bool resident_package_valid(const resident_pin_t *pin, struct mota_min *m) {
-  const uint32_t start = RESIDENT_STAGE(pin->size);
-  uint8_t vectors[8];
-  if (!resident_app_valid(start) || !parse_mota_at(start, MOTA_NRF52_APP_END, m) ||
-      !m->approved || m->format_ver != 2u || m->flags != (MFLAG_FULL | MFLAG_SIGNED) ||
-      m->codec_id != CODEC_FULL || m->hash_algo != 0x12u || m->block_size_log2 != 10u ||
-      m->target_id != pin->id || m->image_size != pin->size || m->payload_size != pin->size ||
-      m->total != RESIDENT_TOTAL(pin->size) ||
-      memcmp(m->image_hash, pin->image, sizeof(pin->image))) return false;
-  fl_read(m->payload_addr, vectors, sizeof(vectors));
-  return bootloader_image_vectors_valid(vectors, sizeof(vectors), RESIDENT_START, pin->size) &&
-         region_hash_valid(start, m->total, pin->file, false, m->approval_addr) &&
-         region_hash_valid(m->payload_addr, pin->size, pin->image, false, UINT32_MAX);
+// Only the pinned bridge uses this split layout. In both directions the
+// header, 13 payload pages and trailer are contiguous at 0xDF000. The S140
+// tail is staged in its final location under Zephyr. Feed it to both hashes
+// in logical wire order, before the trailer. Revalidate even on cold resume.
+static void resident_hash_span(sha256_ctx_t *file, sha256_ctx_t *image, uint32_t addr, uint32_t size) {
+  while (size) {
+    inherited_watchdog_feed();
+    uint32_t n = size < PAGE ? size : PAGE;
+    fl_read(addr, g_cache, n);
+    sha256_update(file, g_cache, n);
+    if (image) sha256_update(image, g_cache, n);
+    addr += n;
+    size -= n;
+  }
+}
+
+static bool resident_package_valid(const resident_pin_t *pin) {
+  mota_fixed_header_t h;
+  uint8_t vectors[8], trailer[sizeof(TRAILER)];
+  fl_read(RESIDENT_STAGE, &h, sizeof(h));
+  if (memcmp(h.magic, MAGIC, sizeof(h.magic)) || memcmp(h.approval, APRV, sizeof(h.approval)) ||
+      h.format_ver != 2u || h.flags != (MFLAG_FULL | MFLAG_SIGNED) || h.codec_id != CODEC_FULL ||
+      h.hash_algo != 0x12u || h.block_size_log2 != 10u || rd_u32(h.target_id) != pin->id ||
+      rd_u32(h.total) != RESIDENT_TOTAL(pin->size) || rd_u32(h.image_size) != pin->size ||
+      rd_u32(h.payload_size) != pin->size || memcmp(h.image_hash, pin->image, sizeof(pin->image))) return false;
+
+  const uint32_t payload = RESIDENT_PAYLOAD(pin->size);
+  fl_read(payload, vectors, sizeof(vectors));
+  fl_read(RESIDENT_TRAILER(pin->size), trailer, sizeof(trailer));
+  if (!bootloader_image_vectors_valid(vectors, sizeof(vectors), RESIDENT_START, pin->size) ||
+      memcmp(trailer, TRAILER, sizeof(trailer)) || !resident_app_valid()) return false;
+
+  sha256_ctx_t file, image;
+  uint8_t digest[32];
+  sha256_init(&file);
+  sha256_init(&image);
+  memset(h.approval, 0, sizeof(h.approval));
+  sha256_update(&file, (const uint8_t *)&h, sizeof(h));
+  resident_hash_span(&file, NULL, RESIDENT_STAGE + sizeof(h), RESIDENT_HEADER(pin->size) - sizeof(h));
+  resident_hash_span(&file, &image, payload, RESIDENT_Z_SIZE);
+  if (pin == &resident_s140) {
+    resident_hash_span(&file, &image, MOTA_PREAPP_START, RESIDENT_SD_SIZE - RESIDENT_Z_SIZE);
+  }
+  sha256_update(&file, trailer, sizeof(trailer));
+  sha256_final(&file, digest);
+  if (memcmp(digest, pin->file, sizeof(digest))) return false;
+  sha256_final(&image, digest);
+  return !memcmp(digest, pin->image, sizeof(digest));
 }
 
 // Activation settings occupy the first 32 bytes, bank-copy and tail seals
@@ -148,10 +197,13 @@ static bool resident_arm(uint32_t address, const resident_pin_t *pin) {
          resident_program(address + offsetof(resident_record_t, armed), &pin->id, 1u);
 }
 
-static bool resident_copy(const resident_pin_t *pin, uint32_t payload) {
-  // Copy high to low. Program the SD information page and vectors last.
-  // Never stage in low flash. Recheck every page after any reset.
-  for (uint32_t pos = APP_BASE - PAGE; pos >= RESIDENT_START; pos -= PAGE) {
+static bool resident_copy(const resident_pin_t *pin) {
+  // S140's authenticated tail is its only copy. Exclude those pages from
+  // every write on return. Installing Zephyr instead erases the entire gap.
+  // Copy high to low, with the stack information page and vectors last.
+  const uint32_t end = pin == &resident_s140 ? MOTA_PREAPP_START : APP_BASE;
+  const uint32_t payload = RESIDENT_PAYLOAD(pin->size);
+  for (uint32_t pos = end - PAGE; pos >= RESIDENT_START; pos -= PAGE) {
     const uint32_t addr = pos == 0x3000u ? 0x2000u : pos == 0x2000u ? 0x3000u : pos;
     const uint32_t off = addr - RESIDENT_START;
     inherited_watchdog_feed();
@@ -166,28 +218,12 @@ static bool resident_copy(const resident_pin_t *pin, uint32_t payload) {
   return resident_identity() == pin;
 }
 
-// This is a one-reset cookie, not an mOTA result or an authorization.
-static void resident_cookie(uint8_t value) {
-#ifdef OTA_DELTA_HOST_TEST
-  otah_gpregret2_set(value);
-#else
-  NRF_POWER->GPREGRET2 = value;
-#endif
-}
-
 int ota_resident_boot(void) {
   const uint32_t trigger = gpregret_get();
   const bool software = resetreas_get() == MOTA_RESETREAS_SOFTWARE;
   resident_is_sd = resident_probe = false;
   if (trigger == RESIDENT_APPLY || trigger == RESIDENT_PROBE) gpregret_set(0);
   const resident_pin_t *current = resident_identity();
-  // The standalone Zephyr probe asks for UF2 on exit, including its watchdog
-  // path. Translate only the paired request on this verified resident. An
-  // ordinary 0x57 from the app must continue to reach USB recovery.
-  if (gpregret2_get() == RESIDENT_PROBE_COOKIE) {
-    resident_cookie(0);
-    if (trigger == 0x57u && current == &resident_zephyr) gpregret_set(0x6Du);
-  }
   const resident_pin_t *pending;
   uint32_t slot;
   if (!resident_journal(&slot, &pending)) return OTA_RESIDENT_HALT;
@@ -195,14 +231,13 @@ int ota_resident_boot(void) {
     gpregret_set(0);
     const resident_pin_t *target = pending ? pending :
       current == &resident_s140 ? &resident_zephyr : &resident_s140;
-    struct mota_min m;
     if ((!pending && (!current || !software || !slot)) || dfu_power_low() ||
-        !resident_package_valid(target, &m) || (!pending && !resident_arm(slot, target))) {
+        !resident_package_valid(target) || (!pending && !resident_arm(slot, target))) {
       gpregret2_set(RESIDENT_FAIL);
       if (pending || !current) return OTA_RESIDENT_HALT;
     } else {
       const uint32_t done = 0;
-      if (!resident_copy(target, m.payload_addr) ||
+      if (!resident_copy(target) ||
           !resident_program(slot + offsetof(resident_record_t, done), &done, 1u)) {
         gpregret2_set(RESIDENT_FAIL);
         return OTA_RESIDENT_HALT;
@@ -215,7 +250,6 @@ int ota_resident_boot(void) {
   resident_is_sd = current == &resident_s140;
   if (trigger == RESIDENT_PROBE) {
     if (software && !resident_is_sd) {
-      resident_cookie(RESIDENT_PROBE_COOKIE);
       resident_probe = true;
       return OTA_RESIDENT_PROBE;
     }

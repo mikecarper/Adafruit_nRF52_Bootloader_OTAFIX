@@ -153,7 +153,9 @@ STATIC_ASSERT(FAT_ENTRIES_PER_SECTOR                       ==       256); // FAT
 #endif
 
 #if !defined(UF2_EMPTY_RECOVERY_FILES)
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_RESIDENT_BRIDGE)
+  #define UF2_STACK_INFO "Resident support: S140 / Zephyr (MOTAGP24)\r\n"
+#elif defined(MOTA_PREAPP_PAGES)
   #define UF2_STACK_INFO "SoftDevice: none (MOTAGP16)\r\n"
 #else
   #define UF2_STACK_INFO "SoftDevice: S" STR(MOTA_SOFTDEVICE_FAMILY) " " STR(MOTA_SOFTDEVICE_FWID) "\r\n"

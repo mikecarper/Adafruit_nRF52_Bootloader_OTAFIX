@@ -29,7 +29,7 @@ typedef struct {
   uint16_t length;
   uint8_t  purpose;
   uint8_t  format_ver;
-  uint16_t reserved;  // Bits 1..6: InternalFS map. High byte: MOTAGP16 page count, otherwise zero.
+  uint16_t reserved;  // Bits 1..6: InternalFS map. High byte: pre-application page count, otherwise zero.
   uint32_t container_total;
   uint32_t flash_start;
   uint32_t flash_len;

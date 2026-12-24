@@ -186,7 +186,7 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
 #endif
   .spill = {'M', 'O', 'T', 'A', 'F', 'S', '0', '1'},
 #if defined(MOTA_PREAPP_PAGES)
-  .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '1', '6'},
+  .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '0' + MOTA_PREAPP_PAGES / 10, '0' + MOTA_PREAPP_PAGES % 10},
 #if defined(MOTA_RESIDENT_BRIDGE)
   .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '1'},
 #endif

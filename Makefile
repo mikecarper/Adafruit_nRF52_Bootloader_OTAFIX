@@ -38,20 +38,27 @@ endif
 # Opt-in, SWD-only lab layout. Never emit a mixed SoftDevice archive or a
 # bootloader update for an existing production installation.
 ifneq ($(MOTA_PREAPP_PAGES),)
-  ifneq ($(MOTA_PREAPP_PAGES):$(MOTA_BOOTLOADER_TEST_BUILD),16:1)
-    $(error Split loader requires MOTA_PREAPP_PAGES=16 and MOTA_BOOTLOADER_TEST_BUILD=1)
+  ifneq ($(MOTA_BOOTLOADER_TEST_BUILD),1)
+    $(error Split loader requires MOTA_BOOTLOADER_TEST_BUILD=1)
+  endif
+  ifeq ($(MOTA_PREAPP_PAGES),24)
+    ifeq ($(strip $(MOTA_RESIDENT_CONFIG)),)
+      $(error MOTAGP24 requires MOTA_RESIDENT_CONFIG)
+    endif
+  else ifneq ($(MOTA_PREAPP_PAGES),16)
+    $(error Split loader requires MOTA_PREAPP_PAGES=16 or 24)
   endif
   ifeq ($(strip $(MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE)),)
-    $(error MOTAGP16 requires a test version)
+    $(error Split loader requires a test version)
   endif
   ifeq ($(filter heltec_t096 wiscore_rak3401,$(BOARD)),)
-    $(error MOTAGP16 supports only heltec_t096 and wiscore_rak3401)
+    $(error Split loader supports only heltec_t096 and wiscore_rak3401)
   endif
   ifneq ($(filter 1,$(RECOVERY_ALLOW_ALL_BOARDS) $(SIGNED_FW) $(DUALBANK_FW) $(DEBUG) $(SECURE_DFU_TEST)),)
-    $(error MOTAGP16 requires the dedicated single-bank lab profile)
+    $(error Split loader requires the dedicated single-bank lab profile)
   endif
   ifneq ($(filter-out all clean,$(MAKECMDGOALS)),)
-    $(error MOTAGP16 generates only an MBR + loader hex via make all)
+    $(error Split loader generates only an MBR + loader hex via make all)
   endif
   override DUAL_BLE_DFU := 0
   CFLAGS += -DMOTA_PREAPP_PAGES=$(MOTA_PREAPP_PAGES)
@@ -60,8 +67,8 @@ endif
 # Resident migration uses per-board, per-build pins generated offline.
 # Neither this image nor the GP16-only build is a production SD update.
 ifneq ($(MOTA_RESIDENT_CONFIG),)
-  ifneq ($(MOTA_PREAPP_PAGES),16)
-    $(error MOTA_RESIDENT_CONFIG requires the dedicated split profile)
+  ifneq ($(MOTA_PREAPP_PAGES),24)
+    $(error MOTA_RESIDENT_CONFIG requires MOTA_PREAPP_PAGES=24)
   endif
   ifeq ($(wildcard $(MOTA_RESIDENT_CONFIG)),)
     $(error Resident pin header missing)

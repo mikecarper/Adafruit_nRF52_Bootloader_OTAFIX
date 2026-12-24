@@ -71,7 +71,12 @@ class ManifestPatcherTest(unittest.TestCase):
         image.puts(IMAGE_START + 64, marker)
         image[0xfff] = 0
         self.assertEqual(MODULE.find_manifest(image)[0], FIXED_OFFSET)
-        for address in (0x1000, 0x3004, 0x16000, 0x25fff):
+        image.puts(IMAGE_START + 64, marker[:-2] + b"24")
+        with self.assertRaises(ValueError):
+            MODULE.find_manifest(image)
+        image.puts(IMAGE_START + 64, marker[:-2] + b"24MOTASD01")
+        self.assertEqual(MODULE.find_manifest(image)[0], FIXED_OFFSET)
+        for address in (0x1000, 0x3004, 0x0e000, 0x16000, 0x25fff):
             image[address] = 0xff
             with self.assertRaises(ValueError):
                 MODULE.find_manifest(image)

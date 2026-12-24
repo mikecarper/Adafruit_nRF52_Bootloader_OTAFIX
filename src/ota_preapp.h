@@ -5,18 +5,22 @@
 #include <stdint.h>
 
 #if defined(MOTA_PREAPP_PAGES)
-  #if MOTA_PREAPP_PAGES != 16 || MOTA_RAM_ARENA_SIZE != 65536 || !defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || \
+  #if MOTA_RAM_ARENA_SIZE != 65536 || !defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || \
     defined(MOTA_QSPI_FLASH) || defined(MOTA_SD_CARD) || defined(DUALBANK_FW)
-    #error "MOTAGP16 requires the internal single-bank 64 KiB hybrid profile"
+    #error "Split loader requires the internal single-bank 64 KiB hybrid profile"
   #endif
   #if !defined(OTA_DELTA_HOST_TEST) && (!defined(NRF52840_XXAA) || MOTA_APP_BASE != 0x26000)
-    #error "MOTAGP16 requires an nRF52840 application at 0x26000"
+    #error "Split loader requires an nRF52840 application at 0x26000"
   #endif
-  #define MOTA_PREAPP_START 0x16000u
-  #if defined(MOTA_RESIDENT_BRIDGE)
+  #if MOTA_PREAPP_PAGES == 24 && defined(MOTA_RESIDENT_BRIDGE)
     #include <stdbool.h>
+    #define MOTA_PREAPP_START  0x0E000u
 bool ota_resident_has_s140(void);
 bool ota_resident_probe_active(void);
+  #elif MOTA_PREAPP_PAGES == 16 && !defined(MOTA_RESIDENT_BRIDGE)
+    #define MOTA_PREAPP_START  0x16000u
+  #else
+    #error "Only standalone GP16 and pinned GP24 layouts are supported"
   #endif
   #define MOTA_PREAPP_END   0x26000u
   #if MOTA_PREAPP_START + MOTA_PREAPP_PAGES * 4096 != MOTA_PREAPP_END

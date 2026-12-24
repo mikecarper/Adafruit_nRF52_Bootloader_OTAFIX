@@ -22,10 +22,13 @@ def sha(data):
 def synthetic_pack(directory, board):
     # Only exercise loader policy and fault handling here. Production lab
     # packages must have been independently signed and verified before pinning.
-    app = (ROOT / "test/vectors/base.img").read_bytes()
+    original = (ROOT / "test/vectors/base.img").read_bytes()
+    # Exercise the exact app ceiling, including the 56-byte EndF trailer.
+    body = original[:-56].ljust(696 * 1024 - 56, b"\xff")
+    app = body + b"EndF" + struct.pack("<I", len(body)) + sha(body)[:8] + original[-40:]
     (directory / "app.bin").write_bytes(app)
     sd = IntelHex(str(ROOT / "lib/softdevice/s140_nrf52_6.1.1/s140_nrf52_6.1.1_softdevice.hex"))
-    zephyr = bytearray((index ^ (index >> 8)) & 255 for index in range(86016))
+    zephyr = bytearray((index ^ (index >> 8)) & 255 for index in range(53248))
     struct.pack_into("<II", zephyr, 0, 0x20010000, 0x1041)
     pins = {"APP": sha(app)}
     for name, identifier, image in [
@@ -43,6 +46,7 @@ def synthetic_pack(directory, board):
         pins[name + "_FILE"] = sha(container)
     with (directory / "resident.h").open("w", encoding="ascii") as config:
         print("#define MOTA_RESIDENT_BOARD", hex(board), file=config)
+        print("#define MOTA_RESIDENT_PREAPP_PAGES 24u", file=config)
         print("#define MOTA_RESIDENT_APP_SIZE", len(app), file=config)
         for name, digest in pins.items():
             print("#define MOTA_RESIDENT_" + name + "_SHA", "{" + ",".join(map(str, digest)) + "}", file=config)
@@ -52,13 +56,22 @@ def run(pack, build, board):
     pid, name = ("0x0029", "3401_DFU") if board == 0x5A340100 else ("0x0071", "T096_DFU")
     flags = [
         os.environ.get("CC", "cc"), "-O2", "-std=c11", "-Wall", "-Wextra",
-        "-Wno-unused-parameter", "-DDETOOLS_CONFIG_IN_PLACE_RESUME=0", "-DMOTA_PREAPP_PAGES=16",
+        "-Wno-unused-parameter", "-DDETOOLS_CONFIG_IN_PLACE_RESUME=0", "-DMOTA_PREAPP_PAGES=24",
         "-DOTA_DELTA_HOST_TEST", "-DMOTA_INTERNAL_BOOTLOADER_UPDATE", "-DMOTA_RAM_ARENA_SIZE=65536",
         "-DUSB_DESC_VID=0x239A", f"-DUSB_DESC_UF2_PID={pid}", f'-DDEVICE_NAME="{name}"',
         "-I", "src", "-I", "src/detools", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
         "-DMOTA_RESIDENT_BRIDGE=1", "-DMOTA_RESIDENT_BUILD_BOARD=" + hex(board),
         "-include", str(pack / "resident.h"), "src/usb/uf2/bootloader_image.c", "src/sha256.c",
     ]
+    # A pin for a one-byte-larger app must fail even if signed correctly.
+    oversized = build / "oversized.h"
+    oversized.write_text("#undef MOTA_RESIDENT_APP_SIZE\n#define MOTA_RESIDENT_APP_SIZE 712705u\n",
+                         encoding="ascii")
+    reject = subprocess.run(flags + ["-include", str(oversized), "-fsyntax-only",
+                                     "test/resident_bridge_test.c"],
+                            cwd=ROOT, capture_output=True, text=True)
+    if not reject.returncode or "exceeds the 696 KiB limit" not in reject.stderr:
+        raise AssertionError("oversized app pin did not trigger the resident size guard")
     for name, sources, arguments in [
         ("roundtrip", ["test/resident_bridge_test.c"], [pack / f for f in ("app.bin", "s140.mota", "zephyr.mota")]),
         ("readback", ["test/readback_test.c", "src/detools/detools.c"], []),
