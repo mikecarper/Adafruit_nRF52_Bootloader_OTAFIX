@@ -274,7 +274,11 @@ void bootloader_dfu_profile(uint8_t *out) {
 #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
   storage |= 128;
 #endif
+#if defined(MOTA_GP37)
+  const uint16_t fwid = ota_resident_has_s140() ? SD_FWID_GET(MBR_SIZE) : 0;
+#else
   const uint16_t fwid = SD_FWID_GET(MBR_SIZE);
+#endif
 #ifdef SECURE_DFU_HW_VERSION
   const uint32_t profile = SECURE_DFU_HW_VERSION;
 #else
@@ -301,8 +305,13 @@ void bootloader_dfu_exit_if_idle(void) {
   if (bootloader_app_is_valid()) {
     bootloader_dfu_leave();
   } else {
+#if defined(MOTA_GP37)
+    // Ejecting an empty USB disk is not a BLE request.
+    NRF_POWER->GPREGRET = 0; // An invalid app defaults to USB.
+#else
     // Eject of an idle disk without an app hands recovery back to Bluetooth.
     NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
+#endif
     m_update_status = BOOTLOADER_RESET_TO_SELF;
   }
 }
@@ -920,7 +929,7 @@ void bootloader_app_start(void)
   {
     PRINTF("SoftDevice not exist\r\n");
 
-#if defined(MOTA_RESIDENT_BRIDGE)
+#if defined(MOTA_RESIDENT_BRIDGE) && !defined(MOTA_GP37)
     app_addr = ota_resident_probe_active() ? MBR_SIZE : DFU_BANK_0_REGION_START;
 #elif defined(MOTA_PREAPP_PAGES)
     app_addr = DFU_BANK_0_REGION_START;

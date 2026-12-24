@@ -187,7 +187,9 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
   .spill = {'M', 'O', 'T', 'A', 'F', 'S', '0', '1'},
 #if defined(MOTA_PREAPP_PAGES)
   .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '0' + MOTA_PREAPP_PAGES / 10, '0' + MOTA_PREAPP_PAGES % 10},
-#if defined(MOTA_RESIDENT_BRIDGE)
+#if defined(MOTA_GP37)
+  .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '2'},
+#elif defined(MOTA_RESIDENT_BRIDGE)
   .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '1'},
 #endif
 #endif
@@ -511,7 +513,11 @@ static uint8_t g_hybrid_work[2 * PAGE];
 static int hybrid_handoff_take(void) {
   hybrid_handoff_read_and_consume(&g_hybrid);
 
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_GP37)
+  // Only the complete verified S140 image can claim the low pages. A
+  // transfer can retain one or both old information words in scratch.
+  if (APP_BASE != MOTA_PREAPP_END || (ota_resident_has_s140() && (g_hybrid.reserved >> 8))) goto invalid;
+#elif defined(MOTA_PREAPP_PAGES)
   uint32_t sd_info[2];
   fl_read(0x3004u, sd_info, sizeof(sd_info));
   if (APP_BASE != MOTA_PREAPP_END) goto invalid;

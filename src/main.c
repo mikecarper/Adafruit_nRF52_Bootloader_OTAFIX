@@ -175,6 +175,9 @@ const char *dfu_mode_hint(void) {
   }
   const bool ble = is_ota();
   if (ble && mesh_usb_locked(MESH_USB_LOCK_FS)) return "USB locked";
+#if defined(MOTA_GP37)
+  if (!ble) return "USB DFU";
+#endif
 #if defined(DFU_RAK_OLED)
   // RESET-only carriers need independent power for the BLE fallback.
   return ble ? "USB: Tap RESET twice" : "BLE: No USB, RST x2";
@@ -278,9 +281,13 @@ bool dfu_power_low(void) {
 
 // Disable the SoftDevice if it is enabled.
 static void disable_softdevice(void) {
+#if defined(MOTA_GP37)
+  if (!_sd_inited) return;
+#else
   if (!is_sd_existed()) {
     return;
   }
+#endif
   uint8_t sd_enabled = 0;
   sd_softdevice_is_enabled(&sd_enabled);
   if (sd_enabled == 1) {
@@ -350,12 +357,16 @@ int main(void) {
   if (resident == OTA_RESIDENT_HALT) {
     for (;;) __WFE(); // preserve a torn install for recovery by SWD or reboot
   }
+#if defined(MOTA_GP37)
+  if (resident == OTA_RESIDENT_RECOVER) copy_needs_recovery = true;
+#else
   if (resident == OTA_RESIDENT_PROBE) {
     *dbl_reset_mem = 0;
     NRF_POWER->POFCON = 0;
     bootloader_app_start(); // MBR forwarding and ACL as for a normal app
     otafix_system_reset();
   }
+#endif
 #endif
   uint32_t const reset_marker = *dbl_reset_mem;
   uint32_t const reason = NRF_POWER->RESETREAS |
@@ -492,7 +503,12 @@ int main(void) {
       reboot_after_dfu(DFU_MAGIC_IDLE_APP);
     }
     board_teardown();
+#if defined(MOTA_GP37)
+    // A USB timeout cannot authorize a new Bluetooth session.
+    NRF_POWER->GPREGRET = DFU_MAGIC_UF2_RESET;
+#else
     NRF_POWER->GPREGRET = dfu_ble_recovery_reset_magic(NRF_POWER->GPREGRET);
+#endif
     otafix_system_reset();
   }
 
@@ -510,6 +526,12 @@ int main(void) {
     reboot_after_dfu(entry);
   }
 
+#if defined(MOTA_GP37)
+  // After an explicit BLE session, reset the MBR forwarding state before
+  // any direct app dispatch. Never accept an update from an unpinned app.
+  if (_sd_inited) reboot_after_dfu(DFU_MAGIC_IDLE_APP);
+  if (copy_needs_recovery) reboot_after_dfu(DFU_MAGIC_UF2_RESET);
+#endif
   board_teardown();
 
   // MeshCore OTA: if a verified+approved .mota was staged for this firmware, apply it in place now
@@ -856,7 +878,19 @@ static void check_dfu_mode(uint8_t requested_entry) {
 
   // Enter DFU mode accordingly to input
   if (dfu_start || !valid_app) {
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_GP37)
+    // No automatic BLE fallback. GP37 permits only explicit Bluetooth DFU
+    // and only after the entire resident matched this loader's S140 pin.
+    probe_usb = false;
+    _ota_dfu = ota_resident_ble_allowed(explicit_ble);
+    if (!_ota_dfu && (explicit_ble || wired_locked)) {
+      NRF_POWER->GPREGRET = 0;
+      if (valid_app) return;
+      if (wired_locked) {
+        for (;;) __WFE();
+      }
+    }
+#elif defined(MOTA_PREAPP_PAGES)
     // No BLE stack is present. Keep wired policy authoritative and wait for
     // a host in USB mode instead of falling back to a reset loop.
     _ota_dfu = false;
@@ -904,9 +938,13 @@ static void check_dfu_mode(uint8_t requested_entry) {
       // A phone that requested OTA still gets first chance to connect.
       if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app && !reset_probe, ble_reconnecting);
 #endif
+#if defined(MOTA_GP37)
+      if (!ota_resident_ble_allowed(explicit_ble)) otafix_system_reset();
+#else
       if (!is_sd_existed()) {
         otafix_system_reset();
       }
+#endif
       if (!_sd_inited) mbr_init_sd();
       _sd_inited = true;
       ble_stack_init();

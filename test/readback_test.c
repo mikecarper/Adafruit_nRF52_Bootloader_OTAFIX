@@ -303,7 +303,11 @@ static uint32_t hybrid_flash_len_for_total(uint32_t total) {
   return flash_len;
 }
 
-#if defined(MOTA_RESIDENT_BRIDGE)
+#if defined(MOTA_GP37)
+#define TEST_PREAPP_PAGES 37u
+#define TEST_PREAPP_START 0x01000u
+#define TEST_PREAPP_MARKER "MOTAGP37"
+#elif defined(MOTA_RESIDENT_BRIDGE)
 #define TEST_PREAPP_PAGES 24u
 #define TEST_PREAPP_START 0x0E000u
 #define TEST_PREAPP_MARKER "MOTAGP24"
@@ -315,11 +319,17 @@ static uint32_t hybrid_flash_len_for_total(uint32_t total) {
 #define TEST_PREAPP_PAGES 0u
 #endif
 
+#if defined(MOTA_GP37)
+#define TEST_FS_PAGES 6u
+#else
+#define TEST_FS_PAGES 3u
+#endif
+
 static void stage_hybrid(const uint8_t *mota, uint32_t total,
                          uint32_t flash_len) {
   if (flash_len < MOTA_NRF52_FLASH_PAGE ||
       (flash_len & (MOTA_NRF52_FLASH_PAGE - 1u)) != 0u ||
-      total <= flash_len || total - flash_len > sizeof(HYBRID_RAM) + (TEST_PREAPP_PAGES + 5u) * MOTA_NRF52_FLASH_PAGE) {
+      total <= flash_len || total - flash_len > sizeof(HYBRID_RAM) + (TEST_PREAPP_PAGES + 2u + TEST_FS_PAGES) * MOTA_NRF52_FLASH_PAGE) {
     fprintf(stderr, "invalid hybrid test geometry\n");
     exit(2);
   }
@@ -357,7 +367,9 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
       tail += n;
     }
 #endif
-    for (unsigned i = 2; left; i += 2) {
+    const unsigned stride = left > 3 * page ? 1u : 2u;
+    for (unsigned i = stride; left; i += stride) {
+      if (i > 6) abort();
       n = left < page ? left : page;
       memcpy(FLASH + MOTA_NRF52_APP_END + i * page, tail, n);
       mask |= 1u << i;
@@ -414,7 +426,11 @@ static bool run_hybrid_case(const uint8_t *mota, uint32_t total,
 static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
                                     uint32_t prefix, bool start_sd) {
     resident_is_sd = start_sd;
-    for (unsigned fault = 0; fault <= 3; ++fault) {
+    unsigned last = 3;
+#if defined(MOTA_GP37)
+    if (prefix) last = 5;
+#endif
+    for (unsigned fault = 0; fault <= last; ++fault) {
         uint8_t saved[64];
         memcpy(saved, g_mota, sizeof(saved));
         if (fault == 0) g_mota[9] &= ~MFLAG_SIGNED;
@@ -427,15 +443,34 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
         else stage_flash();
         memcpy(g_mota, saved, sizeof(saved));
         if (start_sd) memcpy(FLASH + 0x1000, sd + 797, 151552);
+#if !defined(MOTA_GP37)
         else memcpy(FLASH + 0x1000, zephyr + 413, 53248);
+#endif
         if (ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != start_sd) return false;
-        if (fault == 3) break;
+        if (fault == last) break;
+        unsigned rejection = 0xBD;
+#if defined(MOTA_GP37)
+        if (fault == 3) {
+            // Incorrect low-page count even with a consistent handoff CRC.
+            HYBRID_HANDOFF.reserved ^= 0x100u;
+            HYBRID_HANDOFF.crc32 = mota_hybrid_handoff_crc32((const uint8_t *)&HYBRID_HANDOFF,
+                                                          offsetof(mota_hybrid_handoff_t, crc32));
+            HYBRID_HANDOFF.crc32_inv = ~HYBRID_HANDOFF.crc32;
+            rejection = 0xBE;
+        } else if (fault == 4) {
+            // Corruption in the final low page must be included in the hash.
+            unsigned pages = HYBRID_HANDOFF.reserved >> 8;
+            if (pages) FLASH[TEST_PREAPP_START + (pages - 1u) * PAGE] ^= 1;
+            else HYBRID_RAM[0] ^= 1;
+            rejection = 0xBA;
+        }
+#endif
         flash_mutations = 0;
-        if (ota_delta_check_and_apply() || g_gpregret2 != 0xBD || flash_mutations ||
+        if (ota_delta_check_and_apply() || g_gpregret2 != rejection || flash_mutations ||
             g_settings_writes || !g_committed) return false;
     }
-    printf("[GP24] %s delta source=0x%X flash=%u suffix=%u map=0x%04X\n",
-           start_sd ? "S140" : "Zephyr", g_write_start, prefix ? prefix : (unsigned)g_mota_n,
+    printf("[%s] %s delta source=0x%X flash=%u suffix=%u map=0x%04X\n", TEST_PREAPP_MARKER,
+           start_sd ? "S140" : "low pages", g_write_start, prefix ? prefix : (unsigned)g_mota_n,
            HYBRID_HANDOFF.ram_len, HYBRID_HANDOFF.reserved);
     g_ws_lo = APP_BASE;
     g_ws_hi = g_write_start;
@@ -445,8 +480,15 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
         memcmp(FLASH, SNAPSHOT, APP_BASE) ||
         memcmp(FLASH + MOTA_NRF52_APP_END, SNAPSHOT + MOTA_NRF52_APP_END, 7u * PAGE)) return false;
 
+#if defined(MOTA_GP37)
+    if (ota_resident_boot() != OTA_RESIDENT_READY || ota_resident_has_s140() != start_sd) return false;
+    if (start_sd) return true;
+    for (unsigned step = 0; step < 1; ++step) {
+        bool to_sd = true;
+#else
     for (unsigned step = 0; step < 2; ++step) {
         bool to_sd = start_sd == (step != 0);
+#endif
         uint8_t *stage = FLASH + 0xDF000;
         if (to_sd) {
             memcpy(stage, sd, 797 + 53248);
@@ -482,15 +524,18 @@ static bool resident_after_delta(const char *sd_path, const char *zephyr_path) {
             workspace < g_base_n || workspace > MOTA_NRF52_APP_END - APP_BASE - PAGE) return false;
         prefix = (MOTA_NRF52_APP_END - APP_BASE - workspace) & ~(PAGE - 1u);
         if (prefix > hybrid_flash_len_for_total(g_mota_n)) prefix = hybrid_flash_len_for_total(g_mota_n);
-        if (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE + (TEST_PREAPP_PAGES + 5u) * PAGE ||
+        if (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE + (TEST_PREAPP_PAGES + 2u + TEST_FS_PAGES) * PAGE ||
             (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE &&
              APP_BASE + g_base_n + 2u * PAGE > MOTA_NRF52_APP_END - prefix)) return false;
     }
     uint8_t *sd, *zephyr;
     long sd_len = load(sd_path, &sd);
-    long zephyr_len = load(zephyr_path, &zephyr);
-    bool ok = sd_len == 152354 && zephyr_len == 53666;
-    if (ok && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + 5u * PAGE))
+    zephyr = NULL;
+    bool ok = sd_len == 152354;
+#if !defined(MOTA_GP37)
+    ok = ok && load(zephyr_path, &zephyr) == 53666;
+#endif
+    if (ok && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + (2u + TEST_FS_PAGES) * PAGE))
         ok = resident_delta_sequence(sd, zephyr, prefix, true);
     if (ok) ok = resident_delta_sequence(sd, zephyr, prefix, false);
     free(sd);
@@ -543,8 +588,8 @@ int main(int argc, char** argv) {
 #if defined(MOTA_RESIDENT_BRIDGE)
     bool pair_only = argc == 7 && !strcmp(argv[6], "--pair-only");
     bool pair_ok = (argc == 6 || pair_only) && resident_after_delta(argv[4], argv[5]);
-    printf("[GP24] reject unsigned/third app, apply delta, restore S140, reactivate Zephyr: %s\n",
-           pair_ok ? "PASS" : "FAIL");
+    printf("[%s] reject unsigned/third app, apply delta, restore S140: %s\n",
+           TEST_PREAPP_MARKER, pair_ok ? "PASS" : "FAIL");
     if (pair_only) return pair_ok ? 0 : 1;
     if (!pair_ok) fails++;
 #endif

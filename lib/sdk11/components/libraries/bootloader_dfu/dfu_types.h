@@ -93,7 +93,10 @@
 #endif
 
 static inline bool is_sd_existed(void) {
-#if defined(MOTA_RESIDENT_BRIDGE)
+#if defined(MOTA_GP37)
+  // GP37 never uses a SoftDevice for USB or application dispatch.
+  return false;
+#elif defined(MOTA_RESIDENT_BRIDGE)
   // Only the early complete-image digest check may select an SD call.
   return ota_resident_has_s140();
 #elif defined(MOTA_PREAPP_PAGES)

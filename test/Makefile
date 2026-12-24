@@ -275,9 +275,11 @@ bootloader_settings_guard_test: bootloader_settings_guard_test.c \
 		bootloader_settings_guard_test.c $(SRC)/bootloader_settings_guard.c -o $@
 
 dfu_image_policy_recovery_test: override CFLAGS += -DRECOVERY_ALLOW_ALL_BOARDS=1
-dfu_image_policy_preapp_test: override CFLAGS += -DMOTA_PREAPP_PAGES=16 -DMOTA_APP_BASE=0x26000 \
+dfu_image_policy_preapp_test: override CFLAGS += -DMOTA_PREAPP_PAGES=16
+dfu_image_policy_gp37_test: override CFLAGS += -DMOTA_PREAPP_PAGES=37 -DMOTA_RESIDENT_BRIDGE=1
+dfu_image_policy_preapp_test dfu_image_policy_gp37_test: override CFLAGS += -DMOTA_APP_BASE=0x26000 \
     -DMOTA_RAM_ARENA_SIZE=65536 -DMOTA_INTERNAL_BOOTLOADER_UPDATE
-dfu_image_policy_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test: dfu_image_policy_test.c $(SRC)/dfu_image_policy.c \
+dfu_image_policy_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test dfu_image_policy_gp37_test: dfu_image_policy_test.c $(SRC)/dfu_image_policy.c \
                        $(SRC)/dfu_image_policy.h $(SRC)/usb/uf2/bootloader_image.c
 	$(CC) $(CFLAGS) $(DFU_INIT_HOST_WARNINGS) $(DFU_INIT_FLAGS) \
 		-DDFU_IMAGE_POLICY_HOST_TEST -DMOTA_SOFTDEVICE_FAMILY=140 \
@@ -348,6 +350,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	python3 build_all_test.py
 	python3 manifest_patcher_test.py
 	python3 resident_bridge_test.py
+	python3 resident_bridge_test.py --pages 37
 	python3 cf2_guard_test.py
 	python3 peer_data_linker_test.py
 	python3 bootloader_handoff_test.py
@@ -497,6 +500,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	./dfu_image_policy_test
 	./dfu_image_policy_recovery_test
 	./dfu_image_policy_preapp_test
+	./dfu_image_policy_gp37_test
 	@echo
 	./dfu_entry_test
 	@echo
@@ -524,7 +528,7 @@ clean:
 	rm -f $(UF2_VOLUME_TESTS)
 	rm -f bootloader_mota_techo_lite_test
 	rm -f bootloader_mota_qspi_generic_test bootloader_mota_qspi_generic_v7_test
-	rm -f bootloader_image_recovery_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test bootloader_mota_recovery_test
+	rm -f bootloader_image_recovery_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test dfu_image_policy_gp37_test bootloader_mota_recovery_test
 	rm -f apply_sim readback_test readback_test_v7 readback_internal_test readback_preapp_test bootloader_image_test sd_apply_test qspi_apply_test bootloader_mota_test bootloader_mota_internal_test bootloader_mota_sd_test softdevice_fwid_test dfu_init_bounds_test dfu_init_signed_bounds_test qspi_alignment_test qspi_wake_test usb_wait_test dfu_timeout_test uf2_write_state_test bootloader_settings_guard_test dfu_image_policy_test dfu_entry_test peer_data_layout_test peer_data_layout_nrf52_test peer_data_layout_nrf52833_test pstorage_busy_test
 
 .PHONY: check sanitize clean check-prepared-bootloader
@@ -540,8 +544,8 @@ rak_auto_apply_4631_test rak_auto_apply_3401_test rak_auto_hybrid_4631_test rak_
 bootloader_image_test bootloader_image_recovery_test sd_apply_test qspi_apply_test \
 bootloader_mota_test bootloader_mota_internal_test bootloader_mota_sd_test \
 bootloader_mota_qspi_generic_test bootloader_mota_qspi_generic_v7_test bootloader_mota_techo_lite_test \
-bootloader_mota_recovery_test dfu_image_policy_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test: $(SRC)/crc32.h
-dfu_image_policy_preapp_test: $(SRC)/ota_preapp.h ../lib/sdk11/components/libraries/bootloader_dfu/dfu_types.h
+bootloader_mota_recovery_test dfu_image_policy_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test dfu_image_policy_gp37_test: $(SRC)/crc32.h
+dfu_image_policy_preapp_test dfu_image_policy_gp37_test: $(SRC)/ota_preapp.h ../lib/sdk11/components/libraries/bootloader_dfu/dfu_types.h
 
 bootloader_mota_rak_auto_3401_test bootloader_mota_rak_auto_4631_test \
 bootloader_mota_rak_recovery_3401_test bootloader_mota_rak_recovery_4631_test: \
@@ -550,7 +554,7 @@ bootloader_mota_rak_recovery_3401_test bootloader_mota_rak_recovery_4631_test: \
 rak_auto_apply_4631_test rak_auto_apply_3401_test rak_auto_hybrid_4631_test rak_auto_hybrid_3401_test: \
     $(SRC)/usb/uf2/bootloader_image.c $(SRC)/usb/uf2/bootloader_image.h
 
-check: bootloader_image_recovery_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test bootloader_mota_recovery_test
+check: bootloader_image_recovery_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test dfu_image_policy_gp37_test bootloader_mota_recovery_test
 check: bootloader_mota_qspi_generic_test bootloader_mota_qspi_generic_v7_test bootloader_mota_techo_lite_test
 check: bootloader_mota_rak_auto_3401_test bootloader_mota_rak_auto_4631_test
 check: bootloader_mota_rak_recovery_3401_test bootloader_mota_rak_recovery_4631_test

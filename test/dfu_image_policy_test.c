@@ -24,6 +24,11 @@
   #define RAM_END 0x20040000UL
 #endif
 
+#if defined(MOTA_GP37)
+// Emulate a complete, pinned S140. Default dispatch and USB remain direct.
+bool ota_resident_has_s140(void) { return true; }
+#endif
+
 static uint32_t runtime_app_base = APP_BASE;
 static uint16_t runtime_fwid = 0x00B6U;
 static uint8_t app_image[512];
@@ -148,7 +153,7 @@ int main(void) {
                           mode & DFU_UPDATE_BL ? BL_IMAGE_SIZE : 0, 0);
     assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_ERROR_NOT_SUPPORTED);
   }
-  puts("MOTAGP16: app-only USB DFU and fixed vector base passed");
+  puts("App-only USB DFU and fixed vector base passed");
   return 0;
 #endif
   packet.dfu_update_mode = DFU_UPDATE_BL;

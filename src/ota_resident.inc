@@ -1,9 +1,15 @@
-// Only included in the pinned two-way lab loader. The signed containers are
+// Only included in pinned lab loaders. The signed containers are
 // verified offline and identified here by full SHA-256 (zeroed APRV field).
 // Addresses, sizes and digests never come from the journal or transfer.
-#if MOTA_RESIDENT_BOARD != MOTA_RESIDENT_BUILD_BOARD || \
-    (MOTA_RESIDENT_BOARD != 0x5A340100 && MOTA_RESIDENT_BOARD != 0x5A009600)
+#if MOTA_RESIDENT_BOARD != MOTA_RESIDENT_BUILD_BOARD
   #error "Resident pins must match this board"
+#endif
+#if defined(MOTA_GP37)
+  #if MOTA_RESIDENT_BOARD != 0x5A340110 && MOTA_RESIDENT_BOARD != 0x5A009610
+    #error "GP37 resident pins require a supported board"
+  #endif
+#elif MOTA_RESIDENT_BOARD != 0x5A340100 && MOTA_RESIDENT_BOARD != 0x5A009600
+  #error "GP24 resident pins require a supported board"
 #endif
 
 #if MOTA_RESIDENT_PREAPP_PAGES != MOTA_PREAPP_PAGES
@@ -11,7 +17,10 @@
 #endif
 
 #define RESIDENT_START 0x1000u
-#define RESIDENT_Z_SIZE (MOTA_PREAPP_START - RESIDENT_START)
+// Both profiles restore S140 using the same 13-page prefix and 24-page
+// in-place tail. GP37 independently loans all 37 pages for app deltas.
+#define RESIDENT_SD_TAIL 0x0E000u
+#define RESIDENT_Z_SIZE (RESIDENT_SD_TAIL - RESIDENT_START)
 #define RESIDENT_SD_SIZE (MOTA_PREAPP_END - RESIDENT_START)
 #define RESIDENT_STAGE 0xDF000u
 #define RESIDENT_APP_LIMIT (0xD4000u - APP_BASE)
@@ -55,19 +64,31 @@ static const uint8_t resident_app2_sha[] = MOTA_RESIDENT_APP2_SHA;
 _Static_assert(sizeof(resident_app2_sha) == 32, "Need the complete second application SHA-256");
 #endif
 
+#if !defined(MOTA_GP37)
 static const resident_pin_t resident_zephyr = {
   MOTA_RESIDENT_BOARD | 1u, RESIDENT_Z_SIZE, MOTA_RESIDENT_ZEPHYR_SHA, MOTA_RESIDENT_ZEPHYR_FILE_SHA
 };
+#endif
 static const resident_pin_t resident_s140 = {
   MOTA_RESIDENT_BOARD | 2u, RESIDENT_SD_SIZE, MOTA_RESIDENT_S140_SHA, MOTA_RESIDENT_S140_FILE_SHA
 };
 static bool resident_is_sd;
-static bool resident_probe;
-
 bool ota_resident_has_s140(void) { return resident_is_sd; }
+
+#if defined(MOTA_GP37)
+bool ota_resident_ble_allowed(bool explicit_ble) { return explicit_ble && resident_is_sd; }
+#else
+static bool resident_probe;
 bool ota_resident_probe_active(void) { return resident_probe; }
+#endif
 
 static const resident_pin_t *resident_identity(void) {
+#if defined(MOTA_GP37)
+  // Neither an erased page nor a plausible information word is evidence
+  // of a usable SoftDevice. Only a complete pinned image can run BLE.
+  return region_hash_valid(RESIDENT_START, RESIDENT_SD_SIZE, resident_s140.image, false, UINT32_MAX)
+           ? &resident_s140 : NULL;
+#else
   uint32_t info[3];
   fl_read(0x3004u, info, sizeof(info));
   const resident_pin_t *pin = &resident_zephyr;
@@ -81,6 +102,7 @@ static const resident_pin_t *resident_identity(void) {
   // Scratch may contain another approved transfer. Only the immutable
   // resident is part of the installed Zephyr identity.
   return region_hash_valid(RESIDENT_START, pin->size, pin->image, false, UINT32_MAX) ? pin : NULL;
+#endif
 }
 
 // The two builds can have identical lengths. Match each complete digest to
@@ -164,7 +186,7 @@ static bool resident_package_valid(const resident_pin_t *pin) {
   resident_hash_span(&file, NULL, RESIDENT_STAGE + sizeof(h), RESIDENT_HEADER(pin->size) - sizeof(h));
   resident_hash_span(&file, &image, payload, RESIDENT_Z_SIZE);
   if (pin == &resident_s140) {
-    resident_hash_span(&file, &image, MOTA_PREAPP_START, RESIDENT_SD_SIZE - RESIDENT_Z_SIZE);
+    resident_hash_span(&file, &image, RESIDENT_SD_TAIL, RESIDENT_SD_SIZE - RESIDENT_Z_SIZE);
   }
   sha256_update(&file, trailer, sizeof(trailer));
   sha256_final(&file, digest);
@@ -203,8 +225,10 @@ static bool resident_journal(uint32_t *slot, const resident_pin_t **pending) {
       continue;
     }
     if (r.done == 0 || r.armed == UINT32_MAX) continue;
-    const resident_pin_t *target = r.armed == resident_s140.id ? &resident_s140 :
-                                   r.armed == resident_zephyr.id ? &resident_zephyr : NULL;
+    const resident_pin_t *target = r.armed == resident_s140.id ? &resident_s140 : NULL;
+#if !defined(MOTA_GP37)
+    if (r.armed == resident_zephyr.id) target = &resident_zephyr;
+#endif
     if (!target) continue;
     if (*pending || memcmp(r.tag, target->file, sizeof(r.tag))) return false;
     *pending = target;
@@ -232,7 +256,7 @@ static bool resident_copy(const resident_pin_t *pin) {
   // S140's authenticated tail is its only copy. Exclude those pages from
   // every write on return. Installing Zephyr instead erases the entire gap.
   // Copy high to low, with the stack information page and vectors last.
-  const uint32_t end = pin == &resident_s140 ? MOTA_PREAPP_START : APP_BASE;
+  const uint32_t end = pin == &resident_s140 ? RESIDENT_SD_TAIL : APP_BASE;
   const uint32_t payload = RESIDENT_PAYLOAD(pin->size);
   for (uint32_t pos = end - PAGE; pos >= RESIDENT_START; pos -= PAGE) {
     const uint32_t addr = pos == 0x3000u ? 0x2000u : pos == 0x2000u ? 0x3000u : pos;
@@ -252,7 +276,10 @@ static bool resident_copy(const resident_pin_t *pin) {
 int ota_resident_boot(void) {
   const uint32_t trigger = gpregret_get();
   const bool software = resetreas_get() == MOTA_RESETREAS_SOFTWARE;
-  resident_is_sd = resident_probe = false;
+  resident_is_sd = false;
+#if !defined(MOTA_GP37)
+  resident_probe = false;
+#endif
   if (trigger == RESIDENT_APPLY || trigger == RESIDENT_PROBE) gpregret_set(0);
   const resident_pin_t *current = resident_identity();
   const resident_pin_t *pending;
@@ -260,12 +287,22 @@ int ota_resident_boot(void) {
   if (!resident_journal(&slot, &pending)) return OTA_RESIDENT_HALT;
   if (pending || trigger == RESIDENT_APPLY) {
     gpregret_set(0);
+#if defined(MOTA_GP37)
+    const resident_pin_t *target = &resident_s140;
+    bool const admitted = pending || (software && (current || slot));
+#else
     const resident_pin_t *target = pending ? pending :
       current == &resident_s140 ? &resident_zephyr : &resident_s140;
-    if ((!pending && (!current || !software || !slot)) || dfu_power_low() ||
-        !resident_package_valid(target) || (!pending && !resident_arm(slot, target))) {
+    bool const admitted = pending || (software && current && slot);
+#endif
+    if (!admitted || dfu_power_low() || !resident_package_valid(target) ||
+        (!pending && current != target && !resident_arm(slot, target))) {
       gpregret2_set(RESIDENT_FAIL);
-      if (pending || !current) return OTA_RESIDENT_HALT;
+      if (pending) return OTA_RESIDENT_HALT;
+    } else if (!pending && current == target) {
+      // The in-place tail may already have completed the exact S140.
+      gpregret2_set(0xB8u);
+      return OTA_RESIDENT_RESET;
     } else {
       const uint32_t done = 0;
       if (!resident_copy(target) ||
@@ -277,8 +314,14 @@ int ota_resident_boot(void) {
       return OTA_RESIDENT_RESET;
     }
   }
-  if (!current) return OTA_RESIDENT_HALT;
   resident_is_sd = current == &resident_s140;
+#if defined(MOTA_GP37)
+  // An abandoned or partly written transfer cannot strand a pinned app.
+  // Keep DFU available if the app itself is invalid or unrecognized.
+  if (trigger == RESIDENT_PROBE) gpregret2_set(RESIDENT_FAIL);
+  return resident_app_valid() ? OTA_RESIDENT_READY : OTA_RESIDENT_RECOVER;
+#else
+  if (!current) return OTA_RESIDENT_HALT;
   if (trigger == RESIDENT_PROBE) {
     if (software && !resident_is_sd) {
       resident_probe = true;
@@ -287,4 +330,5 @@ int ota_resident_boot(void) {
     gpregret2_set(RESIDENT_FAIL);
   }
   return OTA_RESIDENT_READY;
+#endif
 }

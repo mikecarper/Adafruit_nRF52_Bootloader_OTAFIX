@@ -395,6 +395,68 @@ of unsigned and unpinned outputs without flash changes, then updates the
 app and switches the resident twice. The host models approval after
 signature verification and tests the loader's checks only.
 
+### GP37 app staging in the entire S140 region
+
+Use this separate SWD-only profile for a standalone app that runs at
+`0x26000` and never calls S140. It advertises `MOTAFS01MOTAGP37MOTASD02`.
+It requires the correct board pins and `MOTA_RESIDENT_PREAPP_PAGES=37`.
+RAK3401 uses board ID `0x5A340110` and T096 uses `0x5A009610`. The S140
+container target is that ID plus two. Omit Zephyr pins. Supply exact
+application pins through EndF and the independently verified S140 and
+S140 container digests as for GP24.
+
+```sh
+make BOARD=wiscore_rak3401 MOTA_PREAPP_PAGES=37 MOTA_BOOTLOADER_TEST_BUILD=1 \
+  MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=0x020416FE \
+  MOTA_RESIDENT_CONFIG=/absolute/path/resident.h all
+```
+
+The MBR forwards interrupts directly to the verified app on every normal
+boot. S140 runs only for explicitly requested BLE DFU after a full match
+of the SHA-256 pin for all 151,552 bytes. Erased, abandoned and partially staged
+low pages leave the pinned app and USB available. USB locks still apply.
+An unpinned app cannot boot, even after a wired transfer. Use an exact
+pinned app for recovery. Keep SWD access and a full backup available.
+
+A running app can stage a signed delta in the low pages without first
+changing boot modes. Applying the delta still requires a software reset
+and a valid 72-byte hybrid handoff. The loader checks the exact count of
+low pages in the high byte of `reserved` and the settings page mask in
+bits 1 through 6. With an intact S140, that count must be zero. Otherwise
+the stream fills 64 KiB of SRAM, two workspace pages, up to 37 consecutive
+pages at `0x1000` through `0x25FFF`, then selected settings pages.
+The MBR occupies the protected first 4 KiB and is never staging space.
+
+For a 696 KiB app and 704 KiB detools workspace, the flash prefix starts
+at `0xD6000` and occupies 92 KiB. Representative replay cases follow.
+
+| Delta | Low pages used | Settings pages | Map |
+| --- | ---: | ---: | --- |
+| 180 KiB with intact S140 | 0 | 4 | `0x001E` |
+| 180 KiB without S140 | 4 | 0 | `0x0400` |
+| 328 KiB without S140 | 37 | 4 | `0x251E` |
+
+Restoring S140 requires the GP37 signed package and software-reset
+request `0x69`. The loader authenticates the top 14 pages and the 24
+in-place tail pages exactly as in GP24, journals the operation and only
+copies the first 13 S140 pages. An interrupted restore resumes before
+app dispatch and rechecks the package. Damage to a pending source or
+journal can require SWD recovery. GP37 has no low-resident probe.
+
+```sh
+python3 test/resident_bridge_test.py --pages 37
+python3 test/resident_bridge_test.py --pages 37 --board t096 --pack "$P/pair" \
+  --delta "$P/loan/forward.mota"
+python3 test/resident_bridge_test.py --pages 37 --board t096 --pack "$P/pair" \
+  --delta "$P/loan/reverse.mota" --reverse
+```
+
+The synthetic test covers page-count boundaries, torn low pages, missing
+or corrupt pins and power cuts during S140 restoration. Signed replay uses
+a separately verified directory with `app.bin`, `app2.bin`, `s140.mota`
+and `resident.h`. The host emulates app approval and checks the loader's
+handling of that approval. It does not test radio transmission.
+
 ### Historical qualification
 
 The OTAFIX 2.4.6 hybrid-source tests split authenticated format-2 application

@@ -56,7 +56,7 @@ typedef struct {
 #if defined(MOTA_PREAPP_PAGES)
   uint8_t preapp[8]; // MOTAGPxx immediately follows MOTAFS01.
 #if defined(MOTA_RESIDENT_BRIDGE)
-  uint8_t resident[8]; // MOTASD01, pinned two-way lab migration.
+  uint8_t resident[8]; // MOTASD01 for GP24 migration, MOTASD02 for GP37 S140 restoration.
 #endif
 #endif
 } mota_ram_capabilities_t;

@@ -68,13 +68,46 @@ static void start(unsigned cmd, unsigned reset) {
   bound = live_size;
 }
 
+#if defined(MOTA_GP37)
+static int valid_map(uint32_t suffix, uint16_t map) {
+  const uint8_t hash[32] = {0};
+  mota_hybrid_handoff_t handoff;
+  const uint32_t prefix = 92u * 1024u;
+  mota_hybrid_handoff_encode(&handoff, prefix + suffix, 0xD6000u, prefix, suffix, hash);
+  handoff.reserved = map;
+  handoff.crc32 = mota_hybrid_handoff_crc32((const uint8_t *)&handoff,
+                                            offsetof(mota_hybrid_handoff_t, crc32));
+  handoff.crc32_inv = ~handoff.crc32;
+  return mota_hybrid_handoff_valid(&handoff);
+}
+#endif
+
 static void check_boot(bool sd) {
   start(0, 0);
   assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes);
+#if defined(MOTA_GP37)
+  assert(ota_resident_has_s140() == sd && !ota_resident_ble_allowed(false));
+  assert(ota_resident_ble_allowed(true) == sd);
+  // Settings-only and low-page layouts are mutually exclusive while an
+  // exact S140 is present. Cover the transition at byte 148 KiB + 1.
+  assert(valid_map(88u * 1024u, 0x001Eu) == sd);
+  assert(valid_map(88u * 1024u, 0x0400u) == !sd);
+  assert(valid_map(220u * 1024u, 0x2500u) == !sd);
+  assert(valid_map(220u * 1024u + 1u, 0x2502u) == !sd);
+  assert(valid_map(236u * 1024u, 0x251Eu) == !sd);
+  assert(valid_map(244u * 1024u, 0x257Eu) == !sd);
+  assert(!valid_map(244u * 1024u + 1u, 0x257Eu));
+  assert(!valid_map(236u * 1024u, 0x243Eu));
+  assert(!valid_map(236u * 1024u, 0x260Eu));
+  assert(!valid_map(236u * 1024u, 0x250Fu));
+  start(RESIDENT_PROBE, MOTA_RESETREAS_SOFTWARE);
+  assert(ota_resident_boot() == OTA_RESIDENT_READY && !request && result == RESIDENT_FAIL);
+#else
   assert(ota_resident_has_s140() == sd && !ota_resident_probe_active());
   start(RESIDENT_PROBE, MOTA_RESETREAS_SOFTWARE);
   assert(ota_resident_boot() == (sd ? OTA_RESIDENT_READY : OTA_RESIDENT_PROBE));
   assert(!request && !writes && ota_resident_probe_active() == !sd);
+#endif
   request = 0x6Du;
   assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes && request == 0x6Du);
   request = 0x57u;
@@ -110,7 +143,11 @@ static void run(const char *file, const resident_pin_t *pin) {
       case 6: flash[APP_BASE + 9] ^= 1; break;
       case 7: bound = addr - APP_BASE + 1u; break;
       case 8: flash[addr + 820] ^= 1; break;
+#if defined(MOTA_GP37)
+      case 9: flash[APP_BASE + live_size - 1] ^= 1; break;
+#else
       case 9: flash[0x0D001] ^= 1; break;
+#endif
       case 10: memset(flash + RESIDENT_LOG_START, 0, RESIDENT_LOG_COUNT * 16); break;
       case 11: flash[addr + 27] = 8; break;
       case 12: flash[addr + 8] = 3; break;
@@ -119,7 +156,12 @@ static void run(const char *file, const resident_pin_t *pin) {
       case 15: flash[addr + top - 1] ^= 1; break;
       case 16: flash[addr + 205] ^= 1; break;
     }
+#if defined(MOTA_GP37)
+    bool bad_app = i == 6 || i == 7 || i == 9 || i == 13;
+    assert(ota_resident_boot() == (bad_app ? OTA_RESIDENT_RECOVER : OTA_RESIDENT_READY));
+#else
     assert(ota_resident_boot() == (i == 9 ? OTA_RESIDENT_HALT : OTA_RESIDENT_READY));
+#endif
     assert(!writes && !request && result == RESIDENT_FAIL);
     memcpy(flash, snapshot, sizeof(flash));
   }
@@ -184,9 +226,14 @@ static void run(const char *file, const resident_pin_t *pin) {
   }
   check_boot(sd);
   start(RESIDENT_APPLY, 4);
+#if defined(MOTA_GP37)
+  assert(ota_resident_boot() == OTA_RESIDENT_RESET && !writes && result == 0xB8u);
+  printf("GP37: authorized S140 restore, %u interrupted operations, revalidation passed\n", operations);
+#else
   assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes && result == RESIDENT_FAIL);
   printf("%s: both-way authorization, probe, %u interrupted operations, revalidation passed\n",
          sd ? "S140" : "Zephyr", operations);
+#endif
 }
 
 static void activate(const char *file, uint32_t size) {
@@ -213,6 +260,28 @@ int main(int argc, char **argv) {
   activate(argv[1], MOTA_RESIDENT_APP_SIZE);
   load(argv[2], container, sizeof(container));
   memcpy(flash + RESIDENT_START, container + 797u, RESIDENT_SD_SIZE);
+#if defined(MOTA_GP37)
+  assert(!memcmp((const uint8_t *)&g_mota_ram_capabilities + 16,
+                 "MOTAFS01MOTAGP37MOTASD02", 24));
+  check_boot(true);
+  // Every torn page, even with an otherwise plausible S140 header, must
+  // remain bootable as a standalone app with no BLE recovery capability.
+  for (uint32_t page = 0x1000; page < APP_BASE; page += PAGE) {
+    flash[page + 100] ^= 1;
+    start(0, 0);
+    assert(ota_resident_boot() == OTA_RESIDENT_READY && !ota_resident_ble_allowed(true) && !writes);
+    flash[page + 100] ^= 1;
+  }
+  memset(flash + 0x1000, 0xff, 37u * PAGE);
+  check_boot(false);
+  run(argv[2], &resident_s140);
+#if defined(MOTA_RESIDENT_APP2_SIZE)
+  activate(argv[4], MOTA_RESIDENT_APP2_SIZE);
+  memset(flash + 0x1000, 0xab, 37u * PAGE);
+  check_boot(false);
+  run(argv[2], &resident_s140);
+#endif
+#else
   run(argv[3], &resident_zephyr);
 #if defined(MOTA_RESIDENT_APP2_SIZE)
   // Model app replacement while Zephyr owns the radio. Both residents
@@ -223,5 +292,6 @@ int main(int argc, char **argv) {
   activate(argv[1], MOTA_RESIDENT_APP_SIZE);
 #endif
   run(argv[2], &resident_s140);
+#endif
   return 0;
 }

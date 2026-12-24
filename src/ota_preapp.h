@@ -12,7 +12,13 @@
   #if !defined(OTA_DELTA_HOST_TEST) && (!defined(NRF52840_XXAA) || MOTA_APP_BASE != 0x26000)
     #error "Split loader requires an nRF52840 application at 0x26000"
   #endif
-  #if MOTA_PREAPP_PAGES == 24 && defined(MOTA_RESIDENT_BRIDGE)
+  #if MOTA_PREAPP_PAGES == 37 && defined(MOTA_RESIDENT_BRIDGE)
+    #include <stdbool.h>
+    #define MOTA_PREAPP_START  0x01000u
+    #define MOTA_GP37 1
+bool ota_resident_has_s140(void);
+bool ota_resident_ble_allowed(bool explicit_ble);
+  #elif MOTA_PREAPP_PAGES == 24 && defined(MOTA_RESIDENT_BRIDGE)
     #include <stdbool.h>
     #define MOTA_PREAPP_START  0x0E000u
 bool ota_resident_has_s140(void);
@@ -20,7 +26,7 @@ bool ota_resident_probe_active(void);
   #elif MOTA_PREAPP_PAGES == 16 && !defined(MOTA_RESIDENT_BRIDGE)
     #define MOTA_PREAPP_START  0x16000u
   #else
-    #error "Only standalone GP16 and pinned GP24 layouts are supported"
+    #error "Only standalone GP16 and pinned GP24 or GP37 layouts are supported"
   #endif
   #define MOTA_PREAPP_END   0x26000u
   #if MOTA_PREAPP_START + MOTA_PREAPP_PAGES * 4096 != MOTA_PREAPP_END

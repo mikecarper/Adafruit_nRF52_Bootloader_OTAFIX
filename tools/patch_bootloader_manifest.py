@@ -36,7 +36,8 @@ def preapp_layout_valid(image, start, size):
     region = image.tobinstr(start=start, size=size)
     return (region.count(marker) == 1 and region.index(marker) % 4 == 0
             and (marker + b"MOTAFS01MOTAGP16" in region
-                 or marker + b"MOTAFS01MOTAGP24MOTASD01" in region))
+                 or marker + b"MOTAFS01MOTAGP24MOTASD01" in region
+                 or marker + b"MOTAFS01MOTAGP37MOTASD02" in region))
 
 
 def find_manifest(image):

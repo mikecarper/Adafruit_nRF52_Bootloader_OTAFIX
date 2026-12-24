@@ -41,12 +41,12 @@ ifneq ($(MOTA_PREAPP_PAGES),)
   ifneq ($(MOTA_BOOTLOADER_TEST_BUILD),1)
     $(error Split loader requires MOTA_BOOTLOADER_TEST_BUILD=1)
   endif
-  ifeq ($(MOTA_PREAPP_PAGES),24)
+  ifneq ($(filter 24 37,$(MOTA_PREAPP_PAGES)),)
     ifeq ($(strip $(MOTA_RESIDENT_CONFIG)),)
-      $(error MOTAGP24 requires MOTA_RESIDENT_CONFIG)
+      $(error MOTAGP$(MOTA_PREAPP_PAGES) requires MOTA_RESIDENT_CONFIG)
     endif
   else ifneq ($(MOTA_PREAPP_PAGES),16)
-    $(error Split loader requires MOTA_PREAPP_PAGES=16 or 24)
+    $(error Split loader requires MOTA_PREAPP_PAGES=16, 24 or 37)
   endif
   ifeq ($(strip $(MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE)),)
     $(error Split loader requires a test version)
@@ -67,8 +67,8 @@ endif
 # Resident migration uses per-board, per-build pins generated offline.
 # Neither this image nor the GP16-only build is a production SD update.
 ifneq ($(MOTA_RESIDENT_CONFIG),)
-  ifneq ($(MOTA_PREAPP_PAGES),24)
-    $(error MOTA_RESIDENT_CONFIG requires MOTA_PREAPP_PAGES=24)
+  ifeq ($(filter 24 37,$(MOTA_PREAPP_PAGES)),)
+    $(error MOTA_RESIDENT_CONFIG requires MOTA_PREAPP_PAGES=24 or 37)
   endif
   ifeq ($(wildcard $(MOTA_RESIDENT_CONFIG)),)
     $(error Resident pin header missing)
@@ -78,7 +78,11 @@ ifneq ($(MOTA_RESIDENT_CONFIG),)
     $(error Cannot identify the resident pin header)
   endif
   CFLAGS += -DMOTA_RESIDENT_BRIDGE=1 -include $(abspath $(MOTA_RESIDENT_CONFIG))
-  CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(if $(filter wiscore_rak3401,$(BOARD)),0x5A340100,0x5A009600)
+  ifeq ($(MOTA_PREAPP_PAGES),37)
+    CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(if $(filter wiscore_rak3401,$(BOARD)),0x5A340110,0x5A009610)
+  else
+    CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(if $(filter wiscore_rak3401,$(BOARD)),0x5A340100,0x5A009600)
+  endif
 endif
 
 # Select the board before loading board-specific configuration.
@@ -1025,6 +1029,11 @@ $(OBJECT_BUILD)/src/packed_boot.o $(OBJECT_BUILD)/src/packed_upkr.o: private CFL
 $(OBJECT_BUILD)/lib/tinf/tinflate.o: private CFLAGS += -Wno-sign-compare -DNDEBUG -fno-lto -mno-unaligned-access
 $(BUILD)/$(OUT_NAME).out: tools/pack_boot_code.py tools/requirements-packed.txt
 .DELETE_ON_ERROR:
+endif
+ifeq ($(MOTA_PREAPP_PAGES),37)
+# TinyUSB otherwise probes SD via a raw magic word inside disposable pages.
+# GP37 never initializes USB while BLE owns the radio.
+$(OBJECT_BUILD)/$(TUSB_PATH)/portable/nordic/nrf5x/dcd_nrf5x.o: private CFLAGS += -USOFTDEVICE_PRESENT
 endif
 $(OBJECT_BUILD)/%.o: %.c $(PROFILE_STAMP)
 	@echo CC $(notdir $<)

@@ -39,6 +39,8 @@ def synthetic_pack(directory, board):
         ("S140", 2, sd.tobinstr(start=0x1000, size=151552)),
         ("ZEPHYR", 1, zephyr),
     ]:
+        if name == "ZEPHYR" and board & 0x10:
+            continue
         header = bytearray(205 + 4 * (len(image) // 1024))
         struct.pack_into("<4sIBBBIIIIB", header, 0, b"mOTA", len(header) + len(image) + 5,
                          2, 3, 0x12, board | identifier, 1, len(image), len(image), 10)
@@ -50,18 +52,18 @@ def synthetic_pack(directory, board):
         pins[name + "_FILE"] = sha(container)
     with (directory / "resident.h").open("w", encoding="ascii") as config:
         print("#define MOTA_RESIDENT_BOARD", hex(board), file=config)
-        print("#define MOTA_RESIDENT_PREAPP_PAGES 24u", file=config)
+        print("#define MOTA_RESIDENT_PREAPP_PAGES", 37 if board & 0x10 else 24, file=config)
         print("#define MOTA_RESIDENT_APP_SIZE", len(app), file=config)
         print("#define MOTA_RESIDENT_APP2_SIZE", len(app2), file=config)
         for name, digest in pins.items():
             print("#define MOTA_RESIDENT_" + name + "_SHA", "{" + ",".join(map(str, digest)) + "}", file=config)
 
 
-def run(pack, build, board, app_delta):
-    pid, name = ("0x0029", "3401_DFU") if board == 0x5A340100 else ("0x0071", "T096_DFU")
+def run(pack, build, board, app_delta, reverse, pages):
+    pid, name = ("0x0029", "3401_DFU") if board in (0x5A340100, 0x5A340110) else ("0x0071", "T096_DFU")
     flags = [
         os.environ.get("CC", "cc"), "-O2", "-std=c11", "-Wall", "-Wextra",
-        "-Wno-unused-parameter", "-DDETOOLS_CONFIG_IN_PLACE_RESUME=0", "-DMOTA_PREAPP_PAGES=24",
+        "-Wno-unused-parameter", "-DDETOOLS_CONFIG_IN_PLACE_RESUME=0", f"-DMOTA_PREAPP_PAGES={pages}",
         "-DOTA_DELTA_HOST_TEST", "-DMOTA_INTERNAL_BOOTLOADER_UPDATE", "-DMOTA_RAM_ARENA_SIZE=65536",
         "-DUSB_DESC_VID=0x239A", f"-DUSB_DESC_UF2_PID={pid}", f'-DDEVICE_NAME="{name}"',
         "-I", "src", "-I", "src/detools", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
@@ -87,7 +89,7 @@ def run(pack, build, board, app_delta):
         if not reject.returncode or error not in reject.stderr:
             raise AssertionError("invalid app pins did not trigger " + error)
 
-    files = [pack / f for f in ("app.bin", "s140.mota", "zephyr.mota")]
+    files = [pack / f for f in ("app.bin", "s140.mota", "zephyr.mota" if pages == 24 else "s140.mota")]
     if "MOTA_RESIDENT_APP2_SIZE" in (pack / "resident.h").read_text(encoding="ascii"):
         second = pack / "app2.bin"
         if not second.is_file():
@@ -106,6 +108,8 @@ def run(pack, build, board, app_delta):
         binary = build / "paired-delta"
         subprocess.run(flags + ["test/readback_test.c", "src/detools/detools.c", "-o", binary],
                        check=True, cwd=ROOT)
+        if reverse:
+            files[0], files[3] = files[3], files[0]
         subprocess.run([binary, files[0], app_delta.resolve(), files[3],
                         files[1], files[2], "--pair-only"], check=True, cwd=ROOT / "test")
 
@@ -131,7 +135,8 @@ def run(pack, build, board, app_delta):
     subprocess.run(flags + ["-include", str(pins), "test/readback_test.c",
                              "src/detools/detools.c", "-o", binary], check=True, cwd=ROOT)
     subprocess.run([binary, vectors / "base.img", signed, vectors / "new.img",
-                    pack / "s140.mota", pack / "zephyr.mota"], check=True, cwd=ROOT / "test")
+                    files[1], files[2]] + (["--pair-only"] if pages == 37 else []),
+                   check=True, cwd=ROOT / "test")
 
 
 if __name__ == "__main__":
@@ -139,10 +144,16 @@ if __name__ == "__main__":
     parser.add_argument("--pack", type=Path, help="Directory containing app.bin, s140.mota, zephyr.mota, resident.h")
     parser.add_argument("--board", choices=("rak3401", "t096"), default="rak3401")
     parser.add_argument("--delta", type=Path, help="Previously verified app.bin to app2.bin delta")
+    parser.add_argument("--pages", type=int, choices=(24, 37), default=24)
+    parser.add_argument("--reverse", action="store_true", help="Replay an app2.bin to app.bin delta")
     args = parser.parse_args()
+    if args.reverse and not args.delta:
+        parser.error("--reverse requires --delta")
     target = 0x5A340100 if args.board == "rak3401" else 0x5A009600
+    if args.pages == 37:
+        target |= 0x10
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         if not args.pack:
             synthetic_pack(root, target)
-        run(args.pack.resolve() if args.pack else root, root, target, args.delta)
+        run(args.pack.resolve() if args.pack else root, root, target, args.delta, args.reverse, args.pages)

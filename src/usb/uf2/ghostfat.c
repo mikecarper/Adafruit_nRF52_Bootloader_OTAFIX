@@ -153,7 +153,9 @@ STATIC_ASSERT(FAT_ENTRIES_PER_SECTOR                       ==       256); // FAT
 #endif
 
 #if !defined(UF2_EMPTY_RECOVERY_FILES)
-#if defined(MOTA_RESIDENT_BRIDGE)
+#if defined(MOTA_GP37)
+  #define UF2_STACK_INFO "Resident support: optional S140 for BLE DFU (MOTAGP37)\r\n"
+#elif defined(MOTA_RESIDENT_BRIDGE)
   #define UF2_STACK_INFO "Resident support: S140 / Zephyr (MOTAGP24)\r\n"
 #elif defined(MOTA_PREAPP_PAGES)
   #define UF2_STACK_INFO "SoftDevice: none (MOTAGP16)\r\n"

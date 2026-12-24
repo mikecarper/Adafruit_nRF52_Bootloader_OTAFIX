@@ -31,7 +31,8 @@ bool ota_delta_check_and_apply(void);
 #if defined(MOTA_RESIDENT_BRIDGE)
 enum {
   OTA_RESIDENT_HALT,     // unknown or interrupted resident, never enter SD
-  OTA_RESIDENT_READY,    // recognized stack, continue normally
+  OTA_RESIDENT_READY,    // verified boot state, continue normally
+  OTA_RESIDENT_RECOVER,  // GP37 requires recovery to a pinned application
   OTA_RESIDENT_RESET,    // transaction complete, restart with clean hardware
   OTA_RESIDENT_PROBE,    // verified low Zephyr image, direct MBR forwarding
 };
