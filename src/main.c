@@ -319,7 +319,7 @@ static uint8_t pending_copy_transport(void) {
 }
 
 int main(void) {
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_PREAPP_PAGES) && !defined(MOTA_RESIDENT_BRIDGE)
   // SWD-only installation: do not touch settings, run a pending copy, start
   // DFU, or jump to code if an S140 installation still occupies low flash.
   const volatile uint32_t *sd_info = (const volatile uint32_t *)0x3004u;
@@ -341,6 +341,21 @@ int main(void) {
 
 #ifdef NRF52840_XXAA
   monitor_supply();
+#endif
+#if defined(MOTA_RESIDENT_BRIDGE)
+  // Resolve any interrupted low copy before the first SoftDevice call, DFU
+  // session, settings update, or use of a staging page.
+  const int resident = ota_resident_boot();
+  if (resident == OTA_RESIDENT_RESET) otafix_system_reset();
+  if (resident == OTA_RESIDENT_HALT) {
+    for (;;) __WFE(); // preserve a torn install for recovery by SWD or reboot
+  }
+  if (resident == OTA_RESIDENT_PROBE) {
+    *dbl_reset_mem = 0;
+    NRF_POWER->POFCON = 0;
+    bootloader_app_start(); // MBR forwarding and ACL as for a normal app
+    otafix_system_reset();
+  }
 #endif
   uint32_t const reset_marker = *dbl_reset_mem;
   uint32_t const reason = NRF_POWER->RESETREAS |

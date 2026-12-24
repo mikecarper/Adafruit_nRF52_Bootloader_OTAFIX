@@ -47,7 +47,7 @@ readback_test_v7: readback_test.c $(SRC)/ota_delta.c $(SRC)/detools/detools.c $(
 	$(CC) $(CFLAGS) -DOTA_DELTA_HOST_TEST -DMOTA_NRF52_APP_BASE=0x00027000u $(INC) \
 		readback_test.c $(SRC)/detools/detools.c $(SRC)/sha256.c -o $@
 
-readback_preapp_test: override CFLAGS += -DMOTA_PREAPP_PAGES=11
+readback_preapp_test: override CFLAGS += -DMOTA_PREAPP_PAGES=16
 readback_internal_test readback_preapp_test: $(SRC)/ota_preapp.h readback_test.c $(SRC)/ota_delta.c $(SRC)/detools/detools.c $(SRC)/sha256.c \
                         $(SRC)/usb/uf2/bootloader_image.c $(SRC)/usb/uf2/bootloader_image.h \
                         $(SRC)/ota_delta.h $(SRC)/ota_layout.h $(SRC)/ota_hybrid_handoff.h \
@@ -275,7 +275,7 @@ bootloader_settings_guard_test: bootloader_settings_guard_test.c \
 		bootloader_settings_guard_test.c $(SRC)/bootloader_settings_guard.c -o $@
 
 dfu_image_policy_recovery_test: override CFLAGS += -DRECOVERY_ALLOW_ALL_BOARDS=1
-dfu_image_policy_preapp_test: override CFLAGS += -DMOTA_PREAPP_PAGES=11 -DMOTA_APP_BASE=0x26000 \
+dfu_image_policy_preapp_test: override CFLAGS += -DMOTA_PREAPP_PAGES=16 -DMOTA_APP_BASE=0x26000 \
     -DMOTA_RAM_ARENA_SIZE=65536 -DMOTA_INTERNAL_BOOTLOADER_UPDATE
 dfu_image_policy_test dfu_image_policy_recovery_test dfu_image_policy_preapp_test: dfu_image_policy_test.c $(SRC)/dfu_image_policy.c \
                        $(SRC)/dfu_image_policy.h $(SRC)/usb/uf2/bootloader_image.c
@@ -347,6 +347,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	python3 docker_build_test.py
 	python3 build_all_test.py
 	python3 manifest_patcher_test.py
+	python3 resident_bridge_test.py
 	python3 cf2_guard_test.py
 	python3 peer_data_linker_test.py
 	python3 bootloader_handoff_test.py

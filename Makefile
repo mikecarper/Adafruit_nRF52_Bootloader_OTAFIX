@@ -38,23 +38,40 @@ endif
 # Opt-in, SWD-only lab layout. Never emit a mixed SoftDevice archive or a
 # bootloader update for an existing production installation.
 ifneq ($(MOTA_PREAPP_PAGES),)
-  ifneq ($(MOTA_PREAPP_PAGES):$(MOTA_BOOTLOADER_TEST_BUILD),11:1)
-    $(error MOTAGP11 requires MOTA_PREAPP_PAGES=11 and MOTA_BOOTLOADER_TEST_BUILD=1)
+  ifneq ($(MOTA_PREAPP_PAGES):$(MOTA_BOOTLOADER_TEST_BUILD),16:1)
+    $(error Split loader requires MOTA_PREAPP_PAGES=16 and MOTA_BOOTLOADER_TEST_BUILD=1)
   endif
   ifeq ($(strip $(MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE)),)
-    $(error MOTAGP11 requires a test version)
+    $(error MOTAGP16 requires a test version)
   endif
   ifeq ($(filter heltec_t096 wiscore_rak3401,$(BOARD)),)
-    $(error MOTAGP11 supports only heltec_t096 and wiscore_rak3401)
+    $(error MOTAGP16 supports only heltec_t096 and wiscore_rak3401)
   endif
   ifneq ($(filter 1,$(RECOVERY_ALLOW_ALL_BOARDS) $(SIGNED_FW) $(DUALBANK_FW) $(DEBUG) $(SECURE_DFU_TEST)),)
-    $(error MOTAGP11 requires the dedicated single-bank lab profile)
+    $(error MOTAGP16 requires the dedicated single-bank lab profile)
   endif
   ifneq ($(filter-out all clean,$(MAKECMDGOALS)),)
-    $(error MOTAGP11 generates only an MBR + loader hex via make all)
+    $(error MOTAGP16 generates only an MBR + loader hex via make all)
   endif
   override DUAL_BLE_DFU := 0
-  CFLAGS += -DMOTA_PREAPP_PAGES=11
+  CFLAGS += -DMOTA_PREAPP_PAGES=$(MOTA_PREAPP_PAGES)
+endif
+
+# Resident migration uses per-board, per-build pins generated offline.
+# Neither this image nor the GP16-only build is a production SD update.
+ifneq ($(MOTA_RESIDENT_CONFIG),)
+  ifneq ($(MOTA_PREAPP_PAGES),16)
+    $(error MOTA_RESIDENT_CONFIG requires the dedicated split profile)
+  endif
+  ifeq ($(wildcard $(MOTA_RESIDENT_CONFIG)),)
+    $(error Resident pin header missing)
+  endif
+  RESIDENT_ID := $(shell $(PYTHON) -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest()[:16])" "$(MOTA_RESIDENT_CONFIG)")
+  ifeq ($(RESIDENT_ID),)
+    $(error Cannot identify the resident pin header)
+  endif
+  CFLAGS += -DMOTA_RESIDENT_BRIDGE=1 -include $(abspath $(MOTA_RESIDENT_CONFIG))
+  CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(if $(filter wiscore_rak3401,$(BOARD)),0x5A340100,0x5A009600)
 endif
 
 # Select the board before loading board-specific configuration.
@@ -209,7 +226,7 @@ endif
 # compiled file name
 OUT_NAME = $(BOARD)_bootloader-$(GIT_VERSION)
 ifneq ($(MOTA_PREAPP_PAGES),)
-OUT_NAME := $(OUT_NAME)-preapp11
+OUT_NAME := $(OUT_NAME)-preapp$(MOTA_PREAPP_PAGES)$(if $(RESIDENT_ID),-resident-$(RESIDENT_ID))
 endif
 ifeq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
 OUT_NAME = R_$(BOARD)_bootloader-$(patsubst R_%,%,$(GIT_VERSION))

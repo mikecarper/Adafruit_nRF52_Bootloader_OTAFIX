@@ -269,13 +269,13 @@ The Make-only lab profile supports `heltec_t096` and `wiscore_rak3401`.
 Build each with the board-qualified compiler and host packer installed.
 
 ```sh
-make BOARD=heltec_t096 MOTA_PREAPP_PAGES=11 MOTA_BOOTLOADER_TEST_BUILD=1 \
+make BOARD=heltec_t096 MOTA_PREAPP_PAGES=16 MOTA_BOOTLOADER_TEST_BUILD=1 \
   MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=0x020416FE all
 make -C test readback_preapp_test dfu_image_policy_preapp_test
 (cd test && ./readback_preapp_test && ./dfu_image_policy_preapp_test)
 ```
 
-The `*-preapp11_mbr.hex` output is for a clean SWD installation with a
+The `*-preapp16_mbr.hex` output is for a clean SWD installation with a
 separately verified backup. The HEX omits S140, the application and activation
 settings. Applying a sparse HEX alone will leave any old S140 installation in
 place. A surviving S140 signature or v6/v7 size word halts startup. The app
@@ -284,14 +284,59 @@ MBR and activation settings remain protected. This profile supports USB app
 recovery when unlocked. BLE recovery, loader replacement and SoftDevice
 installation are disabled. Keep SWD available to restore the original layout.
 
-The loader advertises `MOTAGP11` immediately after `MOTAFS01`. A format-2
+The loader advertises `MOTAGP16` immediately after `MOTAFS01`. A format-2
 hybrid source starts with its ordinary flash prefix, then 64 KiB of retained
-SRAM, two work pages, up to eleven dedicated pages starting at `0x1B000`,
+SRAM, two work pages, up to sixteen dedicated pages starting at `0x16000`,
 then the selected settings pages. The high byte of the handoff's reserved
 field counts the dedicated pages in ascending order, including a final partial
 page. Bits 1 through 6 still select settings pages. The exact count and the
-full container digest are checked before application writes. The extra 44 KiB
+full container digest are checked before application writes. The extra 64 KiB
 is staging space only. No page is borrowed based on its erased contents.
+
+### Two-way resident migration on the same fixed app
+
+For a pinned dual resident test, add `MOTA_RESIDENT_CONFIG=/absolute/path/resident.h`
+to the GP16 Make command. The profile uses the existing MBR and the same
+application at `0x26000` for both residents. Only this SWD-installed bridge
+adds `MOTASD01` immediately after `MOTAGP16`. A conventional S140 bootloader
+or the split-only variant cannot perform this transition.
+
+Build the pins from independently signature-verified full v2 packages for
+the correct board. The loader verifies the complete container against that
+offline pin, normalizing only APRV. It also requires APRV to be present, the
+correct source resident, exact app digest through EndF, valid flash bounds,
+and a fresh software reset with GPREGRET `0x69`. It never uses addresses
+from an incoming packet to choose a destination.
+
+| Target | Resident bytes | Stage start | Payload offset |
+| --- | ---: | ---: | ---: |
+| Zephyr | 86,016 | 0xD7000 | 541 |
+| S140 6.1.1 | 151,552 | 0xC7000 | 797 |
+
+Both directions therefore require an app of at most 659,456 bytes including
+EndF. Up to 32 migrations use append-only records in activation-page slack
+starting at `0xFF080`. The loader never erases the page to make room.
+A completed normal application install resets that journal. After a power
+cut, a durable pending record takes precedence over every DFU or application
+request. The loader rechecks the pinned app and package and resumes copying
+different pages. Corruption can still require SWD recovery. GPREGRET2 reports
+`0xB8` on completion and `0xBF` on failure.
+
+A fresh software reset with GPREGRET `0x68` starts only the verified Zephyr
+resident at `0x1000`. Its paired `0x57` return resumes the normal app once.
+An unpaired `0x57` still requests USB. On S140 the reserved low pages stay
+unavailable for staging. The loader initializes the genuine SoftDevice and
+forwards interrupts to the app through its normal API. On Zephyr it uses
+MBR interrupt forwarding without any SoftDevice calls.
+
+```sh
+python3 test/resident_bridge_test.py
+python3 test/resident_bridge_test.py --board rak3401 --pack /path/to/verified/pack
+```
+
+The first command tests the loader using a synthetic fixture. The second
+replays the board-specific `app.bin`, `zephyr.mota`, `s140.mota` and
+`resident.h`, including interruptions in every low-flash erase and write.
 
 ### Historical qualification
 

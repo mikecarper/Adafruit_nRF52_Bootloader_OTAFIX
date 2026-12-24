@@ -141,14 +141,14 @@ int main(void) {
   _Static_assert(DFU_BANK_0_REGION_START == 0x26000u, "USB DFU must not overwrite pre-app pages");
   assert(!is_sd_existed());
   assert(dfu_image_policy_validate(app_image, sizeof(app_image), &packet) == NRF_SUCCESS);
-  write_u32(app_image, 4, 0x1B001u);
+  write_u32(app_image, 4, 0x16001u);
   assert(dfu_image_policy_validate(app_image, sizeof(app_image), &packet) == NRF_ERROR_INVALID_DATA);
   for (unsigned mode = 1; mode <= (DFU_UPDATE_SD | DFU_UPDATE_BL); ++mode) {
     packet = start_packet(mode, mode & DFU_UPDATE_SD ? SD_IMAGE_SIZE : 0,
                           mode & DFU_UPDATE_BL ? BL_IMAGE_SIZE : 0, 0);
     assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_ERROR_NOT_SUPPORTED);
   }
-  puts("MOTAGP11: app-only USB DFU and fixed vector base passed");
+  puts("MOTAGP16: app-only USB DFU and fixed vector base passed");
   return 0;
 #endif
   packet.dfu_update_mode = DFU_UPDATE_BL;

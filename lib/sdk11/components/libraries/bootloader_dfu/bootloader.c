@@ -920,7 +920,9 @@ void bootloader_app_start(void)
   {
     PRINTF("SoftDevice not exist\r\n");
 
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_RESIDENT_BRIDGE)
+    app_addr = ota_resident_probe_active() ? MBR_SIZE : DFU_BANK_0_REGION_START;
+#elif defined(MOTA_PREAPP_PAGES)
     app_addr = DFU_BANK_0_REGION_START;
 #else
     // App starts right after MBR

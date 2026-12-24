@@ -295,7 +295,7 @@ static uint32_t hybrid_flash_len_for_total(uint32_t total) {
 }
 
 #if defined(MOTA_PREAPP_PAGES)
-#define TEST_PREAPP_PAGES 11u
+#define TEST_PREAPP_PAGES 16u
 #else
 #define TEST_PREAPP_PAGES 0u
 #endif
@@ -326,9 +326,17 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
     left -= n;
     tail += n;
 #if defined(MOTA_PREAPP_PAGES)
-    for (unsigned i = 0; i < TEST_PREAPP_PAGES && left; ++i) {
+    unsigned dedicated = TEST_PREAPP_PAGES;
+#if defined(MOTA_RESIDENT_BRIDGE)
+    if (ota_resident_has_s140()) {
+      dedicated = 0;
+      memcpy(FLASH + 0x3004u, &(uint32_t){0x51B1E5DBu}, 4);
+      memcpy(FLASH + 0x3008u, &(uint32_t){0x26000u}, 4);
+    }
+#endif
+    for (unsigned i = 0; i < dedicated && left; ++i) {
       n = left < page ? left : page;
-      memcpy(FLASH + 0x1B000u + i * page, tail, n);
+      memcpy(FLASH + 0x16000u + i * page, tail, n);
       mask += 0x100u;
       left -= n;
       tail += n;
@@ -890,7 +898,7 @@ int main(int argc, char** argv) {
             stage_hybrid(hybrid_mota, total, prefix);
             FLASH[g_write_start - 1] ^= 1u;
             spill_ok = spill_ok && !ota_delta_check_and_apply() && !g_settings_writes;
-            const uint16_t bad_maps[] = {0, 3, 7, 0x86, 0x7e, 0x154, 0xa54, 0xb55, 0xbd4, 0xc54};
+            const uint16_t bad_maps[] = {0, 3, 7, 0x86, 0x7e, 0x154, 0xf54, 0x1055, 0x10d4, 0x1154};
             for (unsigned i = 0; i < sizeof(bad_maps) / sizeof(bad_maps[0]); ++i) {
                 stage_hybrid(hybrid_mota, total, prefix);
                 HYBRID_HANDOFF.reserved = bad_maps[i];
@@ -905,11 +913,17 @@ int main(int argc, char** argv) {
 #if defined(MOTA_PREAPP_PAGES)
         // Exercise a real detools apply at every page count and physical
         // boundary. The loader must never rewrite the low area or settings.
-        int gap_ok = hybrid_mota && sizeof(g_mota_ram_capabilities) == 32 &&
-                     !memcmp((const uint8_t *)&g_mota_ram_capabilities + 16, "MOTAFS01MOTAGP11", 16);
+        int gap_ok = hybrid_mota && !memcmp((const uint8_t *)&g_mota_ram_capabilities + 16,
+                                           "MOTAFS01MOTAGP16", 16);
+#if defined(MOTA_RESIDENT_BRIDGE)
+        gap_ok = gap_ok && sizeof(g_mota_ram_capabilities) == 40 &&
+                 !memcmp(g_mota_ram_capabilities.resident, "MOTASD01", 8);
+#else
+        gap_ok = gap_ok && sizeof(g_mota_ram_capabilities) == 32;
+#endif
         const uint32_t total = (uint32_t)hybrid_mota_n;
         const uint32_t prefix = hybrid_flash_len_for_total(total) - 2 * 4096u;
-        for (unsigned pages = 0; pages <= 11 && gap_ok; ++pages) {
+        for (unsigned pages = 0; pages <= 16 && gap_ok; ++pages) {
             stage_hybrid(hybrid_mota, total, prefix - pages * 4096u);
             gap_ok = HYBRID_HANDOFF.reserved == (pages << 8) && ota_delta_check_and_apply() &&
                      g_settings_writes == 2 && g_committed && !g_app_write_while_valid &&
@@ -918,16 +932,16 @@ int main(int argc, char** argv) {
                      !memcmp(FLASH + MOTA_NRF52_APP_END, SNAPSHOT + MOTA_NRF52_APP_END, 7u * 4096u);
         }
         for (unsigned fault = 0; fault < 8 && gap_ok; ++fault) {
-            stage_hybrid(hybrid_mota, total, prefix - 11u * 4096u);
+            stage_hybrid(hybrid_mota, total, prefix - 16u * 4096u);
             switch (fault) {
-              case 0: FLASH[0x1B000u] ^= 1; break;
+              case 0: FLASH[0x16000u] ^= 1; break;
               case 1: FLASH[0x25000u] ^= 1; break;
               case 2: memcpy(FLASH + 0x3004u, &(uint32_t){0x51B1E5DBu}, 4); break;
               case 3: memcpy(FLASH + 0x3008u, &(uint32_t){0x26000u}, 4); break;
               case 4: memcpy(FLASH + 0x3008u, &(uint32_t){0x27000u}, 4); break;
-              case 5: HYBRID_HANDOFF.reserved = 0xa02u; break; // Substitute an FS page.
-              case 6: HYBRID_HANDOFF.reserved = 0xb02u; break; // Surplus FS page.
-              case 7: HYBRID_HANDOFF.reserved = 0xc00u; break;
+              case 5: HYBRID_HANDOFF.reserved = 0xf02u; break; // Substitute an FS page.
+              case 6: HYBRID_HANDOFF.reserved = 0x1002u; break; // Surplus FS page.
+              case 7: HYBRID_HANDOFF.reserved = 0x1100u; break;
             }
             HYBRID_HANDOFF.crc32 = mota_hybrid_handoff_crc32((const uint8_t *)&HYBRID_HANDOFF,
                                                             offsetof(mota_hybrid_handoff_t, crc32));
@@ -938,8 +952,8 @@ int main(int argc, char** argv) {
         }
         // Exact-fit and +1 byte geometry at every boundary, including six
         // settings pages. Stage no writes for these record-only checks.
-        for (unsigned count = 0; count <= 17 && gap_ok; ++count) {
-            const uint32_t high = count > 11 ? 11 : count;
+        for (unsigned count = 0; count <= 22 && gap_ok; ++count) {
+            const uint32_t high = count > 16 ? 16 : count;
             const unsigned fs = count - high;
             mota_hybrid_handoff_t record = {0};
             const uint32_t suffix = 65536u + 8192u + count * 4096u;
@@ -960,7 +974,21 @@ int main(int argc, char** argv) {
         g_gpregret = GPREGRET_BOOTLOADER_APPLY;
         gap_ok = gap_ok && !ota_delta_check_and_apply() && !g_settings_writes &&
                  g_gpregret == 0 && g_gpregret2 == GPREGRET2_BL_POLICY;
-        printf("[MOTAGP11] page counts, S140, mapping, digest, loader rejection: %s\n", gap_ok ? "PASS" : "FAIL");
+#if defined(MOTA_RESIDENT_BRIDGE)
+        // An authenticated S140 owns every low page. It may still receive
+        // an ordinary hybrid delta using just RAM, work and settings.
+        if (gap_ok) {
+            stage_hybrid(hybrid_mota, total, prefix - 4096u);
+            resident_is_sd = true;
+            gap_ok = !ota_delta_check_and_apply() && !g_settings_writes;
+            stage_hybrid(hybrid_mota, total, prefix - 3u * 4096u);
+            gap_ok = gap_ok && HYBRID_HANDOFF.reserved == 0x54u && ota_delta_check_and_apply() &&
+                     g_committed && !memcmp(FLASH, SNAPSHOT, 0x26000u) &&
+                     !memcmp(FLASH + 0x26000u, g_expect, (size_t)g_exp_n);
+            resident_is_sd = false;
+        }
+#endif
+        printf("[MOTAGP16] page counts, S140, mapping, digest, loader rejection: %s\n", gap_ok ? "PASS" : "FAIL");
         if (!gap_ok) ++fails;
 #endif
         free(hybrid_mota);

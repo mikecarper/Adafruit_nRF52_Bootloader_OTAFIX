@@ -67,11 +67,11 @@ class ManifestPatcherTest(unittest.TestCase):
         image.puts(FIXED_OFFSET + MODULE.HEADER_SIZE + 16, struct.pack("<HHIH", 0, 0, 0x26000, 2))
         with self.assertRaises(ValueError):
             MODULE.find_manifest(image)
-        marker = b"MOTARAMA" + struct.pack("<HHI", 1, 72, 65536) + b"MOTAFS01MOTAGP11"
+        marker = b"MOTARAMA" + struct.pack("<HHI", 1, 72, 65536) + b"MOTAFS01MOTAGP16"
         image.puts(IMAGE_START + 64, marker)
         image[0xfff] = 0
         self.assertEqual(MODULE.find_manifest(image)[0], FIXED_OFFSET)
-        for address in (0x1000, 0x3004, 0x1b000, 0x25fff):
+        for address in (0x1000, 0x3004, 0x16000, 0x25fff):
             image[address] = 0xff
             with self.assertRaises(ValueError):
                 MODULE.find_manifest(image)

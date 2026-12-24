@@ -186,7 +186,10 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
 #endif
   .spill = {'M', 'O', 'T', 'A', 'F', 'S', '0', '1'},
 #if defined(MOTA_PREAPP_PAGES)
-  .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '1', '1'},
+  .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '1', '6'},
+#if defined(MOTA_RESIDENT_BRIDGE)
+  .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '1'},
+#endif
 #endif
 };
 #endif
@@ -511,7 +514,16 @@ static int hybrid_handoff_take(void) {
 #if defined(MOTA_PREAPP_PAGES)
   uint32_t sd_info[2];
   fl_read(0x3004u, sd_info, sizeof(sd_info));
-  if (APP_BASE != MOTA_PREAPP_END || !mota_preapp_layout_safe(sd_info[0], sd_info[1])) goto invalid;
+  if (APP_BASE != MOTA_PREAPP_END) goto invalid;
+  if (!mota_preapp_layout_safe(sd_info[0], sd_info[1])) {
+  #if defined(MOTA_RESIDENT_BRIDGE)
+    // The verified S140 still owns every low page. Ordinary hybrid sources
+    // may use retained RAM, rewrite workspace and borrowed FS pages.
+    if (!ota_resident_has_s140() || (g_hybrid.reserved >> 8)) goto invalid;
+  #else
+    goto invalid;
+  #endif
+  }
 #endif
   if (resetreas_get() != MOTA_RESETREAS_SOFTWARE || !mota_hybrid_handoff_valid(&g_hybrid) ||
       (g_hybrid.flash_start & (PAGE - 1u)) != 0u || (g_hybrid.flash_len & (PAGE - 1u)) != 0u ||
@@ -1325,6 +1337,10 @@ __attribute__((noinline, noclone)) static int region_hash_valid(
   return sha256_read_region(address, len, digest, staged, normalize_approval_at) &&
          memcmp(digest, expected, sizeof(digest)) == 0;
 }
+
+#if defined(MOTA_RESIDENT_BRIDGE)
+  #include "ota_resident.inc"
+#endif
 
 #if defined(MOTA_SD_CARD)
 // Hash the exact authorized container while normalizing the sole mutable field

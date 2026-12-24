@@ -29,7 +29,7 @@ typedef struct {
   uint16_t length;
   uint8_t  purpose;
   uint8_t  format_ver;
-  uint16_t reserved;  // Bits 1..6: InternalFS map. High byte: MOTAGP11 page count, otherwise zero.
+  uint16_t reserved;  // Bits 1..6: InternalFS map. High byte: MOTAGP16 page count, otherwise zero.
   uint32_t container_total;
   uint32_t flash_start;
   uint32_t flash_len;
@@ -104,6 +104,9 @@ static inline int mota_hybrid_handoff_valid(const mota_hybrid_handoff_t *record)
   const uint32_t extra = record->ram_len > capacity ? record->ram_len - capacity : 0;
   uint32_t pages = extra ? 1u + (extra - 1u) / 4096u : 0u;
   if (pages > MOTA_PREAPP_PAGES) pages = MOTA_PREAPP_PAGES;
+  #if defined(MOTA_RESIDENT_BRIDGE)
+  if (ota_resident_has_s140()) pages = 0u;
+  #endif
   if ((record->reserved >> 8) != pages || (record->reserved & 0x81u)) return 0;
   capacity += pages * 4096u;
   mask &= 0x7eu;

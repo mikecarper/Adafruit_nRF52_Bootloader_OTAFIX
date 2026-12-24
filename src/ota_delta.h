@@ -28,6 +28,16 @@ extern "C" {
 // Returns false if there was nothing to do, or it failed (caller continues the normal boot/DFU path).
 bool ota_delta_check_and_apply(void);
 
+#if defined(MOTA_RESIDENT_BRIDGE)
+enum {
+  OTA_RESIDENT_HALT,     // unknown or interrupted resident, never enter SD
+  OTA_RESIDENT_READY,    // recognized stack, continue normally
+  OTA_RESIDENT_RESET,    // transaction complete, restart with clean hardware
+  OTA_RESIDENT_PROBE,    // verified low Zephyr image, direct MBR forwarding
+};
+int ota_resident_boot(void);
+#endif
+
 #if ((defined(NRF52840_XXAA) && !defined(OTA_DELTA_HOST_TEST)) || \
      defined(MOTA_ROLLBACK_HOST_TEST)) && \
     (defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH))

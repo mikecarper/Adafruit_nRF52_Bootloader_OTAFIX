@@ -154,7 +154,7 @@ STATIC_ASSERT(FAT_ENTRIES_PER_SECTOR                       ==       256); // FAT
 
 #if !defined(UF2_EMPTY_RECOVERY_FILES)
 #if defined(MOTA_PREAPP_PAGES)
-  #define UF2_STACK_INFO "SoftDevice: none (MOTAGP11)\r\n"
+  #define UF2_STACK_INFO "SoftDevice: none (MOTAGP16)\r\n"
 #else
   #define UF2_STACK_INFO "SoftDevice: S" STR(MOTA_SOFTDEVICE_FAMILY) " " STR(MOTA_SOFTDEVICE_FWID) "\r\n"
 #endif

@@ -93,7 +93,10 @@
 #endif
 
 static inline bool is_sd_existed(void) {
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_RESIDENT_BRIDGE)
+  // Only the early complete-image digest check may select an SD call.
+  return ota_resident_has_s140();
+#elif defined(MOTA_PREAPP_PAGES)
   // main checks the low identification words before starting any transport.
   return false;
 #else
