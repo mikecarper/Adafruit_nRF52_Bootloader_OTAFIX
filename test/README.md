@@ -484,6 +484,53 @@ and `resident.h`. Include `zephyr.mota` with MOTASD03. The host emulates
 app approval and checks the loader's handling of that approval. It does
 not test radio transmission.
 
+### GP37 local S140 compression (SD04 and SD05)
+
+Generate a matched app pair and a packed capacity fixture with the
+[MeshCore bench instructions](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md).
+Use `--board rak3401` or `--board t096` with the corresponding pair.
+Use the `packed` fixture for SD04 and `packed-ram` for SD05. The latter
+uses five more 4 KiB units of retained RAM while S140 is inactive.
+
+```sh
+python3 test/s140_pack_test.py --board rak3401 --pack "$P/pair" --delta "$P/delta/forward.mota"
+```
+
+The test runs the loader's encoder and decoder on S140 6.1.1. It checks
+the two pinned images, simulated power cuts at each flash operation,
+corrupt archives, invalid vectors, wired DFU selection and restoration
+after a full-capacity hybrid delta. The host emulates the radio's
+approval and checks the BLE entry request. It does not run a BLE stack.
+
+### GP37 field installation
+
+Use `--board rak3401`, `--board t096`, `--board gat562_30s` or
+`--board tower_v2`. The last two select the GAT562 30S and Heltec MeshTower
+V2 SD profiles. The Tower replay checks both internal and SD staging. RAK
+and Tower also exercise external slot and rollback policy with S140 present,
+damaged and restored.
+
+```sh
+python3 test/gp37_field_dfu_test.py
+python3 test/zdfu_transition_test.py
+python3 test/resident_bridge_test.py --pages 37 --field --zephyr --board gat562_30s
+python3 test/gp37_field_test.py --board tower_v2 --pack "$P/pair" --mota "$P/pair/loader.mota"
+```
+
+For a signed application pair, use `--pack "$P/pair"` with
+`resident_bridge_test.py`. Repeat `--delta` for each verified delta
+between the same two applications. Add `--reverse` when all the supplied
+deltas go from `app2.bin` back to `app.bin`.
+
+`gp37_field_test.py` needs `loader.bin`, `resident.h`, `app.bin` and `s140.mota`
+from the same build, Python `cryptography` and the OTAFIX 2.4.22 commit in
+local Git history. It checks the supplied v3 signature against the embedded
+public key, then replays the app's approval and bootloader handoff against
+the released and current source. It checks the exact bytes presented to
+the MBR and rejection of mismatched boards, damaged packages and incompatible
+layouts. The physical MBR copy and MeshCore's signer authorization are
+outside this host test.
+
 ### Historical qualification
 
 The OTAFIX 2.4.6 hybrid-source tests split authenticated format-2 application

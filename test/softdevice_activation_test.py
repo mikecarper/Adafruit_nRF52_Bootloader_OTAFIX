@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Exercise reset-time activation with real S140 images and torn flash pages."""
+"""Exercise reset-time activation with real Nordic images and torn flash pages."""
 
+import argparse
 import os
 from pathlib import Path
 import re
@@ -127,7 +128,7 @@ static void stage(const char *old, const char *next, unsigned bl_size) {
   memset(flash, 0xff, sizeof(flash));
   read_image(old, flash + MBR_SIZE);
   original_base = DFU_BANK_0_REGION_START;
-  assert(original_base == 0x26000 || original_base == 0x27000);
+  assert(original_base == 0x1c000 || original_base == 0x26000 || original_base == 0x27000);
   unsigned size = read_image(next, replacement);
   memcpy(flash + original_base, replacement, size);
   memset(flash + original_base + size, 0xab, bl_size);
@@ -310,11 +311,20 @@ int main(int argc, char **argv) {
 }
 """
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--s113", type=Path, help="also simulate same-family S113 7.2.0 activation from this HEX")
+args = parser.parse_args()
 with tempfile.TemporaryDirectory() as directory:
     temp = Path(directory)
     for version in ("6.1.1", "7.3.0"):
         image = IntelHex(str(next((ROOT / "lib/softdevice" / f"s140_nrf52_{version}").glob("*.hex"))))
         image.tobinfile(str(temp / version), start=0x1000, end=image.maxaddr())
+    if args.s113:
+        image = IntelHex(str(args.s113))
+        if (image.tobinstr(start=0x3008, size=6) != bytes.fromhex("00c001000201") or
+                image.tobinstr(start=0x3010, size=4) != bytes.fromhex("71000000")):
+            parser.error("expected Nordic S113 7.2.0")
+        image.tobinfile(str(temp / "s113"), start=0x1000, end=image.maxaddr())
     binary = temp / ("activate.exe" if os.name == "nt" else "activate")
     for flags in ([], ["-DDUALBANK_FW"]):
         subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-Wall", "-Wextra",
@@ -323,5 +333,8 @@ with tempfile.TemporaryDirectory() as directory:
                        input=harness, text=True, check=True)
         for old, new in (("6.1.1", "6.1.1"), ("6.1.1", "7.3.0"), ("7.3.0", "6.1.1")):
             subprocess.run([binary, temp / old, temp / new], check=True)
+        if args.s113 and not flags:
+            subprocess.run([binary, temp / "s113", temp / "s113"], check=True)
+            print("PASS S113 single-bank activation and interrupted copy")
 
 print("SoftDevice activation and interrupted SD + BL migration checks passed")

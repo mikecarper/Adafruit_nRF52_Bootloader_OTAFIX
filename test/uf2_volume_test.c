@@ -33,6 +33,10 @@ uint32_t bootloader_app_size(uint32_t recorded_size) {
 }
 static bool serial_active, fault_on_program;
 static unsigned progress_calls, progress_written, progress_total;
+#if defined(MOTA_GP37_FIELD)
+static bool s140_verified;
+bool ota_resident_has_s140(void) { return s140_verified; }
+#endif
 
 #include "dfu_status.h"
 static bool low_power;
@@ -204,7 +208,11 @@ static void test_volume(void) {
   assert(strstr((const char *)sector, "UF2 Bootloader v0.11.0-OTAFIX2.4.10\r\n"));
   assert(strstr((const char *)sector, "Model: " UF2_PRODUCT_NAME "\r\n"));
   assert(strstr((const char *)sector, "Board-ID: " UF2_BOARD_ID "\r\n"));
+#if defined(MOTA_GP37_FIELD)
+  assert(strstr((const char *)sector, "(MOTAGP37)\r\n"));
+#else
   assert(strstr((const char *)sector, "SoftDevice: S140 0x00B6\r\n"));
+#endif
   read_block(first_data + 1, sector);
   assert(strlen((const char *)sector) == info_sizes[1]);
   assert(strstr((const char *)sector, UF2_INDEX_URL));
@@ -421,6 +429,17 @@ static void test_bootloader_writes(void) {
   _Static_assert(BOOTLOADER_ADDR_NEW_RECEIVED + DFU_BL_IMAGE_MAX_SIZE <= MOTA_NRF52_EXTRAFS_START,
                  "UF2 bootloader writes must preserve the entire Companion ExtraFS");
   progress_calls = 0;
+#if defined(MOTA_GP37_FIELD)
+  // A loan or a partially restored S140 blocks the very first sector,
+  // before either regular scratch or the single-bank fallback is touched.
+  unsigned const before = erases;
+  unsigned const invalidations_before = invalidations;
+  assert(!s140_verified);
+  assert(write_block(BPB_TOTAL_SECTORS - 1u, (uint8_t *)&first, &state) == -1);
+  assert(!state.numWritten && !state.numBlocks && !bootloader_writes);
+  assert(erases == before && invalidations == invalidations_before);
+  s140_verified = true;
+#endif
   send_bootloader_block(&first, &state);
   assert(bootloader_writes == 1 && state.numWritten == 1);
   send_bootloader_block(&first, &state);
@@ -534,6 +553,20 @@ static void test_alternate_bootloader_staging(void) {
   app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
   bootloader_staging_reset();
 
+#if defined(MOTA_GP37_FIELD)
+  // An exact copy of the active loader left by a LoRa update is reusable.
+  memset(flash_image + BOOTLOADER_ADDR_START, 0x7d, DFU_BL_IMAGE_MAX_SIZE);
+  memset(flash_image + ALTERNATE_BOOTLOADER_STAGE, 0x7d, DFU_BL_IMAGE_MAX_SIZE);
+  flash_image[ALTERNATE_BOOTLOADER_STAGE + DFU_BL_IMAGE_MAX_SIZE - 1] ^= 1;
+  assert(!bootloader_staging_begin(false));
+  flash_image[ALTERNATE_BOOTLOADER_STAGE + DFU_BL_IMAGE_MAX_SIZE - 1] ^= 1;
+  assert(bootloader_staging_begin(false));
+  assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
+  bootloader_staging_reset();
+  app_settings.bank_0_size = ALTERNATE_BOOTLOADER_STAGE - DFU_BANK_0_REGION_START + 4;
+  assert(!bootloader_staging_begin(false));
+  app_settings.bank_0_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START + 4;
+#endif
   // The shared E2000 slot can contain an authenticated mOTA transfer.
   // Never erase even one occupied byte.
   memset(flash_image + ALTERNATE_BOOTLOADER_STAGE, 0xff, DFU_BL_IMAGE_MAX_SIZE);

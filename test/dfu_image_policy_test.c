@@ -24,7 +24,15 @@
   #define RAM_END 0x20040000UL
 #endif
 
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37_FIELD)
+#include "crc16.h"
+#include "dfu_init.h"
+static bool s140_verified;
+bool ota_resident_has_s140(void) { return s140_verified; }
+const bootloader_update_envelope_t bootloaderUpdateManifest = {
+  .manifest = {.board_id = BOARD_ID, .device_name = DEVICE_NAME}
+};
+#elif defined(MOTA_GP37)
 // Emulate a complete, pinned S140. Default dispatch and USB remain direct.
 bool ota_resident_has_s140(void) { return true; }
 #endif
@@ -135,6 +143,68 @@ static dfu_start_packet_t start_packet(uint8_t mode, uint32_t sd_size,
   return packet;
 }
 
+#if defined(MOTA_GP37_FIELD)
+static void test_field_replacement(void) {
+  dfu_start_packet_t packet = start_packet(DFU_UPDATE_BL, 0, BL_IMAGE_SIZE, 0);
+  uint8_t* image = sd_bl_image + SD_IMAGE_SIZE;
+  size_t const offset = BL_IMAGE_SIZE - sizeof(bootloader_update_envelope_t);
+  uint32_t declared_size = 0;
+  make_bootloader(0x020416FFu, runtime_fwid, APP_BASE);
+
+  // A paired field loader can restore 2.4.22 without replacing S140.
+  // Legacy BLE and serial share the same START, INIT and image policy.
+  uint8_t init[14] = {0};
+  write_u16(init, 0, 0x0052);
+  write_u16(init, 2, 52840);
+  write_u16(init, 8, 1);
+  write_u16(init, 10, runtime_fwid);
+  write_u16(init, 12, crc16_compute(image, BL_IMAGE_SIZE, NULL));
+  s140_verified = false;
+  assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_ERROR_NOT_SUPPORTED);
+  assert(dfu_init_prevalidate(init, sizeof(init), DFU_UPDATE_BL, BL_IMAGE_SIZE) == NRF_ERROR_INVALID_DATA);
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_ERROR_INVALID_DATA);
+  s140_verified = true;
+  assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_SUCCESS);
+  assert(declared_size == BL_IMAGE_SIZE);
+  assert(dfu_init_prevalidate(init, sizeof(init), DFU_UPDATE_BL, BL_IMAGE_SIZE) == NRF_SUCCESS);
+  uint16_t crc;
+  assert(dfu_init_postvalidate(image, BL_IMAGE_SIZE, &crc) == NRF_SUCCESS);
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_SUCCESS);
+  write_u16(init, 10, 0x0123);
+  assert(dfu_init_prevalidate(init, sizeof(init), DFU_UPDATE_BL, BL_IMAGE_SIZE) == NRF_ERROR_INVALID_DATA);
+  write_u16(init, 10, DFU_SOFTDEVICE_ANY);
+  assert(dfu_init_prevalidate(init, sizeof(init), DFU_UPDATE_BL, BL_IMAGE_SIZE) == NRF_SUCCESS);
+  write_u16(init, 2, 52833);
+  assert(dfu_init_prevalidate(init, sizeof(init), DFU_UPDATE_BL, BL_IMAGE_SIZE) == NRF_ERROR_FORBIDDEN);
+
+  make_bootloader(0x020417FFu, runtime_fwid, APP_BASE);
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_SUCCESS);
+  image[123] ^= 1;
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_ERROR_INVALID_DATA);
+  // Even a valid CRC and matching VID/PID must not admit the other board.
+  image[offset + offsetof(bootloader_update_manifest_t, device_name)] ^= 1;
+  seal_bootloader_manifest(image, offset);
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_ERROR_INVALID_DATA);
+  make_bootloader(BOOT_VERSION, runtime_fwid + 1, APP_BASE);
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_ERROR_INVALID_DATA);
+  make_bootloader(BOOT_VERSION, runtime_fwid, APP_BASE + CODE_PAGE_SIZE);
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_ERROR_INVALID_DATA);
+  make_bootloader(BOOT_VERSION, runtime_fwid, APP_BASE);
+  write_u16(image, offset + sizeof(bootloader_update_manifest_t) +
+                     offsetof(bootloader_update_extension_t, layout_abi), 2);
+  seal_bootloader_manifest(image, offset);
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_ERROR_INVALID_DATA);
+  make_legacy_bootloader();
+  assert(dfu_image_policy_validate(image, BL_IMAGE_SIZE, &packet) == NRF_ERROR_INVALID_DATA);
+  packet.bl_image_size -= 4;
+  assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_ERROR_NOT_SUPPORTED);
+  packet = start_packet(DFU_UPDATE_SD, SD_IMAGE_SIZE, 0, 0);
+  assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_ERROR_NOT_SUPPORTED);
+  packet = start_packet(DFU_UPDATE_SD | DFU_UPDATE_BL, SD_IMAGE_SIZE, BL_IMAGE_SIZE, 0);
+  assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_ERROR_NOT_SUPPORTED);
+}
+#endif
+
 int main(void) {
   make_app();
   dfu_start_packet_t packet =
@@ -148,12 +218,17 @@ int main(void) {
   assert(dfu_image_policy_validate(app_image, sizeof(app_image), &packet) == NRF_SUCCESS);
   write_u32(app_image, 4, 0x16001u);
   assert(dfu_image_policy_validate(app_image, sizeof(app_image), &packet) == NRF_ERROR_INVALID_DATA);
+#if defined(MOTA_GP37_FIELD)
+  test_field_replacement();
+  puts(DEVICE_NAME " GP37 Legacy BLE/serial DFU and stock loader recovery passed");
+#else
   for (unsigned mode = 1; mode <= (DFU_UPDATE_SD | DFU_UPDATE_BL); ++mode) {
     packet = start_packet(mode, mode & DFU_UPDATE_SD ? SD_IMAGE_SIZE : 0,
                           mode & DFU_UPDATE_BL ? BL_IMAGE_SIZE : 0, 0);
     assert(dfu_start_packet_validate(&packet, &declared_size) == NRF_ERROR_NOT_SUPPORTED);
   }
   puts("App-only USB DFU and fixed vector base passed");
+#endif
   return 0;
 #endif
   packet.dfu_update_mode = DFU_UPDATE_BL;

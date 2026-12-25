@@ -1,12 +1,36 @@
-// SWD-only split profile. A linker/board contract, never a scan for blank flash.
+// Pre-application storage. A linker/board contract, never a scan for blank flash.
 #ifndef OTA_PREAPP_H_
 #define OTA_PREAPP_H_
 
 #include <stdint.h>
 
+#if defined(MOTA_GP37_FIELD) && (MOTA_PREAPP_PAGES != 37 || !defined(MOTA_RESIDENT_BRIDGE) || \
+    (!defined(MOTA_RESIDENT_ZEPHYR_SHA) && !defined(MOTA_GP37_LOCAL_PACK)))
+  #error "Field installation requires the paired GP37 SD03 profile or a local compression profile"
+#endif
+
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+  #if !defined(MOTA_GP37_FIELD) || !defined(MOTA_GP37_RECOVERY) || MOTA_PREAPP_PAGES != 37
+    #error "Low RAM staging requires a paired GP37 recovery build"
+  #endif
+  #define GP37_LOW_RAM_PAGES 5u
+  #define GP37_LOW_RAM_START 0x20001000u
+#else
+  #define GP37_LOW_RAM_PAGES 0u
+#endif
 #if defined(MOTA_PREAPP_PAGES)
+  // Keep the released storage backends for ordinary updates. Only the
+  // fixed internal layout can supply the additional GP37 pages.
+  #if defined(MOTA_GP37_FIELD) && MOTA_RESIDENT_BUILD_BOARD == 0x5A000210
+    #if !defined(MOTA_SD_CARD) || !defined(MOTA_SD_DUAL_STORE) || !defined(MOTA_SD_BOOTLOADER_UPDATE)
+      #error "MeshTower GP37 requires the combined microSD and internal profile"
+    #endif
+  #elif defined(MOTA_SD_CARD)
+    #error "Only the MeshTower field profile supports microSD"
+  #endif
   #if MOTA_RAM_ARENA_SIZE != 65536 || !defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || \
-    defined(MOTA_QSPI_FLASH) || defined(MOTA_SD_CARD) || defined(DUALBANK_FW)
+    (defined(MOTA_QSPI_FLASH) && !(defined(MOTA_GP37_FIELD) && defined(MOTA_RAK_AUTO_STORE) && \
+      MOTA_RESIDENT_BUILD_BOARD == 0x5A340110)) || defined(DUALBANK_FW)
     #error "Split loader requires the internal single-bank 64 KiB hybrid profile"
   #endif
   #if !defined(OTA_DELTA_HOST_TEST) && (!defined(NRF52840_XXAA) || MOTA_APP_BASE != 0x26000)
@@ -16,6 +40,21 @@
     #include <stdbool.h>
     #define MOTA_PREAPP_START  0x01000u
     #define MOTA_GP37 1
+    #if defined(MOTA_GP37_LOCAL_PACK)
+      #if !defined(MOTA_GP37_FIELD) || !defined(MOTA_GP37_RECOVERY) || defined(MOTA_RESIDENT_ZEPHYR_SHA) || \
+          (MOTA_RESIDENT_BOARD != 0x5A340110 && MOTA_RESIDENT_BOARD != 0x5A009610)
+        #error "Local S140 compression requires its own RAK3401 or T096 field pair"
+      #endif
+      #define GP37_PACK_FREE_PAGES 12u
+      #if defined(MOTA_GP37_RETAIN_LOW_RAM)
+        #define GP37_PACK_VERSION '5'
+      #else
+        #define GP37_PACK_VERSION '4'
+      #endif
+      #define GP37_PACK_SPILL_PAGES (GP37_LOW_RAM_PAGES + GP37_PACK_FREE_PAGES)
+      #define MOTA_PACKED_S140_SHA {0xb9,0xf1,0x67,0x21,0x2a,0xf5,0xe7,0xf2,0x12,0x6e,0x9f,0x7c,0x6e,0xdf,0x44,0x11,0x93,0x06,0x26,0x1b,0x89,0x72,0xc5,0x99,0x7a,0x75,0x15,0xd5,0xab,0x6a,0x46,0x34}
+static inline bool ota_resident_probe_active(void) { return false; }
+    #endif
     #if defined(MOTA_RESIDENT_ZEPHYR_SHA) != defined(MOTA_RESIDENT_ZEPHYR_FILE_SHA)
       #error "GP37 requires both Zephyr pins or neither"
     #endif
@@ -27,6 +66,17 @@ bool ota_resident_probe_active(void);
     #endif
 bool ota_resident_has_s140(void);
 bool ota_resident_ble_allowed(bool explicit_ble);
+    #if defined(MOTA_GP37_FIELD)
+bool ota_resident_paired(void);
+    #if defined(MOTA_GP37_RECOVERY)
+      // GPREGRET. Never interpret a retained dispatch marker as a request.
+      #define GP37_RELEASE_REQUEST 0x64u
+      #define GP37_LOAN_ACTIVE     0x65u
+      #define GP37_SD_ACTIVE       0x66u
+      #define GP37_LOAN_REQUEST    0x67u
+uint32_t ota_resident_dispatch(void);
+    #endif
+    #endif
   #elif MOTA_PREAPP_PAGES == 24 && defined(MOTA_RESIDENT_BRIDGE)
     #include <stdbool.h>
     #define MOTA_PREAPP_START  0x0E000u

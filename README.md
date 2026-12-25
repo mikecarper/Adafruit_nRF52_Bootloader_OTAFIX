@@ -2,6 +2,11 @@
 
 ## OTAFIX 2.4.21
 
+[Experimental GP37 installation](docs/gp37-field.md) covers the RAK3401 and T096 test builds.
+
+The independent Companion receiver uses a separate [Zephyr DFU loader](docs/zephyr-dfu.md).
+Keep its matched packages separate from the GP37 repeater build.
+
 [2.4.22 build notes](docs/release-2.4.22.md) cover bootloader UF2 updates when there is no separate 40 KiB slot.
 
 [Download 2.4.21](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.21) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
@@ -704,6 +709,39 @@ candidates are not release artifacts.
 - Seeed Studio XIAO nRF52840 BLE SENSE
 
 If there is another nRF52840-based board you would like to see supported please raise a github issue and we can make it happen.
+
+## Experimental S113 build
+
+This bench profile supports the nRF52840 with Nordic S113 7.2.0
+(FWID 0x0102) at the standard 0x1000 SoftDevice address. It moves
+the application start to 0x1c000 while retaining the 40 KiB OTAFIX
+region. Use the matching S113 native MeshCore Companion. A stock S140
+application, loader-only UF2 or GP37 image cannot perform the migration.
+
+Use Make with a separate output directory. Set `S113_DIR` to the absolute
+path of the extracted Nordic package containing
+`s113_nrf52_7.2.0_softdevice.hex` and `s113_nrf52_7.2.0_API/include`.
+With nRF5 SDK 17.0.2 these correspond to the HEX file under
+`components/softdevice/s113/hex` and the matching `headers` directory.
+Keep the Nordic license with the downloaded files.
+
+```sh
+out=$(mktemp -d)
+make BOARD=heltec_t096 BUILD="$out/loader" SD_NAME=s113 SD_VERSION=7.2.0 \
+  SD_PATH="$S113_DIR" MOTA_BOOTLOADER_TEST_BUILD=1 \
+  MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE=0x02041708 all
+python3 -B test/softdevice_activation_test.py \
+  --s113 "$S113_DIR/s113_nrf52_7.2.0_softdevice.hex"
+make -C test dfu_init_s113_test
+./test/dfu_init_s113_test
+```
+
+The test version is local. The default S113 build produces the combined
+HEX and ZIP and skips the loader-only UF2. The Legacy ZIP requires the
+installed S113 FWID. The loader rejects wildcard Legacy ZIPs to avoid
+accepting applications linked for the overlapping S140 address range.
+The activation test simulates same-family updates, including interrupted
+copies. It does not establish that a field unit can switch families.
 
 ## Keeping MeshCore during a bootloader update
 

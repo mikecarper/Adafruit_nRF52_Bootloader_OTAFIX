@@ -88,7 +88,22 @@ static int                   g_hybrid_consume_count;
 static int                   g_hybrid_read_fails;
 #endif
 
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+static uint8_t low_ram[20u * 1024u];
+#define TEST_LOW_RAM_PAGES 5u
+#else
+#define TEST_LOW_RAM_PAGES 0u
+#endif
+
 void otah_read(uint32_t a, void* d, uint32_t n) {
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+    if (a >= 0x20001000u) {
+        unsigned off = a - 0x20001000u;
+        if (off >= sizeof(low_ram) || n > sizeof(low_ram) - off) abort();
+        memcpy(d, low_ram + off, n);
+        return;
+    }
+#endif
     memcpy(d, FLASH + a, n);
     if (g_stale) {
         // Overlay the pre-apply snapshot over any part of this read that falls in the workspace - i.e.
@@ -329,7 +344,7 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
                          uint32_t flash_len) {
   if (flash_len < MOTA_NRF52_FLASH_PAGE ||
       (flash_len & (MOTA_NRF52_FLASH_PAGE - 1u)) != 0u ||
-      total <= flash_len || total - flash_len > sizeof(HYBRID_RAM) + (TEST_PREAPP_PAGES + 2u + TEST_FS_PAGES) * MOTA_NRF52_FLASH_PAGE) {
+      total <= flash_len || total - flash_len > sizeof(HYBRID_RAM) + (TEST_PREAPP_PAGES + TEST_LOW_RAM_PAGES + 2u + TEST_FS_PAGES) * MOTA_NRF52_FLASH_PAGE) {
     fprintf(stderr, "invalid hybrid test geometry\n");
     exit(2);
   }
@@ -373,6 +388,15 @@ static void stage_hybrid(const uint8_t *mota, uint32_t total,
       left -= n;
       tail += n;
     }
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+    if (dedicated && left) {
+      n = left < sizeof(low_ram) ? left : sizeof(low_ram);
+      memcpy(low_ram, tail, n);
+      mask += ((n + page - 1u) / page) << 8;
+      left -= n;
+      tail += n;
+    }
+#endif
 #endif
     const unsigned stride = left > 3 * page ? 1u : 2u;
     for (unsigned i = stride; left; i += stride) {
@@ -486,6 +510,11 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
             // Corruption in the final low page must be included in the hash.
             unsigned pages = HYBRID_HANDOFF.reserved >> 8;
             unsigned origin = start_zephyr ? 0xE000u : TEST_PREAPP_START;
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+            unsigned physical = start_zephyr ? 24u : 37u;
+            if (pages > physical) low_ram[(pages - physical - 1u) * PAGE] ^= 1;
+            else
+#endif
             if (pages) FLASH[origin + (pages - 1u) * PAGE] ^= 1;
             else HYBRID_RAM[0] ^= 1;
             rejection = 0xBA;
@@ -554,7 +583,7 @@ static bool resident_after_delta(const char *sd_path, const char *zephyr_path) {
             workspace < g_base_n || workspace > MOTA_NRF52_APP_END - APP_BASE - PAGE) return false;
         prefix = (MOTA_NRF52_APP_END - APP_BASE - workspace) & ~(PAGE - 1u);
         if (prefix > hybrid_flash_len_for_total(g_mota_n)) prefix = hybrid_flash_len_for_total(g_mota_n);
-        if (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE + (TEST_PREAPP_PAGES + 2u + TEST_FS_PAGES) * PAGE ||
+        if (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE + (TEST_PREAPP_PAGES + TEST_LOW_RAM_PAGES + 2u + TEST_FS_PAGES) * PAGE ||
             (g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE &&
              APP_BASE + g_base_n + 2u * PAGE > MOTA_NRF52_APP_END - prefix)) return false;
     }
@@ -567,7 +596,7 @@ static bool resident_after_delta(const char *sd_path, const char *zephyr_path) {
 #endif
     if (ok && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + (2u + TEST_FS_PAGES) * PAGE))
         ok = resident_delta_sequence(sd, zephyr, prefix, true);
-    if (ok && zephyr && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + (26u + TEST_FS_PAGES) * PAGE))
+    if (ok && zephyr && (!prefix || g_mota_n - prefix <= MOTA_HYBRID_ARENA_SIZE + (26u + TEST_LOW_RAM_PAGES + TEST_FS_PAGES) * PAGE))
         ok = resident_delta_sequence(sd, zephyr, prefix, false);
 #if defined(MOTA_GP37)
     if (ok) ok = resident_delta_sequence(sd, NULL, prefix, false);

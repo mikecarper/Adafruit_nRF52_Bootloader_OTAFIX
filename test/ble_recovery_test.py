@@ -389,7 +389,8 @@ int main(void) {
         self.assertLess(entry, mode.index("board_display_init()"))
         self.assertLess(entry, mode.index("ble_stack_init();"))
         main = function(source, "int main(void)")
-        handoff = main[main.index("board_watchdog_teardown();"):main.index("bootloader_app_start();")]
+        app = main[main.index("board_watchdog_teardown();"):]
+        handoff = app[:app.index("bootloader_app_start();")]
         self.assertIn("ble_watchdog_release(0);", handoff)
         completed = function(main, "if (reset_after_app_update)")
         self.assertIn("reboot_after_dfu(entry);", completed)

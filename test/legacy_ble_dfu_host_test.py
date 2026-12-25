@@ -38,10 +38,17 @@ def make_package(
     duplicate_manifest_key: bool = False,
     signed: bool = False,
     corrupt_init_hash: bool = False,
+    bootloader_bytes: int = dfu.OTAFIX_BOOTLOADER_BYTES,
+    device_type: int = 82,
+    device_revision: int = 52840,
+    second_image: str | None = None,
 ) -> tuple[Path, str]:
     if kind == "application":
         firmware = bytes((index * 17 + 3) & 0xFF for index in range(1024))
         item_extra: dict[str, int] = {}
+    elif kind == "bootloader":
+        firmware = bytes((index * 29 + 7) & 0xFF for index in range(bootloader_bytes))
+        item_extra = {}
     elif kind == "softdevice_bootloader":
         sd_size = 32
         firmware = bytes(
@@ -52,8 +59,6 @@ def make_package(
     else:
         raise AssertionError(kind)
 
-    device_type = 82
-    device_revision = 52840
     app_version = 0xFFFFFFFF
     softdevice_req = [0xFFFE] * softdevice_req_count
     crc = binascii.crc_hqx(firmware, 0xFFFF)
@@ -109,6 +114,8 @@ def make_package(
         **item_extra,
     }
     manifest = {"manifest": {"dfu_version": dfu_version, kind: item}}
+    if second_image is not None:
+        manifest["manifest"][second_image] = item
     manifest_text = json.dumps(manifest)
     if duplicate_manifest_key:
         inner = json.dumps(manifest["manifest"])
@@ -360,6 +367,24 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(package.softdevice_size, 0)
         self.assertEqual(package.bootloader_size, 0)
 
+    def test_bootloader_only_rejects_wrong_size_target_and_mixed_images(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            for options, error in (
+                ({"bootloader_bytes": 0x9FFC}, "40 KiB"),
+                ({"bootloader_bytes": 0xA004}, "40 KiB"),
+                ({"device_type": 0xFFFF}, "nRF52840"),
+                ({"device_revision": 52832}, "nRF52840"),
+                ({"second_image": "application"}, "exactly one"),
+                ({"second_image": "softdevice"}, "exactly one"),
+                ({"second_image": "softdevice_bootloader"}, "exactly one"),
+                ({"corrupt_init_crc": True}, "CRC mismatch"),
+                ({"signed": True, "corrupt_init_hash": True}, "hash does not match"),
+            ):
+                with self.subTest(options=options):
+                    path, digest = make_package(Path(temporary), "bootloader", **options)
+                    with self.assertRaisesRegex(dfu.DfuError, error):
+                        dfu.read_package(path, digest)
+
     def test_combined_recovery_retains_exact_40k_bootloader_semantics(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             path, digest = make_package(Path(temporary), "softdevice_bootloader")
@@ -590,7 +615,7 @@ class X1DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         directory = Path(temporary.name)
         self.packages = {
             kind: make_package(directory, kind)
-            for kind in ("application", "softdevice_bootloader")
+            for kind in ("application", "bootloader", "softdevice_bootloader")
         }
 
     async def attempt(
@@ -714,6 +739,7 @@ class X1DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.attempt(name="X1_OTA", advertised_service=False, error="does not advertise")
         await self.attempt(name="X1_OTA", expected_model="Other board", error="name mismatch")
         await self.attempt(name="X1INT_DF", package_kind="softdevice_bootloader", error="name mismatch")
+        await self.attempt(name="X1INT_DF", package_kind="bootloader", error="name mismatch")
         await self.attempt(name="MeshCore-130AD68F", package_kind="softdevice_bootloader", error="name mismatch")
 
     async def test_cached_companion_name_can_refresh_after_connecting(self) -> None:
@@ -1731,6 +1757,18 @@ class ProtocolTests(unittest.IsolatedAsyncioTestCase):
         await session.send_firmware(firmware)
         self.assertEqual(transport.prn_history[:4], [8, 16, 32, 16])
         self.assertEqual(transport.received, len(firmware))
+
+    async def test_bootloader_only_start_preserves_softdevice(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            for signed in (False, True):
+                with self.subTest(signed=signed):
+                    path, digest = make_package(Path(temporary), "bootloader", signed=signed)
+                    package = dfu.read_package(path, digest)
+                    self.assertEqual(package.kind, "bootloader")
+                    session, transport = await self.make_session(package.firmware)
+                    await session.start(package)
+                    self.assertEqual(transport.mode, 0x02)
+                    self.assertEqual(transport.sizes, (0, 40960, 0))
 
     async def test_combined_start_uses_sd_and_bootloader_sizes(self) -> None:
         firmware = bytes(dfu.OTAFIX_BOOTLOADER_BYTES + 32)

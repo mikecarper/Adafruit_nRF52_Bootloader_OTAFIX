@@ -523,6 +523,18 @@ static __attribute__((cold)) uint32_t bootloader_staging_candidate(bool allow_en
   (void)allow_endf_scan;
   if (bounded) return start;
 #endif
+#if defined(MOTA_GP37_FIELD)
+  // A successful MeshCore LoRa install can leave an exact copy of this
+  // loader in its fixed internal slot. A large application may cover the
+  // default slot. Only the complete mirror is disposable, never an active
+  // package, a CRC-bound tail or a partially written page.
+  uint32_t const mirror = MOTA_NRF52_INTERNAL_BL_SLOT_START;
+  if (settings->bank_0 == BANK_VALID_APP &&
+      settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
+      recorded - 1u < mirror - base && ota_resident_has_s140() &&
+      memcmp((const void *)(uintptr_t)mirror, (const void *)BOOTLOADER_ADDR_START,
+             DFU_BL_IMAGE_MAX_SIZE) == 0) return mirror;
+#endif
   // The app can prepare a free span before DFU. Check every word in ten
   // consecutive pages, excluding the ExtraFS superblock and InternalFS.
   uint32_t blank = 0;
@@ -654,8 +666,13 @@ __attribute__((noinline)) int write_block(uint32_t block_no, uint8_t* data, Writ
       update_kind = UF2_UPDATE_KIND_APPLICATION;
       break;
 
-#if !defined(MOTA_PREAPP_PAGES)
+#if !defined(MOTA_PREAPP_PAGES) || defined(MOTA_GP37_FIELD)
     case CFG_UF2_FAMILY_BOOT_ID:
+#if defined(MOTA_GP37_FIELD)
+      // Refuse before selecting or erasing a staging bank. A stock loader
+      // could not recover the radio while S140 is absent or partially lent.
+      if (!ota_resident_has_s140()) return -1;
+#endif
       update_kind = UF2_UPDATE_KIND_BOOTLOADER;
       break;
 #endif

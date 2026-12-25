@@ -35,8 +35,25 @@ ifeq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
   $(warning R_ recovery profile: manual bootloader replacement retains basic compatibility checks)
 endif
 
-# Opt-in, SWD-only lab layout. Never emit a mixed SoftDevice archive or a
-# bootloader update for an existing production installation.
+# The dual-mode GP37 profile keeps the installed S140 and the normal
+# application ABI. Other split profiles remain debugger-only experiments.
+GP37_ID_wiscore_rak3401 := 0x5A340110
+GP37_ID_wiscore_rak3401_auto := 0x5A340110
+GP37_ID_heltec_t096 := 0x5A009610
+GP37_ID_gat562 := 0x5A056210
+GP37_ID_heltec_mesh_tower_v2_sdcard := 0x5A000210
+ifeq ($(MOTA_GP37_FIELD),1)
+  ifneq ($(MOTA_PREAPP_PAGES),37)
+    $(error MOTA_GP37_FIELD requires the 37-page resident profile)
+  endif
+  ifeq ($(filter heltec_t096 wiscore_rak3401_auto gat562 heltec_mesh_tower_v2_sdcard,$(BOARD)),)
+    $(error Unsupported GP37 field migration profile: $(BOARD))
+  endif
+  CFLAGS += -DMOTA_GP37_FIELD=1
+  ifneq ($(filter gat562 heltec_mesh_tower_v2_sdcard,$(BOARD)),)
+    CFLAGS += -DMOTA_GP37_BUTTON_BLE=1
+  endif
+endif
 ifneq ($(MOTA_PREAPP_PAGES),)
   ifneq ($(MOTA_BOOTLOADER_TEST_BUILD),1)
     $(error Split loader requires MOTA_BOOTLOADER_TEST_BUILD=1)
@@ -51,14 +68,16 @@ ifneq ($(MOTA_PREAPP_PAGES),)
   ifeq ($(strip $(MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE)),)
     $(error Split loader requires a test version)
   endif
-  ifeq ($(filter heltec_t096 wiscore_rak3401,$(BOARD)),)
-    $(error Split loader supports only heltec_t096 and wiscore_rak3401)
+  ifneq ($(MOTA_GP37_FIELD),1)
+    ifeq ($(filter heltec_t096 wiscore_rak3401,$(BOARD)),)
+      $(error Split loader supports only heltec_t096 and wiscore_rak3401)
+    endif
   endif
   ifneq ($(filter 1,$(RECOVERY_ALLOW_ALL_BOARDS) $(SIGNED_FW) $(DUALBANK_FW) $(DEBUG) $(SECURE_DFU_TEST)),)
     $(error Split loader requires the dedicated single-bank lab profile)
   endif
   ifneq ($(filter-out all clean,$(MAKECMDGOALS)),)
-    $(error Split loader generates only an MBR + loader hex via make all)
+    $(error Split loaders must use make all)
   endif
   override DUAL_BLE_DFU := 0
   CFLAGS += -DMOTA_PREAPP_PAGES=$(MOTA_PREAPP_PAGES)
@@ -79,7 +98,7 @@ ifneq ($(MOTA_RESIDENT_CONFIG),)
   endif
   CFLAGS += -DMOTA_RESIDENT_BRIDGE=1 -include $(abspath $(MOTA_RESIDENT_CONFIG))
   ifeq ($(MOTA_PREAPP_PAGES),37)
-    CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(if $(filter wiscore_rak3401,$(BOARD)),0x5A340110,0x5A009610)
+    CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(GP37_ID_$(BOARD))
   else
     CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(if $(filter wiscore_rak3401,$(BOARD)),0x5A340100,0x5A009600)
   endif
@@ -237,7 +256,7 @@ endif
 # compiled file name
 OUT_NAME = $(BOARD)_bootloader-$(GIT_VERSION)
 ifneq ($(MOTA_PREAPP_PAGES),)
-OUT_NAME := $(OUT_NAME)-preapp$(MOTA_PREAPP_PAGES)$(if $(RESIDENT_ID),-resident-$(RESIDENT_ID))
+OUT_NAME := $(OUT_NAME)-preapp$(MOTA_PREAPP_PAGES)$(if $(filter 1,$(MOTA_GP37_FIELD)),-field)$(if $(RESIDENT_ID),-resident-$(RESIDENT_ID))
 endif
 ifeq ($(RECOVERY_ALLOW_ALL_BOARDS),1)
 OUT_NAME = R_$(BOARD)_bootloader-$(patsubst R_%,%,$(GIT_VERSION))
@@ -360,6 +379,21 @@ else
   $(error Sub Variant $(MCU_SUB_VARIANT) is unknown)
 endif
 
+ifeq ($(SD_NAME),s113)
+  # Peripheral-only bench profile. Never emit a loader-only UF2 for a
+  # stock S140 radio. Initial installation requires a matched stack.
+  ifneq ($(MCU_SUB_VARIANT):$(SD_VERSION):$(MOTA_BOOTLOADER_TEST_BUILD),nrf52840:7.2.0:1)
+    $(error S113 requires nrf52840, SD_VERSION=7.2.0 and MOTA_BOOTLOADER_TEST_BUILD=1)
+  endif
+  ifeq ($(strip $(MOTA_BOOTLOADER_VERSION_TEST_OVERRIDE)),)
+    $(error S113 requires an explicit test version)
+  endif
+  ifneq ($(strip $(MOTA_PREAPP_PAGES)$(filter 1,$(SIGNED_FW) $(DUALBANK_FW) $(RECOVERY_ALLOW_ALL_BOARDS))),)
+    $(error S113 is a separate single-bank bench profile)
+  endif
+  OUT_NAME := $(OUT_NAME)-s113
+endif
+
 SD_NAME_UPPER = $(subst s,S,${SD_NAME})
 CFLAGS += -D$(SD_NAME_UPPER)
 MOTA_SOFTDEVICE_FAMILY := $(patsubst s%,%,$(SD_NAME))
@@ -373,10 +407,18 @@ ifeq ($(MOTA_APP_BASE),)
 endif
 
 #----------------------------------
+ifeq ($(SD_NAME),s113)
+  ifneq ($(MOTA_SOFTDEVICE_FWID):$(MOTA_APP_BASE),0x0102:0x0001C000)
+    $(error S113 requires the 7.2.0 SoftDevice image with FWID 0x0102)
+  endif
+endif
+
 # Split firmware still uses the SDK headers for Nordic MBR calls.
 ifneq ($(MOTA_PREAPP_PAGES),)
+ifneq ($(MOTA_GP37_FIELD),1)
 MOTA_SOFTDEVICE_FAMILY := 0
 MOTA_SOFTDEVICE_FWID := 0
+endif
 endif
 
 # ANT_LICENSE_KEY handling
@@ -968,7 +1010,15 @@ else
   DEFAULT_DFU_ZIP = $(BUILD)/$(MERGED_FILE).zip
 endif
 
-ifneq ($(MOTA_PREAPP_PAGES),)
+ifeq ($(SD_NAME),s113)
+all: $(BUILD)/$(MERGED_FILE).hex $(DEFAULT_DFU_ZIP)
+else ifeq ($(MOTA_GP37_FIELD),1)
+# Keep the original S140. A BL-only Nordic Legacy ZIP works over BLE and
+# serial. MeshCore signs the 40 KiB image separately as a v3 .mota.
+all: $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(OUT_NAME)-bl.zip
+$(BUILD)/$(OUT_NAME)-bl.zip: $(BUILD)/$(OUT_NAME).hex
+	@$(NRFUTIL) dfu genpkg --dev-type 0x0052 --dev-revision $(DFU_DEV_REV) --bootloader $< $@
+else ifneq ($(MOTA_PREAPP_PAGES),)
 all: $(BUILD)/$(OUT_NAME)_mbr.hex
 else
 all: $(BUILD)/$(OUT_NAME).out $(BUILD)/$(OUT_NAME)_mbr.hex $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(MERGED_FILE).hex $(DEFAULT_DFU_ZIP)
@@ -1104,7 +1154,7 @@ $(BUILD)/$(MERGED_FILE).zip: $(BUILD)/$(OUT_NAME).hex $(SD_HEX) $(SIGNED_FW_KEY)
   endif
 else
 $(BUILD)/$(MERGED_FILE).zip: $(BUILD)/$(OUT_NAME).hex $(SD_HEX)
-	@$(NRFUTIL) dfu genpkg --dev-type 0x0052 --dev-revision $(DFU_DEV_REV) --bootloader $< --softdevice $(SD_HEX) $@
+	@$(NRFUTIL) dfu genpkg --dev-type 0x0052 --dev-revision $(DFU_DEV_REV) $(if $(filter s113,$(SD_NAME)),--sd-req $(MOTA_SOFTDEVICE_FWID)) --bootloader $< --softdevice $(SD_HEX) $@
 endif
 
 #-------------- Artifacts --------------

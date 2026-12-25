@@ -93,7 +93,10 @@
 #endif
 
 static inline bool is_sd_existed(void) {
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37_FIELD)
+  // Bootloader upgrades and BLE can only use the complete S140 image.
+  return ota_resident_has_s140();
+#elif defined(MOTA_GP37)
   // GP37 never uses a SoftDevice for USB or application dispatch.
   return false;
 #elif defined(MOTA_RESIDENT_BRIDGE)
@@ -109,6 +112,18 @@ static inline bool is_sd_existed(void) {
          size > MBR_SIZE + SOFTDEVICE_INFO_STRUCT_OFFSET &&
          size <= BOOTLOADER_REGION_START - DFU_APP_DATA_RESERVED - CODE_PAGE_SIZE &&
          (size & (CODE_PAGE_SIZE - 1u)) == 0;
+#endif
+}
+
+// Original GP37 applications own their vectors even with an intact SD.
+// Ordinary applications still need forwarding through the SoftDevice.
+static inline bool bootloader_app_uses_sd(void) {
+#if defined(MOTA_GP37_RECOVERY)
+  return is_sd_existed() && ota_resident_dispatch() != GP37_LOAN_ACTIVE;
+#elif defined(MOTA_GP37_FIELD)
+  return is_sd_existed() && !ota_resident_paired();
+#else
+  return is_sd_existed();
 #endif
 }
 

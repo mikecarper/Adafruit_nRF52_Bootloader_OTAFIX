@@ -1,0 +1,274 @@
+// Test the real local compressor and boot path against page erases, partial
+// programming and hard resets. Neither the MBR nor the app may be rewritten.
+#include <assert.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+#include "../src/ota_delta.c"
+
+static uint8_t               flash[0x100000], original[sizeof flash], loaned[sizeof flash];
+static jmp_buf               outage;
+static bool                  patching, valid = true;
+static uint8_t               retained[MOTA_HYBRID_ARENA_SIZE];
+static mota_hybrid_handoff_t handoff;
+static unsigned              cut, writes, reason, request, result;
+
+void otafix_watchdog_feed(void) {
+}
+void otah_read(uint32_t a, void *d, uint32_t n) {
+#ifdef MOTA_GP37_RETAIN_LOW_RAM
+  if (a >= GP37_LOW_RAM_START) {
+    const uint32_t off = a - GP37_LOW_RAM_START;
+    assert(off < GP37_LOW_RAM_PAGES * PAGE && n <= GP37_LOW_RAM_PAGES * PAGE - off);
+    memcpy(d, sdpack_block + off, n);
+    return;
+  }
+#endif
+  assert(a < sizeof flash && n <= sizeof flash - a);
+  memcpy(d, flash + a, n);
+}
+static void check(uint32_t addr, unsigned n) {
+  if (patching) {
+    assert(addr >= APP_BASE && addr + n <= MOTA_NRF52_APP_END);
+    assert(valid ? addr >= SDPACK_UPPER : addr + n <= SDPACK_UPPER + 2 * PAGE);
+    return;
+  }
+  assert((addr >= RESIDENT_START && addr + n <= APP_BASE) || (addr >= SDPACK_UPPER && addr + n <= MOTA_NRF52_APP_END));
+}
+void otah_erase(uint32_t addr) {
+  check(addr, PAGE);
+  assert(!(addr % PAGE));
+  bool stop = ++writes == cut;
+  memset(flash + addr, 255, stop ? PAGE / 2 : PAGE);
+  if (stop) {
+    longjmp(outage, 1);
+  }
+}
+void otah_write_words(uint32_t addr, const uint32_t *data, uint32_t n) {
+  assert(!(addr % 4));
+  check(addr, 4 * n);
+  bool stop = ++writes == cut;
+  for (unsigned i = 0; i < n * (stop ? 2 : 4); ++i) {
+    flash[addr + i] &= ((const uint8_t *)data)[i];
+  }
+  if (stop) {
+    longjmp(outage, 1);
+  }
+}
+uint32_t otah_resetreas_get(void) {
+  return reason;
+}
+uint32_t otah_gpregret_get(void) {
+  return request;
+}
+void otah_gpregret_set(uint32_t v) {
+  request = v;
+}
+uint32_t otah_gpregret2_get(void) {
+  return result;
+}
+void otah_gpregret2_set(uint32_t v) {
+  result = v;
+}
+int otah_crc_bound_app_size(uint32_t *size) {
+  *size = MOTA_RESIDENT_APP_SIZE;
+  return valid;
+}
+int otah_hybrid_ram_read(uint32_t offset, void *dst, uint32_t len) {
+  assert(offset + len <= sizeof retained);
+  memcpy(dst, retained + offset, len);
+  return 1;
+}
+void otah_hybrid_handoff_read(void *dst, uint32_t n) {
+  memcpy(dst, &handoff, n);
+}
+void otah_hybrid_handoff_consume(void) {
+  memset(&handoff, 0, sizeof handoff);
+}
+uint16_t otah_crc16(uint32_t addr, uint32_t n) {
+  return 123;
+}
+bool otah_settings_commit(uint16_t bank, uint16_t crc, uint32_t n) {
+  valid = bank == 1;
+  return true;
+}
+int otah_installed_boot_info(bootloader_image_info_t *info) {
+  return 0;
+}
+uint16_t otah_runtime_softdevice_fwid(void) {
+  return 0xb6;
+}
+const uint8_t *otah_flash_pointer(uint32_t addr, uint32_t len) {
+  return NULL;
+}
+int otah_mbr_copy_bl(uint32_t source, uint32_t count) {
+  assert(false);
+  return 0;
+}
+#ifdef MOTA_QSPI_FLASH
+bool ota_qspi_init(void) {
+  assert(false);
+  return false;
+}
+void ota_qspi_deinit(void) {
+}
+uint32_t ota_qspi_capacity(void) {
+  assert(false);
+  return 0;
+}
+bool ota_qspi_write(uint32_t a, const void *src, uint32_t len) {
+  assert(false);
+  return false;
+}
+void ota_qspi_set_rak_source(uint8_t stage) {
+  assert(false);
+}
+bool ota_qspi_read(uint32_t offset, void *dst, uint32_t len) {
+  return false;
+}
+#endif
+
+static void load(const char *path, unsigned addr, unsigned n) {
+  FILE *f = fopen(path, "rb");
+  assert(f && fread(flash + addr, 1, n, f) == n && fgetc(f) == EOF);
+  fclose(f);
+}
+static int boot(unsigned trigger) {
+  request = trigger;
+  writes  = 0;
+  reason  = trigger ? MOTA_RESETREAS_SOFTWARE : 0;
+  memset(&sdpack_storage, 0x55, sizeof sdpack_storage);
+  unsigned keep = trigger == GPREGRET_OTA_APPLY ? GP37_LOW_RAM_PAGES * PAGE : 0;
+  memset(sdpack_block + keep, 0xa5, sizeof sdpack_scratch - keep);
+  return ota_resident_boot();
+}
+static void all_cuts(const uint8_t *before, unsigned trigger, unsigned count) {
+  for (cut = 1; cut <= count; ++cut) {
+    memcpy(flash, before, sizeof flash);
+    if (!setjmp(outage)) {
+      boot(trigger);
+      assert(false);
+    }
+    unsigned interrupted = cut;
+    cut                  = 0;
+    int rc               = boot(0);
+    if (rc == OTA_RESIDENT_RESET) {
+      rc = boot(0);
+    }
+    assert(rc == OTA_RESIDENT_READY && ota_resident_has_s140());
+    assert(!memcmp(flash, original, SDPACK_UPPER));
+    cut = interrupted;
+  }
+  cut = 0;
+}
+static void apply(const char *delta, const char *next) {
+  enum {
+    low       = GP37_LOW_RAM_PAGES * PAGE,
+    base_size = 212 * 1024 + low
+  };
+  static uint8_t input[base_size + 6 * PAGE], expected[RESIDENT_APP_LIMIT];
+  FILE          *f = fopen(delta, "rb");
+  assert(f);
+  unsigned total = fread(input, 1, sizeof input, f);
+  assert(fgetc(f) == EOF && total >= base_size && total <= sizeof input && !(total % PAGE));
+  fclose(f);
+  f = fopen(next, "rb");
+  assert(f && fread(expected, 1, sizeof expected, f) == sizeof expected && fgetc(f) == EOF);
+  fclose(f);
+  memcpy(flash, loaned, sizeof flash);
+  const unsigned prefix = 23 * PAGE;
+  memcpy(flash + SDPACK_UPPER + 2 * PAGE, input, prefix);
+  const unsigned approval = offsetof(mota_fixed_header_t, approval);
+  memcpy(flash + SDPACK_UPPER + 2 * PAGE + approval, "APRV", 4);
+  memset(input + approval, 0, 4);
+  memcpy(retained, input + prefix, sizeof retained);
+  const unsigned work = prefix + sizeof retained;
+  memcpy(flash + SDPACK_UPPER, input + work, 2 * PAGE);
+  memcpy(sdpack_block, input + work + 2 * PAGE, low);
+  memcpy(flash + RESIDENT_START, input + work + 2 * PAGE + low, GP37_PACK_FREE_PAGES * PAGE);
+  unsigned fs = total - base_size;
+  memcpy(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs);
+  sha256_ctx_t ctx;
+  uint8_t      hash[32];
+  sha256_init(&ctx);
+  sha256_update(&ctx, input, total);
+  sha256_final(&ctx, hash);
+  mota_hybrid_handoff_encode(&handoff, total, SDPACK_UPPER + 2 * PAGE, prefix, total - prefix, hash);
+  handoff.reserved  = (GP37_PACK_SPILL_PAGES << 8) | ((1u << (fs / PAGE + 1)) - 2);
+  handoff.crc32     = mota_hybrid_handoff_crc32((uint8_t *)&handoff, offsetof(mota_hybrid_handoff_t, crc32));
+  handoff.crc32_inv = ~handoff.crc32;
+  result            = GPREGRET2_OTA_STAGE_HYBRID;
+  assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_READY && !writes);
+#ifdef MOTA_GP37_RETAIN_LOW_RAM
+  // Losing one retained byte must reject the staged file before app erase.
+  mota_hybrid_handoff_t saved = handoff;
+  sdpack_block[low - 1] ^= 1;
+  assert(!ota_delta_check_and_apply() && valid && !writes);
+  assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
+  sdpack_block[low - 1] ^= 1;
+  handoff = saved;
+  result  = GPREGRET2_OTA_STAGE_HYBRID;
+  assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_READY && !writes);
+#endif
+  patching = true;
+  assert(ota_delta_check_and_apply() && valid);
+  patching = false;
+  assert(boot(0) == OTA_RESIDENT_RESET);
+  assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
+  assert(!memcmp(flash, original, APP_BASE) && !memcmp(flash + APP_BASE, expected, sizeof expected));
+  assert(!memcmp(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs));
+  printf("Local restore after %u KiB hybrid delta passed\n", total / 1024);
+}
+
+int main(int argc, char **argv) {
+  assert(argc == 5);
+  memset(flash, 0xff, sizeof flash);
+  load(argv[1], RESIDENT_START, RESIDENT_SD_SIZE);
+  load(argv[2], APP_BASE, MOTA_RESIDENT_APP_SIZE);
+  memcpy(original, flash, sizeof flash);
+  assert(boot(0) == OTA_RESIDENT_READY && !writes && ota_resident_dispatch() == GP37_SD_ACTIVE);
+  flash[APP_BASE + 64] ^= 1;
+  assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());
+  memcpy(flash, original, sizeof flash);
+  assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !request);
+  assert(ota_resident_dispatch() == GP37_LOAN_ACTIVE && sdpack_valid(SDPACK_LOWER));
+  unsigned pack = writes;
+  memset(flash + SDPACK_UPPER, 0x5a, SDPACK_SIZE);
+  memset(flash + RESIDENT_START, 0x55, SDPACK_LOWER - RESIDENT_START);
+  memcpy(loaned, flash, sizeof flash);
+  result = GPREGRET2_OTA_STAGE_HYBRID;
+  assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());
+  assert(boot(0) == OTA_RESIDENT_RESET && !request);
+  unsigned restore = writes;
+  assert(!memcmp(flash, original, SDPACK_UPPER));
+  assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
+  memcpy(flash, loaned, sizeof flash);
+  flash[APP_BASE] ^= 1;
+  assert(boot(0) == OTA_RESIDENT_RESET && request == DFU_MAGIC_OTA_RESET);
+  assert(boot(request) == OTA_RESIDENT_READY && ota_resident_ble_allowed(true));
+  // A failed delta with invalid vectors restores the stack even if the
+  // apply request survived. Explicit UF2 and serial recovery take priority.
+  const unsigned triggers[] = {GPREGRET_OTA_APPLY, 0x57u, 0x4eu};
+  for (unsigned i = 0; i < sizeof triggers / sizeof triggers[0]; ++i) {
+    memcpy(flash, loaned, sizeof flash);
+    memset(flash + APP_BASE, 0xff, 8);
+    result = GPREGRET2_OTA_STAGE_HYBRID;
+    assert(boot(triggers[i]) == OTA_RESIDENT_RESET);
+    assert(request == (i == 0 ? DFU_MAGIC_OTA_RESET : triggers[i]));
+    assert(!memcmp(flash, original, APP_BASE));
+    assert(boot(request) == OTA_RESIDENT_READY && ota_resident_has_s140());
+    assert(ota_resident_ble_allowed(request == DFU_MAGIC_OTA_RESET) == (i == 0));
+  }
+  // A stale apply without the matching RAM stage must not skip restore.
+  memcpy(flash, loaned, sizeof flash);
+  result = 0;
+  assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_RESET && !request);
+  assert(!memcmp(flash, original, SDPACK_UPPER));
+  memcpy(flash, loaned, sizeof flash);
+  flash[SDPACK_LOWER + 64] ^= 1;
+  assert(boot(0) == OTA_RESIDENT_RECOVER && !writes && !ota_resident_ble_allowed(true));
+  all_cuts(original, GP37_LOAN_REQUEST, pack);
+  all_cuts(loaned, 0, restore);
+  apply(argv[3], argv[4]);
+  printf("S140 local pack: %u compression and %u restore power cuts passed\n", pack, restore);
+}

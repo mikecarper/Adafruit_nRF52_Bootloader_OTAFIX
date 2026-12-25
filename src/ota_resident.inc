@@ -1,11 +1,12 @@
-// Only included in pinned lab loaders. The signed containers are
+// Only included in pinned resident loaders. The signed containers are
 // verified offline and identified here by full SHA-256 (zeroed APRV field).
 // Addresses, sizes and digests never come from the journal or transfer.
 #if MOTA_RESIDENT_BOARD != MOTA_RESIDENT_BUILD_BOARD
   #error "Resident pins must match this board"
 #endif
 #if defined(MOTA_GP37)
-  #if MOTA_RESIDENT_BOARD != 0x5A340110 && MOTA_RESIDENT_BOARD != 0x5A009610
+  #if MOTA_RESIDENT_BOARD != 0x5A340110 && MOTA_RESIDENT_BOARD != 0x5A009610 && \
+      !(defined(MOTA_GP37_FIELD) && (MOTA_RESIDENT_BOARD == 0x5A056210 || MOTA_RESIDENT_BOARD == 0x5A000210))
     #error "GP37 resident pins require a supported board"
   #endif
 #elif MOTA_RESIDENT_BOARD != 0x5A340100 && MOTA_RESIDENT_BOARD != 0x5A009600
@@ -83,6 +84,10 @@ static const resident_pin_t resident_zephyr = {
 static const resident_pin_t resident_s140 = {
   MOTA_RESIDENT_BOARD | 2u, RESIDENT_SD_SIZE, MOTA_RESIDENT_S140_SHA, MOTA_RESIDENT_S140_FILE_SHA
 };
+#if defined(MOTA_GP37_FIELD)
+static bool resident_is_paired;
+bool ota_resident_paired(void) { return resident_is_paired; }
+#endif
 static bool resident_is_sd;
 bool ota_resident_has_s140(void) { return resident_is_sd; }
 
@@ -167,6 +172,9 @@ static bool resident_app_valid(void) {
 #endif
 }
 
+#if defined(MOTA_GP37_LOCAL_PACK)
+#include "ota_s140_pack.inc"
+#else
 // Only the pinned bridge uses this split layout. In both directions the
 // header, 13 payload pages and trailer are contiguous at 0xDF000. The S140
 // tail is staged in its final location under Zephyr. Feed it to both hashes
@@ -252,7 +260,16 @@ static bool resident_journal(uint32_t *slot, const resident_pin_t **pending) {
     if (r.armed == resident_zephyr.id) target = &resident_zephyr;
 #endif
     if (!target) continue;
-    if (*pending || memcmp(r.tag, target->file, sizeof(r.tag))) return false;
+    if (memcmp(r.tag, target->file, sizeof(r.tag))) {
+#if defined(MOTA_GP37_FIELD)
+      // An older loader's journal shares this page. Its package does not
+      // belong to this pair. Leave the record occupied and never replay it.
+      continue;
+#else
+      return false;
+#endif
+    }
+    if (*pending) return false;
     *pending = target;
     *slot = address;
   }
@@ -295,10 +312,49 @@ static bool resident_copy(const resident_pin_t *pin) {
   return resident_identity() == pin;
 }
 
+#ifdef MOTA_GP37_RECOVERY
+#if !defined(MOTA_GP37_FIELD) || !defined(MOTA_GP37_ZEPHYR)
+#error "BLE app recovery requires a GP37 field loader and pinned DFU receiver"
+#endif
+static bool resident_loan;
+uint32_t ota_resident_dispatch(void) {
+  if (!resident_is_paired || !resident_is_sd) return 0;
+  return resident_loan ? GP37_LOAN_ACTIVE : GP37_SD_ACTIVE;
+}
+
+// The DFU receiver cannot write boot settings through the MBR's ACL.
+// Rebuild a stale activation record only on a normal software return,
+// after authenticating the complete resident and app (including EndF).
+static bool resident_reactivate(void) {
+  uint32_t size = MOTA_RESIDENT_APP_SIZE;
+  if (!resident_app_at_size(size, RESIDENT_APP_LIMIT)) {
+#if defined(MOTA_RESIDENT_APP2_SIZE) && MOTA_RESIDENT_APP2_SIZE != MOTA_RESIDENT_APP_SIZE
+    size = MOTA_RESIDENT_APP2_SIZE;
+    if (!resident_app_at_size(size, RESIDENT_APP_LIMIT)) return false;
+#else
+    return false;
+#endif
+  }
+  const resident_pin_t *pending;
+  uint32_t slot;
+  if (!resident_journal(&slot, &pending) || pending || dfu_power_low()) return false;
+  inherited_watchdog_feed();
+  const uint16_t crc = crc16_region(APP_BASE, size);
+  inherited_watchdog_feed();
+  return !dfu_power_low() && otah_settings_commit(BANK_VALID_APP_V, crc, size);
+}
+#endif
+
 int ota_resident_boot(void) {
   const uint32_t trigger = gpregret_get();
   const bool software = resetreas_get() == MOTA_RESETREAS_SOFTWARE;
   resident_is_sd = false;
+#ifdef MOTA_GP37_RECOVERY
+  // Only a deliberate software reboot grants a single direct-MBR boot.
+  // Consume stale markers as well, including after an early power loss.
+  resident_loan = software && trigger == GP37_LOAN_REQUEST;
+  if (trigger >= GP37_RELEASE_REQUEST && trigger <= GP37_LOAN_REQUEST) gpregret_set(0);
+#endif
 #if defined(MOTA_GP37_ZEPHYR)
   resident_is_zephyr = false;
 #endif
@@ -307,6 +363,26 @@ int ota_resident_boot(void) {
 #endif
   if (trigger == RESIDENT_APPLY || trigger == RESIDENT_PROBE) gpregret_set(0);
   const resident_pin_t *current = resident_identity();
+#if defined(MOTA_GP37_FIELD)
+  // A stock app and its activation settings survive the initial loader
+  // upgrade. Only an exact paired app can authorize or resume a low copy.
+  // Leave the stock boot, DFU and bootloader-update requests untouched.
+  resident_is_paired = resident_app_valid();
+#ifdef MOTA_GP37_RECOVERY
+  if (current == &resident_zephyr && !resident_is_paired && trigger != 0x57u && trigger != 0x4Eu) {
+    gpregret_set(0);
+    if (trigger == RESIDENT_APPLY) gpregret2_set(RESIDENT_FAIL);
+    if (!trigger && software && resident_reactivate()) return OTA_RESIDENT_RESET;
+    resident_is_zephyr = resident_probe = true;
+    return OTA_RESIDENT_PROBE;
+  }
+#endif
+  if (!resident_is_paired) {
+    resident_is_sd = current == &resident_s140;
+    if (trigger == RESIDENT_APPLY || trigger == RESIDENT_PROBE) gpregret2_set(RESIDENT_FAIL);
+    return resident_is_sd ? OTA_RESIDENT_READY : OTA_RESIDENT_RECOVER;
+  }
+#endif
   const resident_pin_t *pending;
   uint32_t slot;
   if (!resident_journal(&slot, &pending)) return OTA_RESIDENT_HALT;
@@ -351,12 +427,21 @@ int ota_resident_boot(void) {
 #if defined(MOTA_GP37)
   // An abandoned or partly written transfer cannot strand a pinned app.
   // Keep DFU available if the app itself is invalid or unrecognized.
+#if !defined(MOTA_GP37_FIELD)
   if (!resident_app_valid()) return OTA_RESIDENT_RECOVER;
+#endif
 #if defined(MOTA_GP37_ZEPHYR)
   resident_is_zephyr = current == &resident_zephyr;
 #endif
 #else
   if (!current) return OTA_RESIDENT_HALT;
+#endif
+#ifdef MOTA_GP37_RECOVERY
+  if (resident_is_zephyr && software && trigger == DFU_MAGIC_OTA_RESET) {
+    gpregret_set(0);
+    resident_probe = true;
+    return OTA_RESIDENT_PROBE;
+  }
 #endif
   if (trigger == RESIDENT_PROBE) {
 #if defined(MOTA_HAS_ZEPHYR)
@@ -369,3 +454,4 @@ int ota_resident_boot(void) {
   }
   return OTA_RESIDENT_READY;
 }
+#endif // MOTA_GP37_LOCAL_PACK

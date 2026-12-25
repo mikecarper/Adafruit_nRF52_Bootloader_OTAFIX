@@ -173,6 +173,9 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
       }
       switch (field) {
         case 1:
+#ifdef ZDFU_SIGNED
+          candidate.version = value;
+#endif
           break; // Application updates may install an earlier firmware version.
         case 2:
           if (value != SECURE_DFU_HW_VERSION) {
@@ -234,6 +237,11 @@ bool secure_dfu_parse_command(const uint8_t *data, size_t len, uint32_t max_imag
       return false;
     }
   }
+#endif
+#ifdef ZDFU_SIGNED
+  if (!candidate.version || !(seen & (1u << 4))) return false;
+  candidate.authorization     = data;
+  candidate.authorization_len = len;
 #endif
   *image = candidate;
   return true;

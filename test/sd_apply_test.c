@@ -19,7 +19,11 @@
   #include "ota_sd_auth.h"
 #endif
 
-#define FLASH_LEN       MOTA_NRF52_APP_END
+#if defined(MOTA_GP37_FIELD)
+  #define FLASH_LEN     0x100000u // includes the resident journal in the settings page
+#else
+  #define FLASH_LEN     MOTA_NRF52_APP_END
+#endif
 #define SD_CARD_SECTORS 4096u
 #define SD_FIRST_SECTOR 2048u
 #define LARGE_IMAGE_LEN 0x0009A000u
@@ -364,6 +368,12 @@ static uint8_t *make_full_mota(const uint8_t *image, uint32_t image_len, uint32_
 }
 
 static void reset_device(const uint8_t *base, uint32_t base_len) {
+#if defined(MOTA_GP37_FIELD)
+  // Simulate the ordinary S140 boot decision for the stock application
+  // vectors. resident_bridge_test.c separately exercises stack recognition.
+  resident_is_sd = true;
+  resident_is_paired = false;
+#endif
   memset(FLASH, 0xFF, sizeof(FLASH));
   if (base && base_len) {
     memcpy(FLASH + MOTA_NRF52_APP_BASE, base, base_len);
@@ -574,6 +584,38 @@ int main(int argc, char **argv) {
     failures++;
   }
 
+#if defined(MOTA_GP37_FIELD)
+  printf("[field] %s rejects unsigned deltas and full images from a paired app: ", STORE_NAME);
+  int blocked = 1;
+  for (unsigned step = 0; step < 4; ++step) {
+    reset_device(base, (uint32_t)base_len);
+    resident_is_paired = true;
+    resident_is_sd = (step & 1u) != 0;
+    if (!stage_external_mota(step < 2 ? delta : full, step < 2 ? (uint32_t)delta_len : full_len)) return 2;
+    applied = ota_delta_check_and_apply();
+    if (applied || g_gpregret || g_gpregret2 != 0xBDu || g_bank0 != BANK_VALID_APP_V ||
+        g_settings_writes || memcmp(FLASH + MOTA_NRF52_APP_BASE, base, (size_t)base_len)) blocked = 0;
+  }
+  printf("%s\n", blocked ? "PASS" : "FAIL");
+  failures += !blocked;
+  // Match the approved fixture in resident_bridge_test.py. The application
+  // verifies signatures before staging. The loader checks both image pins.
+  uint8_t const old_flags = delta[9];
+  delta[9] |= MFLAG_SIGNED;
+  for (unsigned sd = 0; sd < 2; ++sd) {
+    reset_device(base, (uint32_t)base_len);
+    resident_is_paired = resident_app_valid();
+    resident_is_sd = sd != 0;
+    if (!stage_external_mota(delta, (uint32_t)delta_len)) return 2;
+    applied = ota_delta_check_and_apply();
+    int const ok = resident_is_paired && result_ok(applied, expected, (uint32_t)expected_len) &&
+                   resident_app_valid();
+    printf("[field] %s approved paired delta with S140 %s: %s\n", STORE_NAME,
+           sd ? "intact" : "absent", ok ? "PASS" : "FAIL");
+    failures += !ok;
+  }
+  delta[9] = old_flags;
+#endif
   printf("[flash] %s full image retries a transient app-page mismatch: ", STORE_NAME);
   reset_device(base, (uint32_t)base_len);
   if (!stage_external_mota(full, full_len)) {

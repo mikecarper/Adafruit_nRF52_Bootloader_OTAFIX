@@ -919,7 +919,7 @@ void bootloader_app_start(void)
   uint32_t fwd_ret;
   uint32_t app_addr;
 
-  if ( is_sd_existed() )
+  if ( bootloader_app_uses_sd() )
   {
     PRINTF("SoftDevice exist\r\n");
     // App starts after SoftDevice
@@ -946,6 +946,17 @@ void bootloader_app_start(void)
     fwd_ret = sd_mbr_command(&command);
   }
 
+#if defined(MOTA_GP37_RECOVERY)
+  if (ota_resident_paired() && !ota_resident_probe_active()) {
+    // The app only enables SVCs after verified SD forwarding. Never
+    // grant a low-page loan on an uncertain vector handoff.
+    if (fwd_ret != NRF_SUCCESS) {
+      NRF_POWER->GPREGRET = 0x57u; // USB recovery
+      NVIC_SystemReset();
+    }
+    NRF_POWER->GPREGRET = ota_resident_dispatch();
+  }
+#endif
   // unlikely failed to forward vector table, manually set forward address
   if ( fwd_ret != NRF_SUCCESS )
   {
@@ -961,7 +972,11 @@ void bootloader_app_start(void)
 
 
 static bool bootloader_update_settings_valid(const bootloader_settings_t *settings) {
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_GP37_FIELD)
+  // Keep the standard single-bank bootloader swap and its post-MBR check.
+  // Never import a pending SoftDevice replacement into this layout.
+  if (!is_sd_existed() || settings->bank_0 == BANK_VALID_SD) return false;
+#elif defined(MOTA_PREAPP_PAGES)
   // Never resume a prior layout's pending SoftDevice/loader copy.
   return false;
 #endif

@@ -228,6 +228,12 @@ static uint32_t bootloader_util_flash_protect(uint32_t address, uint32_t size) {
 }
 
 void bootloader_util_app_start(uint32_t start_addr) {
+#if defined(MOTA_ZDFU)
+  // ACL state clears on reset, before processing a new signed migration.
+  if (ota_resident_has_zephyr() &&
+      (bootloader_util_flash_protect(MBR_SIZE, MOTA_RESIDENT_ZEPHYR_SIZE) != NRF_SUCCESS ||
+       bootloader_util_flash_protect(0xf4000u, 0xb000u) != NRF_SUCCESS)) NVIC_SystemReset();
+#endif
   // Protect MBR against user writes
   bootloader_util_flash_protect(0, MBR_SIZE);
 

@@ -23,6 +23,11 @@ typedef struct {
   uint32_t size;
   uint8_t  sha256[32]; // Conventional SHA-256 byte order (wire hash is reversed).
   bool     bootloader;
+#ifdef ZDFU_SIGNED
+  uint32_t version;
+  const uint8_t *authorization;
+  uint32_t authorization_len;
+#endif
 } secure_dfu_image_t;
 
 typedef struct {

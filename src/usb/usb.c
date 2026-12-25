@@ -92,9 +92,13 @@ void usb_init(bool cdc_only) {
   uint32_t usb_reg;
   uint8_t sd_en = false;
 
+#if !defined(MOTA_GP37_FIELD)
+  // GP37 USB sessions always run without an initialized SoftDevice.
+  // A verified S140 image in flash does not imply SVCs are available.
   if (is_sd_existed()) {
     sd_softdevice_is_enabled(&sd_en);
   }
+#endif
 
   if (sd_en) {
     sd_power_usbdetected_enable(true);

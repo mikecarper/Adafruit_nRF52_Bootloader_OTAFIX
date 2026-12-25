@@ -234,6 +234,10 @@ dfu_init_bounds_test: dfu_init_bounds_test.c $(SRC)/dfu_init.c ../lib/sdk/compon
 	$(CC) $(CFLAGS) $(DFU_INIT_HOST_WARNINGS) $(DFU_INIT_FLAGS) $(DFU_INIT_INC) \
 		-DSDK_COMMON_H__ '-DNRF_MODULE_ENABLED(module)=1' $^ -o $@
 
+dfu_init_s113_test: dfu_init_s113_test.c $(SRC)/dfu_init.c ../lib/sdk/components/libraries/crc16/crc16.c
+	$(CC) $(CFLAGS) $(DFU_INIT_HOST_WARNINGS) $(DFU_INIT_FLAGS) $(DFU_INIT_INC) \
+		-DSDK_COMMON_H__ '-DNRF_MODULE_ENABLED(module)=1' $< $(lastword $^) -o $@
+
 dfu_init_signed_bounds_test: dfu_init_bounds_test.c dfu_init_signed_under_test.c \
                              $(SRC)/dfu_init.c $(SRC)/sha256.c
 	$(CC) $(CFLAGS) $(DFU_INIT_HOST_WARNINGS) -DSIGNED_FW $(DFU_INIT_FLAGS) $(DFU_INIT_INC) \
@@ -328,7 +332,7 @@ muzi_superio_test: muzi_superio_test.c $(SRC)/boards/muzi_base/superio_oled.c \
   $(SRC)/boards/muzi_base/board.h $(SRC)/dfu_wait_labels.h
 	$(CC) $(CFLAGS) $(INC) -I $(SRC)/boards $< -o $@
 
-check: ota_rollback_record_test rak_oled_test muzi_superio_test
+check: ota_rollback_record_test rak_oled_test muzi_superio_test dfu_init_s113_test
 check: $(DISPLAY_PROBE_TESTS)
 check: apply_sim readback_test readback_test_v7 readback_internal_test readback_preapp_test bootloader_image_test sd_apply_test qspi_apply_test bootloader_mota_test bootloader_mota_internal_test bootloader_mota_sd_test softdevice_fwid_test dfu_init_bounds_test dfu_init_signed_bounds_test qspi_alignment_test qspi_wake_test usb_wait_test dfu_timeout_test uf2_write_state_test bootloader_settings_guard_test dfu_image_policy_test dfu_entry_test peer_data_layout_test peer_data_layout_nrf52_test peer_data_layout_nrf52833_test pstorage_busy_test
 	./ota_rollback_record_test
@@ -352,6 +356,12 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	python3 resident_bridge_test.py
 	python3 resident_bridge_test.py --pages 37
 	python3 resident_bridge_test.py --pages 37 --zephyr
+	python3 resident_bridge_test.py --pages 37 --zephyr --field --board rak3401
+	python3 resident_bridge_test.py --pages 37 --zephyr --field --board t096
+	python3 resident_bridge_test.py --pages 37 --zephyr --field --board gat562_30s
+	python3 resident_bridge_test.py --pages 37 --zephyr --field --board tower_v2
+	python3 gp37_field_dfu_test.py
+	python3 zdfu_transition_test.py
 	python3 cf2_guard_test.py
 	python3 peer_data_linker_test.py
 	python3 bootloader_handoff_test.py
@@ -478,6 +488,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	./softdevice_fwid_test
 	@echo
 	./dfu_init_bounds_test
+	./dfu_init_s113_test
 	./dfu_init_signed_bounds_test
 	@echo
 	./qspi_alignment_test
@@ -516,6 +527,7 @@ sanitize:
 	$(MAKE) CFLAGS="$(SANITIZER_CFLAGS)" check
 
 clean:
+	rm -f dfu_init_s113_test
 	rm -f tracker_t1000_slot_test tracker_x1_slot_test
 	rm -f bootloader_mota_raw_x1_test bootloader_mota_raw_qspi_test bootloader_mota_raw_sd_test bootloader_mota_raw_only_rak_test
 	rm -f readback_qspi_internal_test

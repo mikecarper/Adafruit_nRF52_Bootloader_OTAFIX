@@ -142,6 +142,10 @@ static bool bootloader_app_is_valid(void) {
 }
 static unsigned fail_start;
 static bool is_sd_existed(void) { return fail_start != 1; }
+#ifdef MOTA_GP37
+#define __WFE() abort()
+static bool ota_resident_ble_allowed(bool requested) { return requested && is_sd_existed(); }
+#endif
 static void otafix_system_reset(void) {
   printf("{\"reset_magic\":%u,\"usb_calls\":%u}\n", power.GPREGRET, usb_calls);
   exit(0);
@@ -261,7 +265,10 @@ int main(int argc, char **argv) {
   return 0;
 }
 '''
+        field = ["-DMOTA_GP37=1", "-DMOTA_GP37_FIELD=1", "-DMOTA_GP37_BUTTON_BLE=1"]
         profiles = {
+            "field_gat": ("gat562", field),
+            "field_tower": ("heltec_mesh_tower_v2_sdcard", field + ["-DMOTA_ROLLBACK_ENABLED=1"]),
             "signed_gat562": ("gat562", ["-DDUAL_BLE_DFU=1", "-DSIGNED_FW=1"]),
             "signed_t096": ("heltec_t096", ["-DDUAL_BLE_DFU=1", "-DSIGNED_FW=1"]),
             "signed_t114": ("heltec_t114", ["-DDUAL_BLE_DFU=1", "-DSIGNED_FW=1"]),
@@ -471,6 +478,24 @@ int main(int argc, char **argv) {
                                               state["reset_wait_marker"], state["reset_word"]),
                                              (0, 0, 0, 500, marker, 0))
 
+    field_boards = ("field_gat", "field_tower")
+
+    def test_field_dfu_buttons_require_verified_s140(self):
+        for board in self.field_boards:
+            with self.subTest(board=board):
+                for request in (dict(held_ms=1000, pin_reset=True), dict(magic=0xa8)):
+                    good = self.run_entry(board=board, **request)
+                    self.assertEqual((good["ble_calls"], good["usb_calls"]), (1, 0))
+                    missing = self.run_entry(board=board, fail_start=1, **request)
+                    self.assertEqual(missing["ble_calls"], 0)
+                for magic in (0x57, 0x4e):
+                    wired = self.run_entry(board=board, held_ms=1000, magic=magic)
+                    self.assertEqual((wired["ble_calls"], wired["usb_calls"]), (0, 1))
+                empty = self.run_entry(board=board, valid_app=False, host=False)
+                self.assertEqual((empty["ble_calls"], empty["usb_calls"]), (0, 1))
+        stick = self.run_entry(board="field_gat", second_held=True, pin_reset=True)
+        self.assertEqual((stick["ble_calls"], stick["usb_calls"]), (1, 0))
+
     def test_double_reset_probes_usb_then_falls_back_to_ble(self):
         for board in self.binaries:
             for app_valid in (False, True):
@@ -478,9 +503,12 @@ int main(int argc, char **argv) {
                     with self.subTest(board=board, app_valid=app_valid, host=host):
                         state = self.run_entry(board=board, double_reset=True, valid_app=app_valid, host=host)
                         self.assertEqual((state["serial_only"], state["reset_word"]), (0, 0))
+                        # Field profiles require an explicit BLE request.
+                        probe = board not in self.field_boards
+                        ble = probe and not host
                         self.assertEqual((state["usb_calls"], state["dfu_calls"], state["ble_calls"],
                                           state["ota"], state["cancel"], state["timeout_ms"]),
-                                         (1, 1, not host, not host, 1, 0))
+                                         (1, 1, ble, ble, probe, 0))
 
     def test_rak3401_recovery_keeps_manual_transport_requests_and_late_usb(self):
         for board in self.rak3401_boards:

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Identity-gated Nordic SDK 11 Legacy BLE DFU client for OTAFIX.
 
-The client deliberately supports only the two package shapes used by this
+The client deliberately supports only the three package shapes used by this
 project:
 
-* an application-only Nordic Legacy DFU ZIP; or
+* an application-only Nordic Legacy DFU ZIP;
+* a 40 KiB nRF52840 OTAFIX bootloader-only ZIP that retains the SoftDevice; or
 * a combined SoftDevice + 40 KiB OTAFIX bootloader recovery ZIP.
 
 It is fail-closed.  The ZIP's SHA-256, advertised address and name, advertised
@@ -73,6 +74,7 @@ OP_PRN_REQUEST = 0x08
 OP_RESPONSE = 0x10
 OP_PRN = 0x11
 
+MODE_BOOTLOADER = 0x02
 MODE_SD_BOOTLOADER = 0x03
 MODE_APPLICATION = 0x04
 
@@ -324,14 +326,12 @@ def read_package(path: Path, expected_sha256: str) -> Package:
                 raise DfuError("DFU manifest.manifest must be an object")
 
             supported = [
-                key for key in ("application", "softdevice_bootloader") if key in entries
+                key for key in ("application", "bootloader", "softdevice_bootloader")
+                if key in entries
             ]
-            unsupported = {
-                key for key in ("softdevice", "bootloader") if key in entries
-            }
-            if len(supported) != 1 or unsupported:
+            if len(supported) != 1 or "softdevice" in entries:
                 raise DfuError(
-                    "package must contain exactly one application or "
+                    "package must contain exactly one application, bootloader or "
                     "softdevice_bootloader image"
                 )
             kind = supported[0]
@@ -377,6 +377,15 @@ def read_package(path: Path, expected_sha256: str) -> Package:
         bl_size = 0
         app_size = len(firmware)
         mode = MODE_APPLICATION
+    elif kind == "bootloader":
+        if len(firmware) != OTAFIX_BOOTLOADER_BYTES:
+            raise DfuError("expected an exact 40 KiB OTAFIX bootloader")
+        metadata = item["init_packet_data"]
+        if metadata["device_type"] != 0x0052 or metadata["device_revision"] != 52840:
+            raise DfuError("bootloader must target the OTAFIX nRF52840 device type and revision")
+        sd_size = app_size = 0
+        bl_size = len(firmware)
+        mode = MODE_BOOTLOADER
     else:
         sd_size = _require_uint(item["sd_size"], "sd_size", MAX_FIRMWARE_BYTES)
         bl_size = _require_uint(item["bl_size"], "bl_size", MAX_FIRMWARE_BYTES)
@@ -891,8 +900,10 @@ class LegacyDfu:
                 package.application_size,
             )
         )
-        # Combined recovery erases/prepares much more flash before acknowledging.
-        timeout = max(self.response_timeout, 180.0) if package.mode == MODE_SD_BOOTLOADER else self.response_timeout
+        # Bootloader and recovery transfers can prepare flash before acknowledging.
+        timeout = self.response_timeout
+        if package.mode in (MODE_BOOTLOADER, MODE_SD_BOOTLOADER):
+            timeout = max(timeout, 180.0)
         await self.expect_response(OP_START, timeout)
 
     async def initialize(self, init_packet: bytes) -> None:
@@ -1622,6 +1633,12 @@ async def run(args: argparse.Namespace) -> None:
         print(
             "Combined recovery accepted. Wait for both MBR copy/finalization resets, "
             "then verify INFO_UF2.TXT before installing an application.",
+            flush=True,
+        )
+    elif package.kind == "bootloader":
+        print(
+            "Bootloader-only DFU accepted. Wait for MBR copy and reset, then verify "
+            "the installed loader in INFO_UF2.TXT before updating the application.",
             flush=True,
         )
     else:

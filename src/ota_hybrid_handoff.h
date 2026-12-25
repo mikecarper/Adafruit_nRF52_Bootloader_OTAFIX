@@ -103,11 +103,14 @@ static inline int mota_hybrid_handoff_valid(const mota_hybrid_handoff_t *record)
   // spill cannot substitute for an unused dedicated page.
   const uint32_t extra = record->ram_len > capacity ? record->ram_len - capacity : 0;
   uint32_t pages = extra ? 1u + (extra - 1u) / 4096u : 0u;
-  if (pages > MOTA_PREAPP_PAGES) pages = MOTA_PREAPP_PAGES;
+  if (pages > MOTA_PREAPP_PAGES + GP37_LOW_RAM_PAGES) pages = MOTA_PREAPP_PAGES + GP37_LOW_RAM_PAGES;
   #if defined(MOTA_RESIDENT_BRIDGE)
   if (ota_resident_has_s140()) pages = 0u;
+    #if defined(MOTA_GP37_LOCAL_PACK)
+  if (pages > GP37_PACK_SPILL_PAGES) pages = GP37_PACK_SPILL_PAGES;
+    #endif
     #if defined(MOTA_GP37_ZEPHYR)
-  if (ota_resident_has_zephyr() && pages > 24u) pages = 24u;
+  if (ota_resident_has_zephyr() && pages > 24u + GP37_LOW_RAM_PAGES) pages = 24u + GP37_LOW_RAM_PAGES;
     #endif
   #endif
   if ((record->reserved >> 8) != pages || (record->reserved & 0x81u)) return 0;

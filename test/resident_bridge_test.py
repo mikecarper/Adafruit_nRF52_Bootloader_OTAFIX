@@ -11,6 +11,8 @@ import tempfile
 
 from intelhex import IntelHex
 
+from gp37_boards import BOARDS
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -59,17 +61,21 @@ def synthetic_pack(directory, board, with_zephyr):
             print("#define MOTA_RESIDENT_" + name + "_SHA", "{" + ",".join(map(str, digest)) + "}", file=config)
 
 
-def run(pack, build, board, app_delta, reverse, pages):
-    pid, name = ("0x0029", "3401_DFU") if board in (0x5A340100, 0x5A340110) else ("0x0071", "T096_DFU")
+def run(pack, build, board, profile, app_deltas, reverse, pages, field=False):
     flags = [
         os.environ.get("CC", "cc"), "-O2", "-std=c11", "-Wall", "-Wextra",
         "-Wno-unused-parameter", "-DDETOOLS_CONFIG_IN_PLACE_RESUME=0", f"-DMOTA_PREAPP_PAGES={pages}",
         "-DOTA_DELTA_HOST_TEST", "-DMOTA_INTERNAL_BOOTLOADER_UPDATE", "-DMOTA_RAM_ARENA_SIZE=65536",
-        "-DUSB_DESC_VID=0x239A", f"-DUSB_DESC_UF2_PID={pid}", f'-DDEVICE_NAME="{name}"',
+        "-DUSB_DESC_VID=0x239A", f"-DUSB_DESC_UF2_PID={profile.pid}", f'-DDEVICE_NAME="{profile.name}"',
         "-I", "src", "-I", "src/detools", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
         "-DMOTA_RESIDENT_BRIDGE=1", "-DMOTA_RESIDENT_BUILD_BOARD=" + hex(board),
         "-include", str(pack / "resident.h"), "src/usb/uf2/bootloader_image.c", "src/sha256.c",
     ]
+    if field:
+        flags.extend(["-DMOTA_GP37_FIELD=1", *profile.flags])
+    resident_flags = flags.copy()
+    if field and ("-DMOTA_SD_DUAL_STORE" in profile.flags or "-DMOTA_RAK_AUTO_STORE" in profile.flags):
+        resident_flags.append("-DMOTA_ROLLBACK_HOST_TEST=1")
     # Invalid app pairs and partial digests must not produce a loader.
     invalid = build / "invalid.h"
     invalid_cases = [
@@ -88,11 +94,22 @@ def run(pack, build, board, app_delta, reverse, pages):
             ("#undef MOTA_RESIDENT_ZEPHYR_SHA\n#define MOTA_RESIDENT_ZEPHYR_SHA {0}\n"
              "#define MOTA_RESIDENT_ZEPHYR_FILE_SHA MOTA_RESIDENT_APP_SHA", "complete resident SHA-256 pins"),
         ])
+    if field:
+        invalid_cases.append(("#undef MOTA_RESIDENT_ZEPHYR_SHA\n"
+                              "#undef MOTA_RESIDENT_ZEPHYR_FILE_SHA", "paired GP37 SD03 profile"))
+        other = next(p for p in BOARDS.values() if p.pid == profile.pid and p != profile)
+        invalid_cases.append((f"#undef MOTA_RESIDENT_BOARD\n#define MOTA_RESIDENT_BOARD {other.target}",
+                              "Resident pins must match this board"))
+        if "-DMOTA_SD_DUAL_STORE" in profile.flags:
+            for flag in ("MOTA_SD_CARD", "MOTA_SD_DUAL_STORE", "MOTA_SD_BOOTLOADER_UPDATE"):
+                invalid_cases.append((f"#undef {flag}", "combined microSD and internal profile"))
+        else:
+            invalid_cases.append(("#define MOTA_SD_CARD 1", "Only the MeshTower field profile"))
     for defines, error in invalid_cases:
         invalid.write_text("#undef MOTA_RESIDENT_APP2_SIZE\n#undef MOTA_RESIDENT_APP2_SHA\n"
                            + defines + "\n", encoding="ascii")
-        reject = subprocess.run(flags + ["-include", str(invalid), "-fsyntax-only",
-                                         "test/resident_bridge_test.c"],
+        reject = subprocess.run(resident_flags + ["-include", str(invalid), "-fsyntax-only",
+                                                  "test/resident_bridge_test.c"],
                                 cwd=ROOT, capture_output=True, text=True)
         if not reject.returncode or error not in reject.stderr:
             raise AssertionError("invalid app pins did not trigger " + error)
@@ -106,28 +123,30 @@ def run(pack, build, board, app_delta, reverse, pages):
             raise ValueError("paired resident.h requires app2.bin")
         files.append(second)
     binary = build / "roundtrip"
-    subprocess.run(flags + ["test/resident_bridge_test.c", "-o", binary], check=True, cwd=ROOT)
+    subprocess.run(resident_flags + ["test/resident_bridge_test.c", "-o", binary], check=True, cwd=ROOT)
     subprocess.run([binary] + files, check=True, cwd=ROOT / "test")
     if pages == 37 and with_zephyr and pack == build:
         single = build / "single.h"
         single.write_text("#undef MOTA_RESIDENT_APP2_SIZE\n#undef MOTA_RESIDENT_APP2_SHA\n", encoding="ascii")
-        subprocess.run(flags + ["-include", str(single), "test/resident_bridge_test.c", "-o", binary],
+        subprocess.run(resident_flags + ["-include", str(single), "test/resident_bridge_test.c", "-o", binary],
                        check=True, cwd=ROOT)
         subprocess.run([binary] + files[:3], check=True, cwd=ROOT / "test")
 
-    if app_delta:
+    if app_deltas:
         if len(files) != 4:
             raise ValueError("the supplied delta requires paired app pins")
-        stage = app_delta.read_bytes()
-        if not 210 <= len(stage) <= 0xed000 - 0x26000 or stage[:4] != b"mOTA":
-            raise ValueError("invalid internal app delta")
         binary = build / "paired-delta"
         subprocess.run(flags + ["test/readback_test.c", "src/detools/detools.c", "-o", binary],
                        check=True, cwd=ROOT)
         if reverse:
             files[0], files[3] = files[3], files[0]
-        subprocess.run([binary, files[0], app_delta.resolve(), files[3],
-                        files[1], files[2], "--pair-only"], check=True, cwd=ROOT / "test")
+        for app_delta in app_deltas:
+            stage = app_delta.read_bytes()
+            if not 210 <= len(stage) <= 0xed000 - 0x26000 or stage[:4] != b"mOTA":
+                raise ValueError("invalid internal app delta")
+            print(f"Replaying {app_delta} ({len(stage)} bytes)", flush=True)
+            subprocess.run([binary, files[0], app_delta.resolve(), files[3],
+                            files[1], files[2], "--pair-only"], check=True, cwd=ROOT / "test")
 
     # Exercise the actual detools fixture with its own exact, unequal-size
     # pair of app pins. Keep the same board and resident package digests.
@@ -147,6 +166,11 @@ def run(pack, build, board, app_delta, reverse, pages):
     delta[9] |= 2
     signed = build / "approved-test.mota"
     signed.write_bytes(delta)
+    if field and "-DMOTA_SD_DUAL_STORE" in profile.flags:
+        binary = build / "sd-apply"
+        subprocess.run(flags + ["-include", str(pins), "test/sd_apply_test.c",
+                                "src/detools/detools.c", "-o", binary], check=True, cwd=ROOT)
+        subprocess.run([binary], check=True, cwd=ROOT / "test")
     binary = build / "readback"
     subprocess.run(flags + ["-include", str(pins), "test/readback_test.c",
                              "src/detools/detools.c", "-o", binary], check=True, cwd=ROOT)
@@ -158,19 +182,25 @@ def run(pack, build, board, app_delta, reverse, pages):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pack", type=Path, help="Directory with app.bin, s140.mota, resident.h and any pinned app2.bin, zephyr.mota")
-    parser.add_argument("--board", choices=("rak3401", "t096"), default="rak3401")
-    parser.add_argument("--delta", type=Path, help="Previously verified app.bin to app2.bin delta")
+    parser.add_argument("--board", choices=BOARDS, default="rak3401")
+    parser.add_argument("--delta", type=Path, action="append",
+                        help="Previously verified app.bin to app2.bin delta, repeat for multiple sizes")
     parser.add_argument("--pages", type=int, choices=(24, 37), default=24)
     parser.add_argument("--zephyr", action="store_true", help="include Zephyr in the synthetic GP37 test")
+    parser.add_argument("--field", action="store_true", help="Exercise stock-to-GP37 field installation")
     parser.add_argument("--reverse", action="store_true", help="Replay an app2.bin to app.bin delta")
     args = parser.parse_args()
+    if args.field and args.pages != 37:
+        parser.error("--field requires --pages 37")
     if args.reverse and not args.delta:
         parser.error("--reverse requires --delta")
-    target = 0x5A340100 if args.board == "rak3401" else 0x5A009600
-    if args.pages == 37:
-        target |= 0x10
+    if args.board in ("gat562_30s", "tower_v2") and not args.field:
+        parser.error("this board requires --field --pages 37")
+    profile = BOARDS[args.board]
+    target = profile.target if args.pages == 37 else profile.target & ~0x10
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         if not args.pack:
             synthetic_pack(root, target, args.zephyr)
-        run(args.pack.resolve() if args.pack else root, root, target, args.delta, args.reverse, args.pages)
+        run(args.pack.resolve() if args.pack else root, root, target, profile, args.delta, args.reverse,
+            args.pages, args.field)

@@ -144,7 +144,7 @@ __attribute__((used, aligned(4))) const mota_bl_info_t g_mota_bl_info = {
 #elif defined(MOTA_QSPI_FLASH) && (!defined(MOTA_RAK_AUTO_STORE) || !defined(MOTA_INTERNAL_BOOTLOADER_UPDATE))
   (uint16_t)((1u << 0) | (1u << 2)), // QSPI: full images and in-place deltas
   {MOTA_QSPI_STORAGE_FLAGS, 0, 0, 0},
-#elif defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) && !defined(MOTA_PREAPP_PAGES)
+#elif defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) && (!defined(MOTA_PREAPP_PAGES) || defined(MOTA_GP37_FIELD))
   (uint16_t)((1u << 0) | (1u << 2)), // internal staging: bootloader full image + app in-place delta
   {MOTA_BOOT_UPDATE_STORAGE_FLAGS, 0, 0, 0},
 #else
@@ -184,16 +184,48 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
     .reserved = {0, 0, 0},
   },
 #endif
+#if defined(MOTA_GP37_RETAIN_LOW_RAM) && !defined(MOTA_GP37_LOCAL_PACK)
+  .low_ram = {'M', 'O', 'T', 'A', 'L', 'R', '2', '0'},
+#endif
   .spill = {'M', 'O', 'T', 'A', 'F', 'S', '0', '1'},
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_ZDFU)
+  // No GP37 marker. This profile never uses the repeater staging area.
+  .preapp = {'M','C','Z','B','L','0','0','1'},
+#ifdef ZDFU_SIGNED
+  .resident = {'M','C','Z','D','F','U','0','2'},
+  .app_sha = ZDFU_KEY_SHA,
+#else
+  .resident = {'M','C','Z','D','F','U','0','1'},
+  .app_sha = MOTA_RESIDENT_APP_SHA,
+  .app2_sha = ZDFU_NEXT_SHA,
+#endif
+  .s140_file_sha = {MOTA_RESIDENT_ZEPHYR_SIZE / 4096u},
+  .zephyr_file_sha = MOTA_RESIDENT_ZEPHYR_SHA,
+#elif defined(MOTA_PREAPP_PAGES)
   .preapp = {'M', 'O', 'T', 'A', 'G', 'P', '0' + MOTA_PREAPP_PAGES / 10, '0' + MOTA_PREAPP_PAGES % 10},
-#if defined(MOTA_GP37_ZEPHYR)
+#if defined(MOTA_GP37_ZEPHYR) || defined(MOTA_GP37_LOCAL_PACK)
+  #if defined(MOTA_GP37_LOCAL_PACK)
+  .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', GP37_PACK_VERSION},
+  .s140_file_sha = MOTA_RESIDENT_S140_SHA,
+  .zephyr_file_sha = MOTA_PACKED_S140_SHA,
+  #else
   .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '3'},
   .s140_file_sha = MOTA_RESIDENT_S140_FILE_SHA,
   .zephyr_file_sha = MOTA_RESIDENT_ZEPHYR_FILE_SHA,
+  #endif
   .app_sha = MOTA_RESIDENT_APP_SHA,
 #if defined(MOTA_RESIDENT_APP2_SHA)
   .app2_sha = MOTA_RESIDENT_APP2_SHA,
+#endif
+#if defined(MOTA_GP37_RECOVERY)
+  .recovery_board = MOTA_RESIDENT_BOARD,
+  .recovery_size = {MOTA_RESIDENT_APP_SIZE,
+  #if defined(MOTA_RESIDENT_APP2_SIZE)
+                    MOTA_RESIDENT_APP2_SIZE
+  #else
+                    0
+  #endif
+  },
 #endif
 #elif defined(MOTA_GP37)
   .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '2'},
@@ -623,14 +655,41 @@ static int hybrid_staged_read(uint32_t address, void *dst, uint32_t len) {
 #if defined(MOTA_PREAPP_PAGES)
   mask &= 0x7eu;
   const uint32_t preapp_len = (g_hybrid.reserved >> 8) * PAGE;
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+  // SD05 uses low RAM before the 12 flash pages. The Zephyr build fills all 24 or
+  // 37 flash pages first, so an intact S140 never needs a RAM loan.
+  // A read may cross both the segment boundary and the settings boundary.
+  _Static_assert(GP37_LOW_RAM_START + GP37_LOW_RAM_PAGES * PAGE == 0x20006000u,
+                 "Low RAM staging must stop before the retained clock");
+  #if defined(MOTA_GP37_LOCAL_PACK)
+  const uint32_t first = GP37_LOW_RAM_START, second = MOTA_PREAPP_START;
+  const uint32_t split = GP37_LOW_RAM_PAGES * PAGE;
+  #else
+  const uint32_t first = ota_resident_has_zephyr() ? MOTA_PREAPP_END - 24u * PAGE : MOTA_PREAPP_START;
+  const uint32_t second = GP37_LOW_RAM_START, split = MOTA_PREAPP_END - first;
+  #endif
+  if (offset < preapp_len && offset < split) {
+    uint32_t n = (preapp_len < split ? preapp_len : split) - offset;
+    if (n > len) n = len;
+    fl_read(first + offset, out, n);
+    if (n == len) return 1;
+    offset += n;
+    out += n;
+    len -= n;
+  }
+#endif
   if (offset < preapp_len) {
     uint32_t n = preapp_len - offset;
     if (n > len) n = len;
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+    fl_read(second + (offset - split), out, n);
+#else
     uint32_t start = MOTA_PREAPP_START;
-#if defined(MOTA_GP37_ZEPHYR)
+  #if defined(MOTA_GP37_ZEPHYR)
     if (ota_resident_has_zephyr()) start = MOTA_PREAPP_END - 24u * PAGE;
-#endif
+  #endif
     fl_read(start + offset, out, n);
+#endif
     if (n == len) return 1;
     offset += n;
     out += n;
@@ -1360,7 +1419,9 @@ __attribute__((noinline, noclone)) static int region_hash_valid(
          memcmp(digest, expected, sizeof(digest)) == 0;
 }
 
-#if defined(MOTA_RESIDENT_BRIDGE)
+#if defined(MOTA_ZDFU)
+  #include "ota_zdfu.inc"
+#elif defined(MOTA_RESIDENT_BRIDGE)
   #include "ota_resident.inc"
 #endif
 
@@ -1674,7 +1735,7 @@ static int boot_image_caps_valid(const uint8_t *image) {
     if (memcmp(candidate, &g_mota_ram_info, sizeof(g_mota_ram_info)) == 0) {
       if (++ram_matches > 1u
 #if defined(MOTA_RAK_AUTO_STORE) || defined(MOTA_SD_DUAL_STORE)
-          || off + sizeof(g_mota_ram_capabilities) > MOTA_NRF52_BL_SIZE ||
+          || off + offsetof(mota_ram_capabilities_t, spill) + 8u > MOTA_NRF52_BL_SIZE ||
           memcmp(candidate + sizeof(mota_ram_info_t), &g_mota_ram_capabilities.app,
                  sizeof(g_mota_ram_capabilities.app)) != 0
 #endif
@@ -1883,7 +1944,21 @@ __attribute__((noinline, noclone)) static bool apply_bootloader_update(void) {
   const uint32_t source = gpregret2_get();
   gpregret_set(0); // consume first: every validation/copy failure is fail-closed
   gpregret2_set(GPREGRET2_BL_GATE);
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_GP37_FIELD)
+  // MeshCore stages the signed v3 package. Only replace a loader when its
+  // successor can still boot an ordinary application and run Nordic DFU.
+  if (!ota_resident_has_s140()) {
+#if defined(MOTA_SD_BOOTLOADER_UPDATE)
+    // Discard the one-shot authorization even when policy denies the update
+    // before the SD driver gets initialized.
+    if (source == GPREGRET2_OTA_STAGE_SD) {
+      (void)sd_auth_take(MOTA_SD_AUTH_PURPOSE_BOOTLOADER, 3u);
+      g_sd_auth_loaded = false;
+    }
+#endif
+    return fail_apply(GPREGRET2_BL_POLICY);
+  }
+#elif defined(MOTA_PREAPP_PAGES)
   return fail_apply(GPREGRET2_BL_POLICY);
 #endif
 #if defined(MOTA_APP_PREPARED_BOOTLOADER)
@@ -2158,11 +2233,16 @@ static bool ota_apply_requested(void) {
     goto reject;
   }
 #if defined(MOTA_RESIDENT_BRIDGE)
-  // A third app would lose the verified resident return path. The app has
-  // already authenticated the signed delta. Require its exact output pin
-  // before clearing approval or mutating flash. finish_app_update() checks
-  // the SHA-256 of the reconstructed bytes before committing activation.
-  if (!m.is_full && (!(m.flags & MFLAG_SIGNED) || !resident_app_allowed(m.image_size, m.image_hash))) {
+  // Unpaired applications keep their stock OTA policy only while S140
+  // is intact. A loan must finish on a known receiver with a return path.
+  #if defined(MOTA_GP37_FIELD)
+  bool const restrict_app = ota_resident_paired() || !ota_resident_has_s140();
+  if (restrict_app && m.is_full) return fail_apply(0xBD);
+  #else
+  bool const restrict_app = true;
+  #endif
+  if (restrict_app && !m.is_full &&
+      (!(m.flags & MFLAG_SIGNED) || !resident_app_allowed(m.image_size, m.image_hash))) {
     return fail_apply(0xBD);
   }
 #endif
@@ -2338,6 +2418,11 @@ static const mota_rollback_record_t *rollback_record_at(uint32_t page) {
 }
 
 static uint32_t rollback_page(bool ready) {
+#if defined(MOTA_GP37_FIELD)
+  // Slot/rollback records can name an ordinary S140-dependent app.
+  // Never arm or replay one while a paired app is restoring the stack.
+  if (!ota_resident_has_s140()) return 0;
+#endif
   for (unsigned i = 0; i != 2; ++i) {
     const uint32_t page = i == 0 ? MOTA_ROLLBACK_EXPANDED_PAGE : MOTA_ROLLBACK_LEGACY_PAGE;
     const mota_rollback_record_t *record = rollback_record_at(page);
@@ -2373,6 +2458,9 @@ static bool rollback_phase(uint32_t page, uint32_t phase) {
 
 // Only offer sources the installed board's reader can actually open.
 static bool named_slot(const ota_slot_catalog_t *c, uint8_t slot) {
+#if defined(MOTA_GP37_FIELD)
+  if (!ota_resident_has_s140()) return false;
+#endif
   if (slot > 1 || !c->slots[slot].offset || c->slots[slot].size < 56 ||
       c->slots[slot].size > c->ceiling - PAGE - APP_BASE ||
       c->slots[slot].size > APP_APPLY_END - APP_BASE) return false;

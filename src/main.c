@@ -364,6 +364,15 @@ int main(void) {
   if (resident == OTA_RESIDENT_PROBE) {
     *dbl_reset_mem = 0;
     NRF_POWER->POFCON = 0;
+#if defined(MOTA_ZDFU) || defined(MOTA_GP37_RECOVERY)
+    // The normal boot path clears these sticky flags later. Do not carry
+    // a previous pin reset into the next validated software handoff.
+    NRF_POWER->RESETREAS = NRF_POWER->RESETREAS;
+#endif
+#ifdef MOTA_GP37_RECOVERY
+    // A healthy app returning from the receiver can request S140 again.
+    NRF_POWER->GPREGRET2 = 0xA7u;
+#endif
     bootloader_app_start(); // MBR forwarding and ACL as for a normal app
     otafix_system_reset();
   }
@@ -376,6 +385,14 @@ int main(void) {
   uint32_t const app_attempt = dfu_take_handoff(DFU_HANDOFF);
   unsigned const failures = dfu_app_failures(app_attempt, !requested_entry && (reason & faults) && !(reason & ~faults));
   dfu_boot_loop = failures >= 3;
+#if defined(MOTA_GP37_RECOVERY) && !defined(MOTA_GP37_LOCAL_PACK)
+  // Re-enter through the authenticated resident path on a clean reset.
+  if (dfu_boot_loop && ota_resident_has_zephyr()) {
+    NRF_POWER->RESETREAS = NRF_POWER->RESETREAS;
+    NRF_POWER->GPREGRET = DFU_MAGIC_OTA_RESET;
+    otafix_system_reset();
+  }
+#endif
   // RESETREAS may contain multiple latched bits. Report the low four,
   // wake from System OFF, and counted handoff faults without clearing them.
   dfu_boot_context[0] = 0x80u | (reason & 15u) | ((reason >> 12) & 16u) | (failures << 5);
@@ -541,6 +558,10 @@ int main(void) {
   if (!bootloader_must_be_reentered && ota_delta_check_and_apply()) {
     otafix_system_reset();
   }
+#if defined(MOTA_GP37_LOCAL_PACK)
+  // A rejected or torn delta must return through the resident verifier too.
+  if (!ota_resident_has_s140() && ota_resident_dispatch() != GP37_LOAN_ACTIVE) reboot_after_dfu(0);
+#endif
   board_watchdog_teardown();
 
   /* Jump to application if valid
@@ -554,9 +575,12 @@ int main(void) {
        bootloader_app_is_valid() &&
       !bootloader_dfu_sd_in_progress()) {
     PRINTF("App is valid\r\n");
-    if (is_sd_existed()) {
+    if (bootloader_app_uses_sd()) {
       // MBR forward IRQ to SD (if not already)
       if (!_sd_inited) mbr_init_sd();
+#if defined(MOTA_GP37_FIELD)
+      _sd_inited = true;
+#endif
 
       // Make sure SD is disabled
       disable_softdevice();
@@ -775,6 +799,14 @@ static void check_dfu_mode(uint8_t requested_entry) {
   _ota_dfu = _ota_dfu || (!ble_usb && button_pressed(BUTTON_DFU) && button_pressed(BUTTON_DFU_OTA));
 #endif
 
+#if defined(MOTA_GP37_BUTTON_BLE)
+  // A held Tower or GAT562 DFU button requests BLE. Capture the gesture
+  // before automatic recovery can turn an idle reset into a DFU session.
+  bool const resident_ble = explicit_ble || (dfu_start && !double_reset && !serial_only_dfu && !uf2_dfu);
+#elif defined(MOTA_GP37)
+  bool const resident_ble = explicit_ble;
+#endif
+
   bool const just_start_app = valid_app && !dfu_start && reset_word == DFU_DBL_RESET_APP;
   bool const app_single_tap = APP_ASKS_FOR_SINGLE_TAP_RESET();
 
@@ -883,7 +915,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
     // No automatic BLE fallback. GP37 permits only explicit Bluetooth DFU
     // and only after the entire resident matched this loader's S140 pin.
     probe_usb = false;
-    _ota_dfu = ota_resident_ble_allowed(explicit_ble);
+    _ota_dfu = ota_resident_ble_allowed(resident_ble);
     if (!_ota_dfu && (explicit_ble || wired_locked)) {
       NRF_POWER->GPREGRET = 0;
       if (valid_app) return;
@@ -940,7 +972,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
       if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app && !reset_probe, ble_reconnecting);
 #endif
 #if defined(MOTA_GP37)
-      if (!ota_resident_ble_allowed(explicit_ble)) otafix_system_reset();
+      if (!ota_resident_ble_allowed(resident_ble)) otafix_system_reset();
 #else
       if (!is_sd_existed()) {
         otafix_system_reset();
@@ -1055,8 +1087,10 @@ static uint32_t ble_stack_init(void) {
   varclr(&blecfg);
   blecfg.gap_cfg.role_count_cfg.adv_set_count = 1;
   blecfg.gap_cfg.role_count_cfg.periph_role_count = 1;
+#if !defined(S113)
   blecfg.gap_cfg.role_count_cfg.central_role_count = 0;
   blecfg.gap_cfg.role_count_cfg.central_sec_count = 0;
+#endif
   APP_ERROR_CHECK(sd_ble_cfg_set(BLE_GAP_CFG_ROLE_COUNT, &blecfg, ram_start));
 
   // NRF_DFU_BLE_REQUIRES_BONDS

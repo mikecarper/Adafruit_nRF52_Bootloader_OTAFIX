@@ -1,0 +1,95 @@
+# Experimental GP37 field installation
+
+Start with standard OTAFIX 2.4.22 and intact Nordic S140 6.1.1. The
+field loader installs without SWD and keeps the 40 KiB bootloader at
+0xF4000, S140 FWID 0x00B6 and the app at 0x26000. The normal release
+build is unchanged.
+
+Check `ota bootloader` first. Several boards share a USB VID/PID, so
+match the loader name and hardware model before selecting a package.
+
+| Repeater | Loader name | Make `BOARD` | Test `--board` |
+| --- | --- | --- | --- |
+| RAK3401 | `3401_DFU` | `wiscore_rak3401_auto` | `rak3401` |
+| Heltec T096 | `T096_DFU` | `heltec_t096` | `t096` |
+| GAT562 30S Mesh Kit | `GAT562_DFU` | `gat562` | `gat562_30s` |
+| Heltec MeshTower V2 with microSD | `TOWER_V2_OTA` | `heltec_mesh_tower_v2_sdcard` | `tower_v2` |
+
+Use the [MeshCore build and install guide](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_LOAN.md)
+to generate a per-board SD03 resident.h with both application hashes, the
+S140 and Zephyr hashes and their signed return files. The Make profile
+requires `MOTA_GP37_FIELD=1`, `MOTA_PREAPP_PAGES=37`, the pin header and
+a test version. Keep the loader, both apps and both signed stack files
+together.
+
+| Transport | Bootloader input | Who handles it |
+| --- | --- | --- |
+| MeshCore LoRa | Signed v3 .mota, 40 blocks | MeshCore verifies the signer, board and user approval. OTAFIX checks the staged image and requests the MBR copy. |
+| Legacy BLE | Board-specific -bl.zip | Nordic Legacy DFU, with intact S140 |
+| USB | update-*_mbr.uf2 or -bl.zip | UF2 mass storage or Nordic serial DFU |
+
+Use the bootloader-only file. Bootloader updates over BLE require
+Legacy DFU and an intact S140. Restore S140 and disable borrowing before
+updating the bootloader. Install the ordinary app before reverting to
+a stock loader.
+
+An ordinary app with valid activation settings starts through S140.
+The original paired probe profile always uses direct MBR dispatch.
+The optional [GP37 BLE app recovery profile](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/REPEATER_DFU.md)
+uses S140 for the bridge when available. It requires a clean reboot
+before lending the full stack. During a middle-tier delta the verified
+Zephyr receiver can recover either approved app over Nordic Secure DFU.
+It cannot install a bootloader. The repeater requests the signed S140
+return file in the next TempRadio window after app recovery or a
+successful delta.
+
+The separate [local S140 compression profile](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
+uses an SD04 or SD05 loader and matching app on RAK3401 and T096. It lends 12
+pages (48 KiB) by compressing S140 on the device before the transfer.
+Bluetooth is unavailable until the loader restores the pinned S140 on
+reboot. Recovery after an interrupted app install uses Nordic DFU.
+This profile has no Zephyr receiver or full-stack loan.
+
+### Five extra retained pages
+
+The paired app build flag `MESH_GP37_RETAIN_LOW_RAM=1` selects an
+additional 20 KiB only while S140 is inactive. The packaging tool
+checks both images and sets `MOTA_GP37_RETAIN_LOW_RAM` in the loader
+header. Do not set it separately. An active S140 keeps the entire
+lower reservation. The MBR page and retained clock are excluded.
+
+The 72-byte handoff record keeps its original layout. Its high map
+byte counts the following 4 KiB units after the 64 KiB arena and the
+two work pages, before any settings pages.
+
+- `MOTASD05` uses up to five pages at 0x20001000..0x20005fff followed
+  by twelve flash pages below the packed image. The decoder reuses
+  that RAM after the delta reader finishes.
+- `MOTALR20` immediately before `MOTAFS01MOTAGP37MOTASD03` selects
+  24 flash pages with Zephyr or 37 with a full loan, followed by the
+  five RAM pages. The prefix keeps the existing Zephyr app enrollment
+  descriptor intact. A normal SD03 app cannot use this spill mapping.
+
+The loader requires a software reset and checks the complete source
+before app erase. Restart the transfer after power loss.
+
+MeshTower V2 retains both microSD and internal staging. RAK3401
+retains its automatic flash selection. Only the internal staging path
+can borrow the 37 pages below the app. External slot selection and
+rollback wait for S140 to be restored. On MeshTower V2 and GAT562,
+a deliberate DFU button hold can request Legacy BLE with intact S140.
+Double reset still selects wired recovery.
+
+A large app can cover the normal staging area. An exact copy of the
+installed loader left at 0xE2000 by a LoRa update is reusable when it
+lies beyond the recorded app. A partial copy or other data does not
+qualify. With no separate slot, single-bank DFU may require reinstalling
+the app after the loader. Check INFO_UF2.TXT or the installed CRC after
+reboot, then verify the running application.
+
+Run `make -C test check` for synthetic DFU, staging and interrupted-copy
+coverage. To replay real bootloader packages against the 2.4.22 source
+and this field loader, place the 40 KiB loader.bin, resident.h, app.bin
+and s140.mota in the same directory. Use the matching board and signed
+file with `python3 test/gp37_field_test.py --board rak3401 --pack /path/to/pair --mota /path/to/loader.mota`.
+Use the matching `--board` value from the table for each package.

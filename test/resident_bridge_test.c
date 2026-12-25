@@ -13,6 +13,18 @@ static uint8_t container[152354];
 static bool installing_s140;
 static unsigned request, result, reason, writes, cut, faults, bound, live_size;
 static jmp_buf power_cut;
+#ifdef MOTA_GP37_RECOVERY
+static bool reject_commit;
+uint16_t otah_crc16(uint32_t addr, uint32_t len) {
+  assert(addr == APP_BASE && len == live_size);
+  return 0x1234;
+}
+bool otah_settings_commit(uint16_t bank, uint16_t crc, uint32_t size) {
+  assert(bank == BANK_VALID_APP_V && crc == 0x1234 && size == live_size);
+  ++writes;
+  return !reject_commit;
+}
+#endif
 
 void otah_read(uint32_t addr, void *dst, uint32_t size) {
   assert(addr <= sizeof(flash) && size <= sizeof(flash) - addr);
@@ -55,6 +67,14 @@ void otah_gpregret2_set(uint32_t value) { result = value; }
 int otah_crc_bound_app_size(uint32_t *size) { *size = bound; return 1; }
 int otah_hybrid_ram_read(uint32_t offset, void *dst, uint32_t len) { abort(); }
 
+// Resident transfers always use internal staging, including dual-store boards.
+#if defined(MOTA_SD_CARD)
+bool ota_sd_read_bytes(uint32_t sector, uint32_t offset, void *dst, uint32_t len) { abort(); }
+#endif
+#if defined(MOTA_QSPI_FLASH)
+bool ota_qspi_read(uint32_t offset, void *dst, uint32_t len) { abort(); }
+#endif
+
 static void load(const char *path, uint8_t *dst, uint32_t size) {
   FILE *in = fopen(path, "rb");
   assert(in && fread(dst, 1, size, in) == size && fgetc(in) == EOF);
@@ -86,6 +106,20 @@ static void check_boot(bool sd) {
   start(0, 0);
   assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes);
 #if defined(MOTA_GP37)
+#if defined(MOTA_GP37_FIELD)
+  assert(ota_resident_paired());
+#endif
+#ifdef MOTA_GP37_RECOVERY
+  assert(ota_resident_dispatch() == (sd ? GP37_SD_ACTIVE : 0));
+  start(GP37_LOAN_REQUEST, MOTA_RESETREAS_SOFTWARE);
+  assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes && !request);
+  assert(ota_resident_dispatch() == (sd ? GP37_LOAN_ACTIVE : 0));
+  for (unsigned trigger = GP37_RELEASE_REQUEST; trigger <= GP37_LOAN_REQUEST; ++trigger) {
+    start(trigger, trigger == GP37_LOAN_REQUEST ? 0 : MOTA_RESETREAS_SOFTWARE);
+    assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes && !request);
+    assert(ota_resident_dispatch() == (sd ? GP37_SD_ACTIVE : 0));
+  }
+#endif
   assert(ota_resident_has_s140() == sd && !ota_resident_ble_allowed(false));
   assert(ota_resident_ble_allowed(true) == sd);
   // Settings-only and low-page layouts are mutually exclusive while an
@@ -94,17 +128,33 @@ static void check_boot(bool sd) {
 #if defined(MOTA_GP37_ZEPHYR)
   const bool zephyr = ota_resident_has_zephyr();
   loan &= !zephyr;
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+  assert(valid_map(184u * 1024u, 0x1C00u) == !sd);
+  assert(!valid_map(184u * 1024u, 0x181Eu));
+  assert(valid_map(204u * 1024u, 0x1D1Eu) == zephyr);
+  assert(valid_map(212u * 1024u, 0x1D7Eu) == zephyr);
+  assert(!valid_map(212u * 1024u + 1u, 0x1D7Eu));
+#else
   assert(valid_map(184u * 1024u, 0x181Eu) == zephyr);
   assert(valid_map(192u * 1024u, 0x187Eu) == zephyr);
   assert(valid_map(184u * 1024u, 0x1C00u) == loan);
 #endif
+#endif
   assert(valid_map(88u * 1024u, 0x001Eu) == sd);
   assert(valid_map(88u * 1024u, 0x0400u) == !sd);
   assert(valid_map(220u * 1024u, 0x2500u) == loan);
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+  assert(valid_map(220u * 1024u + 1u, 0x2600u) == loan);
+  assert(!valid_map(236u * 1024u, 0x251Eu));
+  assert(valid_map(256u * 1024u, 0x2A1Eu) == loan);
+  assert(valid_map(264u * 1024u, 0x2A7Eu) == loan);
+  assert(!valid_map(264u * 1024u + 1u, 0x2A7Eu));
+#else
   assert(valid_map(220u * 1024u + 1u, 0x2502u) == loan);
   assert(valid_map(236u * 1024u, 0x251Eu) == loan);
   assert(valid_map(244u * 1024u, 0x257Eu) == loan);
   assert(!valid_map(244u * 1024u + 1u, 0x257Eu));
+#endif
   assert(!valid_map(236u * 1024u, 0x243Eu));
   assert(!valid_map(236u * 1024u, 0x260Eu));
   assert(!valid_map(236u * 1024u, 0x250Fu));
@@ -128,6 +178,84 @@ static void check_boot(bool sd) {
   start(RESIDENT_PROBE, 2);
   assert(ota_resident_boot() == OTA_RESIDENT_READY && !request && !writes);
 }
+
+#if defined(MOTA_GP37_FIELD)
+#if defined(MOTA_ROLLBACK_HOST_TEST)
+const uint8_t *otah_flash_pointer(uint32_t address, uint32_t len) {
+  assert(address <= sizeof(flash) && len <= sizeof(flash) - address);
+  return flash + address;
+}
+
+static void check_external_recovery(void) {
+#if defined(MOTA_SD_DUAL_STORE)
+  const uint32_t medium = GPREGRET2_OTA_STAGE_SD;
+#else
+  const uint32_t medium = GPREGRET2_OTA_STAGE_QSPI;
+#endif
+  // This external slot is valid but may require S140. A previously armed
+  // selection must wait for the stack to return without touching its record.
+  ota_slot_catalog_t catalog = {.ceiling = MOTA_NRF52_APP_END,
+                               .slots = {{.media = medium, .offset = PAGE, .size = PAGE}}};
+  mota_rollback_record_t record = {.magic = MOTA_ROLLBACK_MAGIC, .media = medium, .offset = PAGE,
+                                   .previous_size = PAGE, .next_size = live_size, .phase = MOTA_SLOT_ARMED};
+  record.crc32 = mota_rollback_crc(&record);
+  uint8_t *slot = flash + MOTA_ROLLBACK_EXPANDED_PAGE;
+  memcpy(slot, &record, sizeof(record));
+  for (unsigned step = 0; step < 3; ++step) {
+    bool const intact = step != 1;
+    if (step) flash[APP_BASE - 1] ^= 1;
+    start(0, 0);
+    assert(ota_resident_boot() == OTA_RESIDENT_READY && ota_resident_paired());
+    assert(ota_resident_has_s140() == intact && named_slot(&catalog, 0) == intact);
+    assert(ota_rollback_pending() == intact && !writes && !memcmp(slot, &record, sizeof(record)));
+  }
+  memcpy(slot, snapshot + MOTA_ROLLBACK_EXPANDED_PAGE, sizeof(record));
+  puts("Field: external slot and rollback require restored S140");
+}
+#endif
+
+static void check_field_boot(void) {
+  memcpy(snapshot, flash, sizeof(flash));
+#if defined(MOTA_ROLLBACK_HOST_TEST)
+  check_external_recovery();
+#endif
+  // A record for an older package must not claim a fresh installation.
+  resident_record_t old;
+  memset(&old, 0xff, sizeof(old));
+  memcpy(old.tag, resident_s140.file, sizeof(old.tag));
+  old.tag[0] ^= 1;
+  old.armed = resident_s140.id;
+  memcpy(flash + RESIDENT_LOG_START, &old, sizeof(old));
+  check_boot(true);
+  // Stock DFU and ordinary updates don't own the resident journal, even
+  // with an apparent pending entry. Keep their requests across dispatch.
+  old.tag[0] ^= 1;
+  memcpy(flash + RESIDENT_LOG_START, &old, sizeof(old));
+  flash[APP_BASE + 100] ^= 1;
+  const uint8_t entries[] = {0, 0x57, 0xA8, GPREGRET_OTA_APPLY, GPREGRET_BOOTLOADER_APPLY};
+  for (unsigned i = 0; i < sizeof(entries); ++i) {
+    start(entries[i], MOTA_RESETREAS_SOFTWARE);
+    assert(ota_resident_boot() == OTA_RESIDENT_READY && !ota_resident_paired());
+    assert(ota_resident_has_s140() && request == entries[i] && !writes);
+  }
+  start(RESIDENT_APPLY, MOTA_RESETREAS_SOFTWARE);
+  assert(ota_resident_boot() == OTA_RESIDENT_READY && result == RESIDENT_FAIL && !request && !writes);
+  // Keep the S140 identification words but break the full image digest.
+  flash[0x25fff] ^= 1;
+  start(0, 0);
+  assert(ota_resident_boot() == OTA_RESIDENT_RECOVER && !ota_resident_paired());
+  assert(!ota_resident_has_s140() && !ota_resident_ble_allowed(true) && !writes);
+  // An erased bank with an intact stack must reach the normal DFU path.
+  flash[0x25fff] ^= 1;
+  memset(flash + APP_BASE, 0xff, RESIDENT_APP_LIMIT);
+  start(0, 0);
+  assert(ota_resident_boot() == OTA_RESIDENT_READY && !ota_resident_paired());
+  assert(ota_resident_has_s140() && ota_resident_ble_allowed(true) && !writes);
+  memcpy(flash, snapshot, sizeof(flash));
+  check_boot(true);
+  puts("Field: stock app, erased bank, stale journal, torn stack and paired boot passed");
+}
+#endif
 
 static void run(const char *file, const resident_pin_t *pin) {
   const uint32_t addr = 0xDF000u;
@@ -171,7 +299,20 @@ static void run(const char *file, const resident_pin_t *pin) {
     }
 #if defined(MOTA_GP37)
     bool bad_app = i == 6 || i == 7 || i == 9 || i == 13;
+#if defined(MOTA_GP37_FIELD)
+    // Without an app pin, the ordinary boot path is still available if
+    // Zephyr was only staged and S140 is completely intact.
+    bad_app &= sd;
+#endif
+#if defined(MOTA_GP37_RECOVERY)
+    // A full loan has no resident. Only a completely intact receiver can
+    // replace wired recovery after the app or its activation is damaged.
+    bool const ble = bad_app && resident_identity() == &resident_zephyr;
+    int const expected = ble ? OTA_RESIDENT_PROBE : bad_app ? OTA_RESIDENT_RECOVER : OTA_RESIDENT_READY;
+    assert(ota_resident_boot() == expected && ota_resident_probe_active() == ble);
+#else
     assert(ota_resident_boot() == (bad_app ? OTA_RESIDENT_RECOVER : OTA_RESIDENT_READY));
+#endif
 #else
     assert(ota_resident_boot() == (i == 9 ? OTA_RESIDENT_HALT : OTA_RESIDENT_READY));
 #endif
@@ -276,7 +417,15 @@ int main(int argc, char **argv) {
   memcpy(flash + RESIDENT_START, container + 797u, RESIDENT_SD_SIZE);
 #if defined(MOTA_GP37)
   const uint8_t *caps = (const uint8_t *)&g_mota_ram_capabilities;
+#if defined(MOTA_RAK_AUTO_STORE) || defined(MOTA_SD_DUAL_STORE)
+  assert(!memcmp(caps + 16, "MOTASTOR", 8));
+  caps += 16;
+#endif
 #if defined(MOTA_GP37_ZEPHYR)
+#if defined(MOTA_GP37_RETAIN_LOW_RAM)
+  assert(!memcmp(caps + 16, "MOTALR20", 8));
+  caps += 8;
+#endif
   assert(RESIDENT_SUCCESS == 0xA9u && !memcmp(caps + 16, "MOTAFS01MOTAGP37MOTASD03", 24));
   assert(!memcmp(caps + 40, resident_s140.file, 32));
   assert(!memcmp(caps + 72, resident_zephyr.file, 32));
@@ -290,6 +439,9 @@ int main(int argc, char **argv) {
   assert(RESIDENT_SUCCESS == 0xB8u && !memcmp(caps + 16, "MOTAFS01MOTAGP37MOTASD02", 24));
 #endif
   check_boot(true);
+#if defined(MOTA_GP37_FIELD)
+  check_field_boot();
+#endif
   // Every torn page, even with an otherwise plausible S140 header, must
   // remain bootable as a standalone app with no BLE recovery capability.
   for (uint32_t page = 0x1000; page < APP_BASE; page += PAGE) {
@@ -304,8 +456,36 @@ int main(int argc, char **argv) {
   assert(ota_resident_has_zephyr() && !ota_resident_ble_allowed(true));
   flash[APP_BASE + 100] ^= 1;
   start(RESIDENT_PROBE, MOTA_RESETREAS_SOFTWARE);
+#if defined(MOTA_GP37_RECOVERY)
+  assert(ota_resident_boot() == OTA_RESIDENT_PROBE && ota_resident_probe_active() && !writes);
+  start(0, 0);
+  assert(ota_resident_boot() == OTA_RESIDENT_PROBE && !writes);
+  start(0, MOTA_RESETREAS_SOFTWARE);
+  assert(ota_resident_boot() == OTA_RESIDENT_PROBE && !writes);
+  start(0x57, MOTA_RESETREAS_SOFTWARE);
+  assert(ota_resident_boot() == OTA_RESIDENT_RECOVER && request == 0x57 && !writes);
+  flash[RESIDENT_START + 100] ^= 1;
+  start(0, 0);
+  assert(ota_resident_boot() == OTA_RESIDENT_RECOVER && !ota_resident_probe_active() && !writes);
+  flash[RESIDENT_START + 100] ^= 1;
+  flash[APP_BASE + 100] ^= 1;
+  start(DFU_MAGIC_OTA_RESET, MOTA_RESETREAS_SOFTWARE);
+  assert(ota_resident_boot() == OTA_RESIDENT_PROBE && !request && !writes);
+  // An exact app with stale or torn settings must get a fresh seal.
+  start(0, MOTA_RESETREAS_SOFTWARE);
+  bound = live_size - 1;
+  reject_commit = true;
+  assert(ota_resident_boot() == OTA_RESIDENT_PROBE && writes == 1);
+  start(0, MOTA_RESETREAS_SOFTWARE);
+  bound = live_size - 1;
+  reject_commit = false;
+  assert(ota_resident_boot() == OTA_RESIDENT_RESET && writes == 1);
+  check_boot(false);
+  puts("GP37 recovery: damaged app, USB override, damaged resident and app reactivation passed");
+#else
   assert(ota_resident_boot() == OTA_RESIDENT_RECOVER && !ota_resident_probe_active() && !writes);
   flash[APP_BASE + 100] ^= 1;
+#endif
   for (uint32_t page = 0x1000; page < 0xE000; page += PAGE) {
     flash[page + 10] ^= 1;
     check_boot(false);

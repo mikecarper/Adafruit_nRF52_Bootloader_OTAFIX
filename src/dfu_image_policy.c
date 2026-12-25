@@ -18,6 +18,7 @@
   #error "MOTA_SOFTDEVICE_FAMILY is required"
 #endif
 
+#if !defined(MOTA_GP37_FIELD)
 typedef struct {
   uint16_t fwid;
   uint32_t app_base;
@@ -31,10 +32,18 @@ static uint32_t read_le32(uint8_t const* data) {
 static uint16_t read_le16(uint8_t const* data) {
   return (uint16_t)data[0] | ((uint16_t)data[1] << 8);
 }
+#endif
 
 uint32_t dfu_start_packet_validate(dfu_start_packet_t const* start_packet,
                                    uint32_t* image_size_out) {
-#if defined(MOTA_PREAPP_PAGES)
+#if defined(MOTA_GP37_FIELD)
+  // Check before preparing flash. The resident code has verified every
+  // S140 byte, including padding, before enabling any DFU transport.
+  if (start_packet->dfu_update_mode != DFU_UPDATE_APP &&
+      (start_packet->dfu_update_mode != DFU_UPDATE_BL ||
+       start_packet->bl_image_size != DFU_BL_IMAGE_MAX_SIZE || !ota_resident_has_s140()))
+    return NRF_ERROR_NOT_SUPPORTED;
+#elif defined(MOTA_PREAPP_PAGES)
   if (start_packet->dfu_update_mode != DFU_UPDATE_APP) return NRF_ERROR_NOT_SUPPORTED;
 #endif
   uint8_t const populated_mode =
@@ -70,11 +79,14 @@ static uint32_t dfu_policy_runtime_app_base(void) {
   return CODE_REGION_1_START;
 }
 
+#if !defined(MOTA_GP37_FIELD)
 static uint16_t dfu_policy_runtime_softdevice_fwid(void) {
   return is_sd_existed() ? SD_FWID_GET(MBR_SIZE) : 0U;
 }
 #endif
+#endif
 
+#if !defined(MOTA_GP37_FIELD)
 static bool softdevice_info(uint8_t const* image, uint32_t image_size,
                             softdevice_image_info_t* info) {
   uint32_t const required_size = SD_UNIQUE_STR_OFFSET + SD_UNIQUE_STR_SIZE;
@@ -126,6 +138,7 @@ static bool bootloader_info(uint8_t const* image, uint32_t image_size,
 
   return true;
 }
+#endif
 
 uint32_t dfu_image_policy_validate(uint8_t const* image, uint32_t image_len,
                                    dfu_start_packet_t const* start_packet) {
@@ -147,6 +160,21 @@ uint32_t dfu_image_policy_validate(uint8_t const* image, uint32_t image_len,
              NRF_SUCCESS : NRF_ERROR_INVALID_DATA;
   }
 
+#if defined(MOTA_GP37_FIELD)
+  // BL-only recovery can restore a standard loader of either version.
+  // Both boards share their USB IDs with other devices. Require the full
+  // CRC-covered board name and canonical S140 compatibility envelope.
+  extern const bootloader_update_envelope_t bootloaderUpdateManifest;
+  bootloader_update_manifest_t const* installed = &bootloaderUpdateManifest.manifest;
+  bootloader_image_info_t candidate;
+  return bootloader_image_info(image, BOOTLOADER_REGION_START, image_len, installed->board_id,
+                               installed->device_name, &candidate) &&
+         candidate.softdevice_family == MOTA_SOFTDEVICE_FAMILY &&
+         candidate.softdevice_fwid == MOTA_SOFTDEVICE_FWID &&
+         candidate.app_base == MOTA_APP_BASE &&
+         candidate.layout_abi == BOOTLOADER_UPDATE_LAYOUT_ABI ?
+           NRF_SUCCESS : NRF_ERROR_INVALID_DATA;
+#else
   softdevice_image_info_t incoming_sd;
   softdevice_image_info_t const* incoming_sd_ptr = NULL;
   if ((populated_mode & DFU_UPDATE_SD) != 0U) {
@@ -173,4 +201,5 @@ uint32_t dfu_image_policy_validate(uint8_t const* image, uint32_t image_len,
   }
 
   return NRF_SUCCESS;
+#endif
 }
