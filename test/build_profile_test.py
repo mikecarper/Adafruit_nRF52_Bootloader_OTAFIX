@@ -104,6 +104,9 @@ class BuildProfileTest(unittest.TestCase):
             "DEBUG",
             "DFU_USB_ENUMERATION_TIMEOUT_MS",
             "MOTA_RAM_ARENA_SIZE",
+            "MOTA_RESIDENT_CONFIG",
+            "MOTA_PREAPP_PAGES",
+            "MOTA_GP37_FIELD",
             "USE_NFCT",
             "ANT_LICENSE_KEY",
             "CFLAGS",
@@ -169,6 +172,28 @@ class BuildProfileTest(unittest.TestCase):
             for line in self.log.read_text(encoding="utf-8").splitlines()
             if line.startswith(f"{kind}\t")
         ]
+
+    def test_only_extended_header_selects_gp37_field_automatically(self) -> None:
+        # Make expands $(file ...) even in dry runs, before mkdir can run.
+        dry_run = ["--dry-run", f"PROFILE_STAMP={self.work / 'profile'}"]
+        stock = self.make("all", *dry_run).stdout
+        self.assertNotIn("-DMOTA_GP37_FIELD", stock)
+        self.assertNotIn("-DMOTA_PREAPP_PAGES", stock)
+
+        header = self.work / "resident.h"
+        config = f"MOTA_RESIDENT_CONFIG={header}"
+        legacy = "#define MOTA_RESIDENT_PREAPP_PAGES 37u\n#define MOTA_GP37_RECOVERY 1\n"
+        header.write_text(legacy, encoding="ascii")
+        result = subprocess.run([*self.common, config, *dry_run, "all"], cwd=ROOT,
+                                env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("MOTA_RESIDENT_CONFIG requires MOTA_PREAPP_PAGES", result.stderr)
+
+        header.write_text(legacy + "#define MOTA_GP37_RETAIN_LOW_RAM 1\n", encoding="ascii")
+        extended = self.make("all", *dry_run, config).stdout
+        self.assertIn("-DMOTA_GP37_FIELD=1", extended)
+        self.assertIn("-DMOTA_PREAPP_PAGES=37", extended)
+        self.assertIn("-DMOTA_RESIDENT_BUILD_BOARD=0x5A009610", extended)
 
     def test_material_profiles_invalidate_objects_and_link_output(self) -> None:
         stamp, baseline = self.profile()

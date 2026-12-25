@@ -42,6 +42,15 @@ GP37_ID_wiscore_rak3401_auto := 0x5A340110
 GP37_ID_heltec_t096 := 0x5A009610
 GP37_ID_gat562 := 0x5A056210
 GP37_ID_heltec_mesh_tower_v2_sdcard := 0x5A000210
+# MeshCore encodes the retained RAM layout only after checking both apps.
+# Infer the paired field profile from that generated header, never the board
+# alone. Legacy headers retain their explicit profile selection.
+ifneq ($(strip $(MOTA_RESIDENT_CONFIG)),)
+  ifneq ($(findstring MOTA_GP37_RETAIN_LOW_RAM 1,$(file <$(MOTA_RESIDENT_CONFIG))),)
+    MOTA_PREAPP_PAGES ?= 37
+    MOTA_GP37_FIELD ?= 1
+  endif
+endif
 ifeq ($(MOTA_GP37_FIELD),1)
   ifneq ($(MOTA_PREAPP_PAGES),37)
     $(error MOTA_GP37_FIELD requires the 37-page resident profile)

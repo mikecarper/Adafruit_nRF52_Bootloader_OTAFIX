@@ -17,10 +17,11 @@ match the loader name and hardware model before selecting a package.
 
 Use the [MeshCore build and install guide](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_LOAN.md)
 to generate a per-board SD03 resident.h with both application hashes, the
-S140 and Zephyr hashes and their signed return files. The Make profile
-requires `MOTA_GP37_FIELD=1`, `MOTA_PREAPP_PAGES=37`, the pin header and
-a test version. Keep the loader, both apps and both signed stack files
-together.
+S140 and Zephyr hashes and their signed return files. Pass the header
+as `MOTA_RESIDENT_CONFIG` and use a test version. Make selects
+`MOTA_GP37_FIELD=1` and `MOTA_PREAPP_PAGES=37` automatically for extended
+headers. Older GP37 field headers require both settings explicitly.
+Keep the loader, both apps and both signed stack files together.
 
 | Transport | Bootloader input | Who handles it |
 | --- | --- | --- |
@@ -52,8 +53,9 @@ This profile has no Zephyr receiver or full-stack loan.
 
 ### Five extra retained pages
 
-The paired app build flag `MESH_GP37_RETAIN_LOW_RAM=1` selects an
-additional 20 KiB only while S140 is inactive. The packaging tool
+Paired GP37 recovery apps default to an additional 20 KiB only while
+S140 is inactive. Use `MESH_GP37_RETAIN_LOW_RAM=0` on the app side
+to reproduce the legacy layout. The packaging tool
 checks both images and sets `MOTA_GP37_RETAIN_LOW_RAM` in the loader
 header. Do not set it separately. An active S140 keeps the entire
 lower reservation. The MBR page and retained clock are excluded.
