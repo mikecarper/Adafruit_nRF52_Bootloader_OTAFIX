@@ -6,6 +6,23 @@
 
 #include <string.h>
 
+#ifdef MOTA_GP37_LOCAL_PACK
+// The packer selects the Thumb BCJ filter when this decoder is linked.
+// Boot and S140 restoration decode BL immediates. Only S140 storage encodes them.
+__attribute__((noinline, used)) void packed_boot_restore_thumb_calls(uint16_t *code, unsigned halfwords, bool encode) {
+  for (unsigned i = 0; i + 1 < halfwords; ++i) {
+    // A matched call advances by two halfwords and can skip a boundary.
+    if ((i & 2047u) < 2u) otafix_watchdog_feed();
+    if (code[i] >> 11 != 0x1eu || code[i + 1] >> 11 != 0x1fu) continue;
+    unsigned target = ((code[i] & 0x7ffu) << 11) | (code[i + 1] & 0x7ffu);
+    unsigned offset = target + (encode ? i + 2u : -(i + 2u)); // Thumb PC is four bytes ahead.
+    code[i] = 0xf000u | ((offset >> 11) & 0x7ffu);
+    code[i + 1] = 0xf800u | (offset & 0x7ffu);
+    ++i;
+  }
+}
+#endif
+
 // Each halfword parity needs one offset flag and three number trees
 // (distance, length for nearby matches, length for distant matches).
 // At most 17 bits are decoded per number, so the trees need 34 slots.

@@ -1,6 +1,28 @@
-# MeshTracker X1 supported internal-staging profile
+# MeshTracker X1 and T1000-E update storage
 
 [Current release and downloads](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
+
+## LittleFS application updates in standard source builds
+
+Matching MeshCore LoRa receivers stage signed application updates in
+`/.meshcore-update.mota` on the 8 MiB GD25Q64. The X1 loader advertises
+`MCX1OTA1` and reads the whole-chip LittleFS v1 volume. The T1000-E loader
+advertises `MCT1OTA1` and reads the existing Reader volume starting at
+0x3000. Its two saved firmware slots and scratch extent keep their raw
+layout. Both loaders read the file without writing to external flash.
+
+Check `ota qspi` and `ota self` on the receiver. The 1 MiB limit applies
+to the container. Actual capacity depends on free space in the filesystem.
+The app checks the signer and board before a one-time software-reset
+handoff. The loader validates the file chain and digest before applying
+a full image or an exact-base delta. Older loaders keep internal staging.
+Bootloader updates retain the original internal identity on both boards.
+
+Host tests cover fragmented files, bad metadata and invalid reset reasons.
+Physical qualification needs both trackers with existing Reader data
+and saved firmware, plus a full and a delta LoRa install on each.
+
+## Original X1 profile
 
 OTAFIX 2.4.13 includes MeshTracker X1 in the normal, recovery and signed
 bootloader mOTA inventories. The profile retains the factory USB identity
@@ -59,8 +81,9 @@ prove that the product power controller will remain awake throughout DFU.
 
 ## Saved application slots in standard source builds
 
-New standard X1 builds expose `MC2SX1L1` alongside `MC2SLOT1`. Only an explicit
-saved-slot request powers the GD25Q64 rail on P0.15. The bootloader checks JEDEC
+New standard X1 builds expose `MC2SX1L1` alongside `MC2SLOT1`. A saved-slot
+request or an external update handoff powers the GD25Q64 rail on P0.15.
+The bootloader checks JEDEC
 ID C8 40 17 and follows the saved LittleFS v1 file's 4 KiB block chain. It checks
 the complete image hash against the internal record before the first application
 erase, then verifies the installed bytes. The external device is read-only in

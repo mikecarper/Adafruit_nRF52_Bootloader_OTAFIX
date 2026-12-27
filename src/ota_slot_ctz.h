@@ -3,7 +3,13 @@
 #include "ota_qspi.h"
 
 // A 1 MiB nRF52840 can never boot more than this number of 4 KiB CTZ blocks.
-// The map is only used during a slot switch. Each entry is a physical block.
+// Slot switches and LoRa staging use the same read-only map. Only the
+// T1000-E file volume starts after the two guard sectors and owner label.
+#if defined(MOTA_TRACKER_SLOT) && MOTA_TRACKER_SLOT == 0x55
+  #define SLOT_CTZ_BASE 3u
+#else
+  #define SLOT_CTZ_BASE 0u
+#endif
 static uint16_t slot_ctz_blocks[258];
 
 // LittleFS v1 ctz_index. Logical block 0 carries only data. Subsequent
@@ -21,18 +27,31 @@ static unsigned slot_ctz_index(uint32_t *offset) {
 static bool slot_ctz_prepare(uint32_t head, uint32_t bytes, uint32_t capacity) {
   if (capacity != 0x200000u && capacity != 0x400000u && capacity != 0x800000u) return false;
   if (!bytes || bytes > 0x100000u) return false;
+#if SLOT_CTZ_BASE == 3u
+  // The Reader volume ends before three equal, page-aligned firmware extents.
+  // Enforce the published boundary for every link, including fragmented files.
+  struct {
+    char magic[16];
+    uint32_t end, inverse;
+  } label;
+  if (capacity != 0x800000u || !ota_qspi_read(8192u, &label, sizeof(label)) ||
+      memcmp(label.magic, "MCT1BOOK1GD25Q64", 16) || label.end != ~label.inverse ||
+      label.end < 0x500000u || label.end > capacity - 3u * 0x10000u ||
+      (capacity - label.end) % (3u * 4096u)) return false;
+  capacity = label.end;
+#endif
   uint32_t end = bytes - 1u;
   const unsigned last = slot_ctz_index(&end);
   if (last >= sizeof(slot_ctz_blocks) / sizeof(slot_ctz_blocks[0])) return false;
   uint32_t visited[2048u / 32u] = {0};
   for (unsigned i = last;; --i) {
-    if (head < 2u || head >= capacity / 4096u) return false;
+    if (head < 2u || head >= capacity / 4096u - SLOT_CTZ_BASE) return false;
     const uint32_t mask = UINT32_C(1) << (head % 32u);
     if (visited[head / 32u] & mask) return false;
     visited[head / 32u] |= mask;
-    slot_ctz_blocks[i] = (uint16_t)head;
+    slot_ctz_blocks[i] = (uint16_t)(head + SLOT_CTZ_BASE);
     if (!i) return true;
-    if (!ota_qspi_read(head * 4096u, &head, sizeof(head))) return false;
+    if (!ota_qspi_read((head + SLOT_CTZ_BASE) * 4096u, &head, sizeof(head))) return false;
   }
 }
 

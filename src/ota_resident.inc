@@ -54,6 +54,7 @@ _Static_assert(RESIDENT_Z_SIZE == 53248u && RESIDENT_HEADER(RESIDENT_Z_SIZE) == 
                RESIDENT_TRAILER(RESIDENT_SD_SIZE) == 0xEC31Du &&
                RESIDENT_TRAILER(RESIDENT_SD_SIZE) + sizeof(TRAILER) <= MOTA_NRF52_APP_END,
                "Unexpected resident staging geometry");
+#if !defined(MOTA_STANDARD_PACK)
 _Static_assert(MOTA_RESIDENT_APP_SIZE > ENDF_LEN && MOTA_RESIDENT_APP_SIZE <= RESIDENT_APP_LIMIT,
                "Resident application exceeds the 696 KiB limit");
 
@@ -64,16 +65,26 @@ typedef struct {
   uint8_t file[32];
 } resident_pin_t;
 
+#if defined(MOTA_GP37_LOCAL_PACK)
+// SD04/05 publish these exact hashes in the immutable capability record.
+// Use that record for verification as well, without a second flash copy.
+  #define resident_app_sha g_mota_ram_capabilities.app_sha
+  #define resident_app2_sha g_mota_ram_capabilities.app2_sha
+#else
 static const uint8_t resident_app_sha[] = MOTA_RESIDENT_APP_SHA;
-_Static_assert(sizeof(resident_app_sha) == 32, "Need the complete application SHA-256");
+#endif
+_Static_assert(sizeof((uint8_t[])MOTA_RESIDENT_APP_SHA) == 32, "Need the complete application SHA-256");
 #if defined(MOTA_RESIDENT_APP2_SIZE) != defined(MOTA_RESIDENT_APP2_SHA)
   #error "The second resident app needs both size and SHA-256"
 #endif
 #if defined(MOTA_RESIDENT_APP2_SIZE)
 _Static_assert(MOTA_RESIDENT_APP2_SIZE > ENDF_LEN && MOTA_RESIDENT_APP2_SIZE <= RESIDENT_APP_LIMIT,
                "Second resident application exceeds the 696 KiB limit");
+#if !defined(MOTA_GP37_LOCAL_PACK)
 static const uint8_t resident_app2_sha[] = MOTA_RESIDENT_APP2_SHA;
-_Static_assert(sizeof(resident_app2_sha) == 32, "Need the complete second application SHA-256");
+#endif
+_Static_assert(sizeof((uint8_t[])MOTA_RESIDENT_APP2_SHA) == 32, "Need the complete second application SHA-256");
+#endif
 #endif
 
 #if defined(MOTA_HAS_ZEPHYR)
@@ -81,9 +92,13 @@ static const resident_pin_t resident_zephyr = {
   MOTA_RESIDENT_BOARD | 1u, RESIDENT_Z_SIZE, MOTA_RESIDENT_ZEPHYR_SHA, MOTA_RESIDENT_ZEPHYR_FILE_SHA
 };
 #endif
+#if defined(MOTA_GP37_LOCAL_PACK)
+_Static_assert(sizeof((uint8_t[])MOTA_RESIDENT_S140_SHA) == 32, "Need the complete S140 SHA-256");
+#else
 static const resident_pin_t resident_s140 = {
   MOTA_RESIDENT_BOARD | 2u, RESIDENT_SD_SIZE, MOTA_RESIDENT_S140_SHA, MOTA_RESIDENT_S140_FILE_SHA
 };
+#endif
 #if defined(MOTA_GP37_FIELD)
 static bool resident_is_paired;
 bool ota_resident_paired(void) { return resident_is_paired; }
@@ -103,6 +118,11 @@ static bool resident_probe;
 bool ota_resident_probe_active(void) { return resident_probe; }
 #endif
 
+#if defined(MOTA_GP37_LOCAL_PACK)
+static bool sdpack_s140_valid(void) {
+  return region_hash_valid(RESIDENT_START, RESIDENT_SD_SIZE, g_mota_ram_capabilities.s140_file_sha, false, UINT32_MAX);
+}
+#else
 static const resident_pin_t *resident_identity(void) {
 #if defined(MOTA_GP37)
   // Neither an erased page nor a plausible information word is evidence
@@ -132,6 +152,23 @@ static const resident_pin_t *resident_identity(void) {
 #endif
 }
 
+#endif
+
+#if defined(MOTA_STANDARD_PACK)
+// SD06 apps include a hybrid layout immediately before EndF and a dedicated
+// target distinct from stock firmware and the SD03-05 experiments.
+static bool resident_layout_valid(uint32_t size) {
+  static const uint32_t layout[] = {
+    0x41544f6du, 0x3179614cu, 0x00181001u, APP_BASE, MOTA_NRF52_APP_END, MOTA_NRF52_APP_END
+  }; // mOTALay1, ABI 1, hybrid RAM, length 24
+  uint8_t tail[sizeof(layout) + 24u];
+  if (size <= sizeof(layout) + ENDF_LEN || size > RESIDENT_APP_LIMIT) return false;
+  fl_read(APP_BASE + size - ENDF_LEN - sizeof(layout), tail, sizeof(tail));
+  const uint8_t *endf = tail + sizeof(layout);
+  return !memcmp(tail, layout, sizeof(layout)) && !memcmp(endf, ENDF, 4) &&
+         rd_u32(endf + 4) == size - ENDF_LEN && rd_u32(endf + 20) == MOTA_PACK_TARGET;
+}
+#else
 // The two builds can have identical lengths. Match each complete digest to
 // its own length, both before applying a delta and on every resident reboot.
 static bool resident_app_allowed(uint32_t size, const uint8_t digest[32]) {
@@ -151,6 +188,8 @@ static bool resident_app_at_size(uint32_t size, uint32_t limit) {
   return resident_app_allowed(size, digest);
 }
 
+#endif
+
 static bool resident_app_valid(void) {
 #ifdef OTA_DELTA_HOST_TEST
   uint32_t stored = 0;
@@ -164,11 +203,20 @@ static bool resident_app_valid(void) {
 #endif
   const uint32_t limit = bounded ? stored : RESIDENT_APP_LIMIT;
   if (limit > RESIDENT_APP_LIMIT) return false;
+#if defined(MOTA_STANDARD_PACK)
+  uint32_t size = limit;
+  if (!bounded) {
+    if (!find_body_len(APP_BASE + limit, &size)) return false;
+    size += ENDF_LEN;
+  }
+  return resident_layout_valid(size) && live_body_hash_valid(size - ENDF_LEN);
+#else
   if (resident_app_at_size(MOTA_RESIDENT_APP_SIZE, limit)) return true;
 #if defined(MOTA_RESIDENT_APP2_SIZE) && MOTA_RESIDENT_APP2_SIZE != MOTA_RESIDENT_APP_SIZE
   return resident_app_at_size(MOTA_RESIDENT_APP2_SIZE, limit);
 #else
   return false;
+#endif
 #endif
 }
 

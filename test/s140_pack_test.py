@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise an SD04 or SD05 loader with a local S140 image and signed lab delta."""
+"""Exercise an SD04, SD05 or standard SD06 loader with a local S140 image and signed lab delta."""
 
 import argparse
 import hashlib
@@ -19,6 +19,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--board", choices=("rak3401", "t096"), required=True)
     parser.add_argument("--pack", type=Path, required=True, help="package_resident.py --gp37 --local-pack output")
+    parser.add_argument("--standard", action="store_true", help="use SD06 with --pack pointing at capacity_fixture output")
     parser.add_argument("--delta", type=Path, required=True, help="capacity_fixture.py packed or packed-ram forward.mota")
     args = parser.parse_args()
     profile = BOARDS[args.board]
@@ -38,10 +39,10 @@ def main():
             f"-DUSB_DESC_UF2_PID={profile.pid}", f'-DDEVICE_NAME="{profile.name}"', "-Isrc", "-Isrc/detools",
             "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-DMOTA_RESIDENT_BRIDGE=1",
             f"-DMOTA_RESIDENT_BUILD_BOARD={profile.target}", "-DMOTA_GP37_FIELD=1", *profile.flags,
-            "-include", pack / "resident.h", "src/usb/uf2/bootloader_image.c", "src/sha256.c",
+            "-include", "src/ota_standard_pack.h" if args.standard else pack / "resident.h", "src/usb/uf2/bootloader_image.c", "src/sha256.c",
             "src/packed_upkr.c", "src/detools/detools.c", "test/s140_pack_test.c", "-o", output,
         ], cwd=ROOT, check=True)
-        subprocess.run([output, raw, pack / "app.bin", args.delta.resolve(), pack / "app2.bin"], check=True)
+        subprocess.run([output, raw, pack / ("app1.bin" if args.standard else "app.bin"), args.delta.resolve(), pack / "app2.bin"], check=True)
 
 
 if __name__ == "__main__":

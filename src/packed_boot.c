@@ -11,6 +11,7 @@ extern uint8_t __ram_code_start[], __ram_code_end[];
 extern const uint8_t __packed_start[] __attribute__((aligned(4)));
 extern const uint8_t __packed_limit[];
 
+#ifndef MOTA_GP37_LOCAL_PACK
 // The packer selects the Thumb BCJ filter when this decoder is linked.
 // Reconstruct PC-relative BL immediates in-place before checking the raw CRC.
 static __attribute__((noinline, used)) void packed_boot_restore_thumb_calls(uint16_t *code,
@@ -26,6 +27,7 @@ static __attribute__((noinline, used)) void packed_boot_restore_thumb_calls(uint
     ++i;
   }
 }
+#endif
 
 void packed_boot_init(void) {
   // The linker aligns .packed_image to four bytes, so its six-byte header
@@ -71,7 +73,11 @@ void packed_boot_init(void) {
       !packed_boot_upkr(__ram_code_start, size, input, stored))
     goto invalid;
 
+#ifdef MOTA_GP37_LOCAL_PACK
+  packed_boot_restore_thumb_calls((uint16_t *)__ram_code_start, size / 2, false);
+#else
   packed_boot_restore_thumb_calls((uint16_t *)__ram_code_start, size / 2);
+#endif
   uint32_t crc = 0;
   for (unsigned int offset = 0; offset < size; offset += 4096u) {
     unsigned int count = size - offset;

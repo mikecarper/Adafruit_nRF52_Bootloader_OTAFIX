@@ -25,6 +25,8 @@ static bool tracker_compressed;
 
 #if MOTA_TRACKER_SLOT == 0x55
 #define TRACKER_SLOT_CAPABILITY "MC2ST1E1"
+#define TRACKER_STAGE_CAPABILITY "MCT1OTA1"
+#include "ota_slot_ctz.h"
 static uint32_t tracker_slot_base;
 
 static bool tracker_slot_prepare(uint32_t offset, uint32_t *file_bytes) {
@@ -62,6 +64,7 @@ static bool slot_file_read(uint32_t pos, void *dst, uint32_t n) {
 }
 #elif MOTA_TRACKER_SLOT == 0x56
 #define TRACKER_SLOT_CAPABILITY "MC2SX1L1"
+#define TRACKER_STAGE_CAPABILITY "MCX1OTA1"
 #include "ota_slot_ctz.h"
 static bool tracker_slot_prepare(uint32_t head, uint32_t *file_bytes) {
   if (tracker_compressed) {

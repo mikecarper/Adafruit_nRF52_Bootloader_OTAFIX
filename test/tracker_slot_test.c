@@ -55,7 +55,18 @@ bool ota_qspi_read(uint32_t a, void *out, uint32_t n) {
   return true;
 }
 // No external flash write/erase stub: a bootloader that attempts one cannot link.
+#define USB_DESC_VID 0x2886
+#define USB_DESC_UF2_PID 0x0057
+#if MOTA_TRACKER_SLOT == 0x55
+#define DEVICE_NAME "T1KE_DFU"
+#else
+#define DEVICE_NAME "X1INT_DFU"
+#endif
 #include "ota_delta.c"
+int otah_crc_bound_app_size(uint32_t *size) { return 0; }
+int otah_installed_boot_info(bootloader_image_info_t *info) { return 0; }
+uint16_t otah_runtime_softdevice_fwid(void) { return 0x0123; }
+int otah_mbr_copy_bl(uint32_t source, uint32_t count) { assert(false); return 0; }
 
 static void digest(const uint8_t *bytes, uint32_t n, uint8_t hash[32]) {
   sha256_ctx_t ctx;
@@ -67,14 +78,20 @@ static void digest(const uint8_t *bytes, uint32_t n, uint8_t hash[32]) {
 static mota_rollback_record_t *record(void) { return (mota_rollback_record_t *)(flash + page); }
 static void seal(void) { record()->crc32 = mota_rollback_crc(record()); }
 
-#if MOTA_TRACKER_SLOT == 0x56
-static const uint32_t chain[] = {1871, 6, 385, 32, 9};
+static mota_hybrid_handoff_t retained;
+static uint32_t reason;
+uint32_t otah_resetreas_get(void) { return reason; }
+void otah_hybrid_handoff_read(void *dst, uint32_t n) { memcpy(dst, &retained, n); }
+void otah_hybrid_handoff_consume(void) { memset(&retained, 0, sizeof retained); }
+int otah_hybrid_ram_read(uint32_t offset, void *dst, uint32_t n) { assert(0); return 0; }
+
+static const uint32_t chain[] = {871, 6, 385, 32, 9};
 
 // v1 logical layout across non-contiguous physical blocks.
 static unsigned write_file(const uint8_t *data, unsigned n) {
   unsigned pos = 0;
   for (unsigned i = 0; i < sizeof(chain) / sizeof(chain[0]); ++i) {
-    uint8_t *p = nor + 4096 * chain[i];
+    uint8_t *p = nor + 4096 * (chain[i] + SLOT_CTZ_BASE);
     unsigned skip = i ? (1u + __builtin_ctz(i)) : 0;
     for (unsigned j = 0; j < skip; ++j) memcpy(p + 4*j, &chain[i - (1u << j)], 4);
     unsigned bytes = 4096 - 4*skip;
@@ -86,7 +103,6 @@ static unsigned write_file(const uint8_t *data, unsigned n) {
   assert(0 && "fixture exceeds physical chain");
   return 0;
 }
-#endif
 
 static unsigned prepare(void) {
   gpreg = diagnostics = erased = probes = closes = interrupt_at = journal_erases = 0;
@@ -318,7 +334,64 @@ static void check_automatic_trial(void) {
   assert(ota_delta_check_and_apply() && record()->phase == MOTA_ROLLBACK_FAILED && bank == 1);
   watchdog_ok = true;
 }
+// The file is fragmented on both trackers. T1000-E block zero starts after
+// the two guard sectors and label, while X1 uses the entire LittleFS chip.
+static void check_tracker_stage(void) {
+  enum { prefix = sizeof(mota_fixed_header_t) + 4 * ((sizeof(image) + 1023) / 1024),
+         total = prefix + sizeof(image) + sizeof(TRAILER) };
+  static uint8_t container[total];
+  for (unsigned scenario = 0; scenario <= (SLOT_CTZ_BASE ? 8u : 6u); ++scenario) {
+    prepare();
+    memset(flash, 0xff, sizeof(flash)); // no pending slot request
+    mota_fixed_header_t h = {.format_ver = 2, .hash_algo = 0x12, .block_size_log2 = 10,
+                             .flags = MFLAG_FULL | MFLAG_SIGNED, .codec_id = CODEC_FULL};
+    if (scenario == 1) h.flags = MFLAG_FULL;
+    memcpy(h.magic, MAGIC, sizeof(h.magic));
+    uint32_t n = total, bytes = sizeof(image);
+    memcpy(h.total, &n, 4);
+    memcpy(h.image_size, &bytes, 4);
+    memcpy(h.payload_size, &bytes, 4);
+    digest(image, bytes, h.image_hash);
+    memcpy(container, &h, sizeof(h));
+    memcpy(container + prefix, image, bytes);
+    memcpy(container + prefix + bytes, TRAILER, sizeof(TRAILER));
+    uint8_t sha[32];
+    digest(container, total, sha);
+    if (scenario != 2) memcpy(container + offsetof(mota_fixed_header_t, approval), APRV, 4);
+    if (scenario == 3) container[prefix + 50] ^= 1;
+    uint32_t head = write_file(container, total);
+#if SLOT_CTZ_BASE == 3u
+    uint32_t end = 0x500000u, inverse = ~end;
+    memcpy(nor + 8192u, "MCT1BOOK1GD25Q64", 16);
+    memcpy(nor + 8208u, &end, 4);
+    if (scenario != 7) memcpy(nor + 8212u, &inverse, 4);
+    if (scenario == 8) {
+      // A complete, correctly hashed last block in the first raw slot must fail.
+      memcpy(nor + end, nor + (head + SLOT_CTZ_BASE) * 4096u, 4096u);
+      head = end / 4096u - SLOT_CTZ_BASE;
+    }
+#endif
+    mota_hybrid_handoff_encode(&retained, total, head, total, 0, sha);
+    retained.reserved = scenario == 4 ? (MOTA_TRACKER_SLOT ^ 3u) : MOTA_TRACKER_SLOT;
+    retained.crc32 = mota_hybrid_handoff_crc32((const uint8_t *)&retained, 64);
+    retained.crc32_inv = ~retained.crc32;
+    if (scenario == 5) memcpy(nor + (head + SLOT_CTZ_BASE) * 4096u, &head, 4);
+    reason = scenario == 6 ? 0 : MOTA_RESETREAS_SOFTWARE;
+    gpreg = GPREGRET_OTA_APPLY;
+    diagnostics = GPREGRET2_OTA_STAGE_HYBRID;
+    bool applied = ota_delta_check_and_apply();
+    assert(!gpreg && !retained.container_total && closes == probes);
+    if (scenario == 0) {
+      assert(applied && bank == 1 && erased == 5 && !memcmp(flash + APP_BASE, image, bytes));
+    } else {
+      assert(!applied && bank == 1 && !erased);
+    }
+    assert(!journal_erases);
+  }
+}
+
 int main(void) {
+  check_tracker_stage();
   check_automatic_trial();
   check_named_slots();
   prepare();

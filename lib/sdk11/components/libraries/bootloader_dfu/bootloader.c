@@ -305,7 +305,7 @@ void bootloader_dfu_exit_if_idle(void) {
   if (bootloader_app_is_valid()) {
     bootloader_dfu_leave();
   } else {
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37) && !defined(MOTA_GP37_LOCAL_PACK)
     // Ejecting an empty USB disk is not a BLE request.
     NRF_POWER->GPREGRET = 0; // An invalid app defaults to USB.
 #else
@@ -1025,6 +1025,7 @@ bool bootloader_dfu_sd_in_progress(void)
 }
 
 
+#if !defined(MOTA_GP37_LOCAL_PACK)
 // Runs before enabling the SoftDevice. Use the same page cache as dual-bank
 // activation so partial final pages never include bytes of the following BL.
 static uint32_t sd_image_block(uint32_t dst, const uint8_t *src, uint32_t len, bool copy) {
@@ -1035,16 +1036,28 @@ static uint32_t sd_image_block(uint32_t dst, const uint8_t *src, uint32_t len, b
 }
 
 
+#endif
+#if defined(MOTA_GP37_LOCAL_PACK)
+// bootloader_update_settings_valid rejects SD settings in this profile.
+#define legacy_sd_without_crc(settings) false
+#else
 static bool legacy_sd_without_crc(const bootloader_settings_t *settings) {
   return settings->bank_0 == BANK_VALID_SD && !settings->bank_0_crc && bootloader_settings_is_legacy(settings);
 }
 
+#endif
 static uint32_t process_softdevice_image(bool copy) {
   const bootloader_settings_t *settings;
   bootloader_util_settings_get(&settings);
   if (!bootloader_update_settings_valid(settings)) {
     return NRF_ERROR_INVALID_DATA;
   }
+#if defined(MOTA_GP37_LOCAL_PACK)
+  // The paired loader accepts only APP and BL. The settings check above
+  // rejects BANK_VALID_SD and nonzero sd_image_size before any copy.
+  (void)copy;
+  return NRF_SUCCESS;
+#else
   const uint32_t size = settings->sd_image_size;
   if (size == 0) {
     return NRF_SUCCESS;
@@ -1089,6 +1102,7 @@ static uint32_t process_softdevice_image(bool copy) {
     }
   }
   return sd_image_block(dst + gap, staged + gap, size - gap, copy);
+#endif
 }
 
 
@@ -1103,9 +1117,11 @@ uint32_t dfu_sd_image_validate(void) {
 
 
 static uint32_t staged_bootloader_address(const bootloader_settings_t *settings) {
+#if !defined(MOTA_GP37_LOCAL_PACK)
   if (settings->sd_image_size != 0) {
     return settings->sd_image_start + settings->sd_image_size;
   }
+#endif
 #ifdef DUALBANK_FW
   return DFU_BANK_1_REGION_START;
 #else
@@ -1163,6 +1179,12 @@ uint32_t bootloader_dfu_sd_update_continue(void)
     return dfu_copy_staged_application(settings->bank_0_size, settings->bank_0_crc);
   }
 #endif
+#if defined(MOTA_GP37_LOCAL_PACK)
+  // Both operations revalidate the settings. A local S140 loan cannot
+  // resume a SoftDevice swap. Keep the normal debugger attach delay.
+  if (dfu_bl_image_validate() == NRF_SUCCESS) return NRF_SUCCESS;
+  NRFX_DELAY_MS(100);
+#else
   if ((dfu_sd_image_validate() == NRF_SUCCESS) &&
       (dfu_bl_image_validate() == NRF_SUCCESS))
   {
@@ -1177,6 +1199,7 @@ uint32_t bootloader_dfu_sd_update_continue(void)
   if (err_code != NRF_SUCCESS) return err_code;
   err_code = dfu_sd_image_validate();
   if (err_code != NRF_SUCCESS) return err_code;
+#endif
   err_code = dfu_bl_image_swap();
   if (err_code != NRF_SUCCESS) return err_code;
   return dfu_bl_image_validate();

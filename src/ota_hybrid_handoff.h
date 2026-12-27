@@ -88,11 +88,17 @@ static inline int mota_hybrid_handoff_valid(const mota_hybrid_handoff_t *record)
   if (!record || memcmp(record->magic, MOTA_HYBRID_HANDOFF_MAGIC, sizeof(record->magic)) != 0 ||
       record->version != MOTA_HYBRID_HANDOFF_VERSION || record->length != MOTA_HYBRID_HANDOFF_LEN ||
       record->purpose != MOTA_HYBRID_HANDOFF_PURPOSE_APP || record->format_ver != MOTA_HYBRID_HANDOFF_FORMAT ||
-      record->flash_len == 0u || record->ram_len == 0u ||
+      record->flash_len == 0u ||
       record->flash_len > UINT32_MAX - record->ram_len ||
       record->container_total != record->flash_len + record->ram_len) {
     return 0;
   }
+#ifdef MOTA_TRACKER_SLOT
+  // A zero SRAM suffix and the exact media ID select a LittleFS file.
+  // The first word after the length is the CTZ head, never an MCU address.
+  if (record->reserved == MOTA_TRACKER_SLOT && !record->ram_len) goto checksum;
+#endif
+  if (!record->ram_len) return 0;
   // The first two overflow pages temporarily use the rewrite workspace.
   // Bits 1..6 select additional free InternalFS pages in ascending order.
   // Page zero is never eligible. Require exactly the pages that are used.
@@ -121,6 +127,9 @@ static inline int mota_hybrid_handoff_valid(const mota_hybrid_handoff_t *record)
 #endif
   for (; mask; mask &= mask - 1u) capacity += 4096u;
   if (record->ram_len > capacity || (record->reserved && record->ram_len <= capacity - 4096u)) return 0;
+#ifdef MOTA_TRACKER_SLOT
+checksum: ;
+#endif
   const uint32_t crc = mota_hybrid_handoff_crc32((const uint8_t *)record, offsetof(mota_hybrid_handoff_t, crc32));
   return crc == record->crc32 && record->crc32_inv == ~crc;
 }

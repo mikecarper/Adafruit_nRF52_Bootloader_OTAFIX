@@ -620,6 +620,27 @@ else ()
   message(FATAL_ERROR "MCU_VARIANT ${MCU_VARIANT} is unknown")
 endif ()
 
+# Keep the standard identity and both DFU services. A GP37 loan is only
+# available to an internal repeater with matching SD06 metadata.
+if (OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND SD_NAME STREQUAL "s140" AND SD_VERSION STREQUAL "6.1.1"
+    AND NOT DFU_VERIFY_SIGNATURES AND NOT SECURE_DFU_TEST AND NOT DFU_COMPACT_UI
+    AND MOTA_RAM_ARENA_SIZE_BYTES EQUAL 65536 AND BOARD MATCHES "^(heltec_t096|wiscore_rak3401_auto)$")
+  if (BOARD STREQUAL "wiscore_rak3401_auto")
+    set(pack_board 0x5A340110)
+    set(pack_options -flto-partition=1to1 -fno-tree-dse -fno-optimize-strlen -fno-caller-saves
+        -fno-builtin-memcpy -fno-tree-pre -fno-tree-switch-conversion)
+    target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
+    target_compile_options(bootloader PRIVATE ${pack_options})
+    target_link_options(bootloader PRIVATE ${pack_options})
+  else ()
+    set(pack_board 0x5A009610)
+  endif ()
+  target_compile_definitions(bootloader PRIVATE MOTA_RESIDENT_BUILD_BOARD=${pack_board})
+  target_compile_options(bootloader PRIVATE "-include${CMAKE_CURRENT_LIST_DIR}/src/ota_standard_pack.h")
+  set_property(SOURCE "${TINYUSB_DIR}/portable/nordic/nrf5x/dcd_nrf5x.c"
+               APPEND PROPERTY COMPILE_OPTIONS "-USOFTDEVICE_PRESENT")
+endif ()
+
 set(SD_FILENAME ${SD_NAME}_nrf52_${SD_VERSION})
 set(SD_HEX ${SOFTDEVICE_DIR}/${SD_FILENAME}/${SD_FILENAME}_softdevice.hex)
 

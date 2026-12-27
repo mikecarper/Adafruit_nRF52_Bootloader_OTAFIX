@@ -49,7 +49,11 @@ static uint8_t                      m_first_page[CODE_PAGE_SIZE] __attribute__((
 static bool                         m_waiting_for_first_page;
 #ifdef DFU_STAGED_BOOTLOADER
 static bool m_staged;
+#if defined(MOTA_GP37_LOCAL_PACK)
+#define m_sd_prefix 0u
+#else
 static uint32_t m_sd_prefix;
+#endif
 
 bool dfu_staged_bootloader_ready(void)
 {
@@ -218,6 +222,7 @@ uint32_t offset_calculate(uint32_t sd_image_size)
 }
 
 
+#if !defined(MOTA_GP37_LOCAL_PACK)
 /**@brief Function for activating received SoftDevice image.
  *
  *  @note This function will not move the SoftDevice image.
@@ -243,6 +248,7 @@ static uint32_t dfu_activate_sd(void)
 }
 
 
+#endif
 /**@brief Function for activating received Application image.
  *
  *  @details This function will move the received application image fram swap (bank 1) to
@@ -358,23 +364,34 @@ static uint32_t start_packet(dfu_start_packet_t const *start, bool secure_comman
     // Prefer a separate slot for a full bootloader. If none fits, use
     // the normal single-bank install, preserving the data partitions.
     m_staged = m_start_packet.bl_image_size == DFU_BL_IMAGE_MAX_SIZE &&
+#if !defined(MOTA_GP37_LOCAL_PACK)
                m_start_packet.sd_image_size <= base - MBR_SIZE &&
-               (!m_start_packet.sd_image_size || bootloader_app_is_valid()) && bootloader_staging_begin(secure_command);
+               (!m_start_packet.sd_image_size || bootloader_app_is_valid()) &&
+#endif
+               bootloader_staging_begin(secure_command);
+#if !defined(MOTA_GP37_LOCAL_PACK)
     m_sd_prefix = 0;
+#endif
     m_storage_handle_app.block_id = base;
     if (m_staged)
     {
         m_storage_handle_app.block_id = bootloader_staging_address();
+#if !defined(MOTA_GP37_LOCAL_PACK)
+        // The paired loader rejects every SD-bearing START before staging.
         m_sd_prefix = m_start_packet.sd_image_size;
+#endif
         m_functions.activate = dfu_activate_bl;
     }
     else
 #endif
+#if !defined(MOTA_GP37_LOCAL_PACK)
     if (IS_UPDATING_SD(m_start_packet))
     {
         m_functions.activate = dfu_activate_sd;
     }
-    else if (IS_UPDATING_BL(m_start_packet))
+    else
+#endif
+    if (IS_UPDATING_BL(m_start_packet))
     {
         m_functions.activate = dfu_activate_bl;
     }
@@ -501,7 +518,7 @@ uint32_t dfu_data_pkt_handle(dfu_update_packet_t * p_packet)
 
             p_data = (uint32_t *)p_packet->params.data_packet.p_data_packet;
 
-#ifdef DFU_STAGED_BOOTLOADER
+#if defined(DFU_STAGED_BOOTLOADER) && !defined(MOTA_GP37_LOCAL_PACK)
             if (m_data_received < m_sd_prefix)
             {
                 uint32_t take = MIN(data_length, m_sd_prefix - m_data_received);
@@ -703,7 +720,7 @@ uint32_t dfu_image_validate()
                 bool integrity_failure = err_code == NRF_ERROR_INVALID_DATA;
                 if (err_code == NRF_SUCCESS)
                 {
-#ifdef DFU_STAGED_BOOTLOADER
+#if defined(DFU_STAGED_BOOTLOADER) && !defined(MOTA_GP37_LOCAL_PACK)
                     if (m_sd_prefix)
                     {
                         // Check board, ABI and FWID against the live stack.

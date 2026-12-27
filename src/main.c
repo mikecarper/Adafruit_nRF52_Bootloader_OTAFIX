@@ -175,7 +175,7 @@ const char *dfu_mode_hint(void) {
   }
   const bool ble = is_ota();
   if (ble && mesh_usb_locked(MESH_USB_LOCK_FS)) return "USB locked";
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37) && !defined(MOTA_GP37_LOCAL_PACK)
   if (!ble) return "USB DFU";
 #endif
 #if defined(DFU_RAK_OLED)
@@ -521,7 +521,7 @@ int main(void) {
       reboot_after_dfu(DFU_MAGIC_IDLE_APP);
     }
     board_teardown();
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37) && !defined(MOTA_GP37_LOCAL_PACK)
     // A USB timeout cannot authorize a new Bluetooth session.
     NRF_POWER->GPREGRET = DFU_MAGIC_UF2_RESET;
 #else
@@ -803,7 +803,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
   // A held Tower or GAT562 DFU button requests BLE. Capture the gesture
   // before automatic recovery can turn an idle reset into a DFU session.
   bool const resident_ble = explicit_ble || (dfu_start && !double_reset && !serial_only_dfu && !uf2_dfu);
-#elif defined(MOTA_GP37)
+#elif defined(MOTA_GP37) && !defined(MOTA_GP37_LOCAL_PACK)
   bool const resident_ble = explicit_ble;
 #endif
 
@@ -911,7 +911,17 @@ static void check_dfu_mode(uint8_t requested_entry) {
 
   // Enter DFU mode accordingly to input
   if (dfu_start || !valid_app) {
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37_LOCAL_PACK)
+    // Keep the normal USB probe, button and Bluetooth fallback policy with
+    // verified S140. Never call the SoftDevice while parked or damaged.
+    if (!ota_resident_has_s140()) {
+      if (wired_locked) {
+        for (;;) __WFE();
+      }
+      probe_usb = false;
+      _ota_dfu = false;
+    }
+#elif defined(MOTA_GP37)
     // No automatic BLE fallback. GP37 permits only explicit Bluetooth DFU
     // and only after the entire resident matched this loader's S140 pin.
     probe_usb = false;
@@ -971,7 +981,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
       // A phone that requested OTA still gets first chance to connect.
       if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app && !reset_probe, ble_reconnecting);
 #endif
-#if defined(MOTA_GP37)
+#if defined(MOTA_GP37) && !defined(MOTA_GP37_LOCAL_PACK)
       if (!ota_resident_ble_allowed(resident_ble)) otafix_system_reset();
 #else
       if (!is_sd_existed()) {

@@ -70,6 +70,9 @@ uint32_t otah_gpregret2_get(void) {
 void otah_gpregret2_set(uint32_t v) {
   result = v;
 }
+#ifdef MOTA_STANDARD_PACK
+#define MOTA_RESIDENT_APP_SIZE RESIDENT_APP_LIMIT
+#endif
 int otah_crc_bound_app_size(uint32_t *size) {
   *size = MOTA_RESIDENT_APP_SIZE;
   return valid;
@@ -227,6 +230,12 @@ int main(int argc, char **argv) {
   load(argv[2], APP_BASE, MOTA_RESIDENT_APP_SIZE);
   memcpy(original, flash, sizeof flash);
   assert(boot(0) == OTA_RESIDENT_READY && !writes && ota_resident_dispatch() == GP37_SD_ACTIVE);
+#ifdef MOTA_STANDARD_PACK
+  // A different board or an older GP37 pair must stay on the normal SD path.
+  flash[APP_BASE + RESIDENT_APP_LIMIT - ENDF_LEN + 20u] ^= 0x30;
+  assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());
+  memcpy(flash, original, sizeof flash);
+#endif
   flash[APP_BASE + 64] ^= 1;
   assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());
   memcpy(flash, original, sizeof flash);

@@ -1,9 +1,28 @@
-# Experimental GP37 field installation
+# Internal S140 storage
+
+## Standard bootloaders
+
+The normal dual BLE builds for `wiscore_rak3401_auto` and `heltec_t096`
+include local compression (`MOTASD06`) with S140 6.1.1. Make and CMake
+select it automatically. The image still fits the 40 KiB bootloader area.
+Use the **bootloader-only** `-bl.zip` for subsequent Nordic DFU upgrades.
+These loaders preserve the installed S140 and reject packages containing
+a SoftDevice. Keep the combined HEX for initial provisioning.
+
+Ordinary apps keep their usual update path. A compatible
+[MeshCore repeater](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
+can request 48 KiB of flash and 20 KiB of RAM during an update. The
+loader checks the board-specific application target, hybrid layout,
+body hash and 696 KiB size limit. MeshCore verifies the signed delta
+against its trusted signers before handing it off. The loader checks the
+handoff digest and verifies both the packed and restored stack. Firmware
+revisions can share a board loader. No external A/B slot is required.
+
+## Experimental GP37 field installation
 
 Start with standard OTAFIX 2.4.22 and intact Nordic S140 6.1.1. The
 field loader installs without SWD and keeps the 40 KiB bootloader at
-0xF4000, S140 FWID 0x00B6 and the app at 0x26000. The normal release
-build is unchanged.
+0xF4000, S140 FWID 0x00B6 and the app at 0x26000.
 
 Check `ota bootloader` first. Several boards share a USB VID/PID, so
 match the loader name and hardware model before selecting a package.

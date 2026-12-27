@@ -45,18 +45,6 @@ static unsigned sdpack_used;
 static bool     sdpack_record;
 static bool     sdpack_loan;
 
-static void sdpack_thumb(uint16_t *w, unsigned bytes, bool encode) {
-  for (unsigned i = 0; i + 1 < bytes / 2; ++i) {
-    if ((w[i] >> 11) != 30 || (w[i + 1] >> 11) != 31) {
-      continue;
-    }
-    unsigned off = ((w[i] & 2047u) << 11) | (w[i + 1] & 2047u);
-    off += encode ? i + 2 : -(i + 2);
-    w[i]     = 0xf000u | ((off >> 11) & 2047u);
-    w[i + 1] = 0xf800u | (off & 2047u);
-    ++i;
-  }
-}
 static void sdpack_bit(unsigned ctx, unsigned value) {
   unsigned p = sdpack_probs[ctx];
   if (sdpack_record) {
@@ -243,7 +231,7 @@ static bool sdpack_convert(bool encode) {
     inherited_watchdog_feed();
     if (encode) {
       fl_read(RESIDENT_START + off, sdpack_block, n);
-      sdpack_thumb((uint16_t *)sdpack_block, n, true);
+      packed_boot_restore_thumb_calls((uint16_t *)sdpack_block, n / 2, true);
       memset(out + aligned - 4, 0xff, 4);
       if (sdpack_pack(out, out + stored, n) != out) {
         return false;
@@ -255,7 +243,7 @@ static bool sdpack_convert(bool encode) {
       if (!packed_boot_upkr(sdpack_block, n, out, stored)) {
         return false;
       }
-      sdpack_thumb((uint16_t *)sdpack_block, n, false);
+      packed_boot_restore_thumb_calls((uint16_t *)sdpack_block, n / 2, false);
       for (unsigned i = 0; i < n; i += PAGE) {
         if (!sdpack_page(RESIDENT_START + off + i, sdpack_block + i)) {
           return false;
@@ -264,7 +252,7 @@ static bool sdpack_convert(bool encode) {
     }
     pos += aligned;
   }
-  return encode ? sdpack_valid(SDPACK_UPPER) : resident_identity() == &resident_s140;
+  return encode ? sdpack_valid(SDPACK_UPPER) : sdpack_s140_valid();
 }
 
 uint32_t ota_resident_dispatch(void) {
@@ -281,7 +269,7 @@ int ota_resident_boot(void) {
   const uint32_t trigger  = gpregret_get();
   bool           software = resetreas_get() == MOTA_RESETREAS_SOFTWARE;
   resident_is_paired      = resident_app_valid();
-  resident_is_sd          = resident_identity() == &resident_s140;
+  resident_is_sd          = sdpack_s140_valid();
   sdpack_loan             = false;
   if (trigger >= GP37_RELEASE_REQUEST && trigger <= RESIDENT_APPLY) {
     gpregret_set(0);

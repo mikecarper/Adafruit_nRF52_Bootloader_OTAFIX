@@ -65,11 +65,15 @@ typedef struct {
 #if defined(MOTA_GP37_ZEPHYR) || defined(MOTA_GP37_LOCAL_PACK)
   uint8_t s140_file_sha[32];   // SHA-256 of the exact signed file, APRV normalized to zero.
   uint8_t zephyr_file_sha[32];
+#if defined(MOTA_STANDARD_PACK)
+  uint32_t recovery_board;     // SD06 binds the application target instead of two builds.
+#else
   uint8_t app_sha[32];         // Complete app, including EndF.
   uint8_t app2_sha[32];        // All zero when no second app was enrolled.
 #if defined(MOTA_GP37_RECOVERY)
   uint32_t recovery_board;
   uint32_t recovery_size[2];
+#endif
 #endif
 #endif
 #endif
@@ -84,9 +88,14 @@ typedef struct {
 #endif
 _Static_assert(offsetof(mota_ram_capabilities_t, s140_file_sha) == MOTA_SD03_STORE_BYTES + 40u &&
                offsetof(mota_ram_capabilities_t, zephyr_file_sha) == MOTA_SD03_STORE_BYTES + 72u &&
+#if defined(MOTA_STANDARD_PACK)
+               offsetof(mota_ram_capabilities_t, recovery_board) == MOTA_SD03_STORE_BYTES + 104u &&
+               sizeof(mota_ram_capabilities_t) == MOTA_SD03_STORE_BYTES + 108u, "Unexpected MOTASD06 offsets");
+#else
                offsetof(mota_ram_capabilities_t, app_sha) == MOTA_SD03_STORE_BYTES + 104u &&
                offsetof(mota_ram_capabilities_t, app2_sha) == MOTA_SD03_STORE_BYTES + 136u &&
                sizeof(mota_ram_capabilities_t) == MOTA_SD03_STORE_BYTES + 168u + MOTA_SD03_RECOVERY_BYTES, "Unexpected MOTASD03 pin offsets");
+#endif
 #endif
 
 #if defined(MOTA_RAK_AUTO_STORE) || defined(MOTA_SD_DUAL_STORE)

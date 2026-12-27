@@ -31,6 +31,23 @@ class ReleaseDfuTest(unittest.TestCase):
                 outputs.append(dest.read_bytes())
             self.assertEqual(outputs[0], outputs[1])
 
+    def test_standalone_bootloader_uses_exact_input_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "heltec_t096_bootloader-2.4.18-bl.zip"
+            output = Path(folder) / "release.zip"
+            for base in ("other_board", "heltec_t096_bootloader-2.4.18"):
+                names = ("manifest.json", base + ".bin", base + ".dat")
+                with zipfile.ZipFile(source, "w") as archive:
+                    for name in names:
+                        archive.writestr(name, b"payload")
+                if base == "other_board":
+                    with self.assertRaises(ValueError):
+                        package(source, output)
+                else:
+                    package(source, output)
+                    with zipfile.ZipFile(output) as archive:
+                        self.assertEqual(archive.namelist(), list(names))
+
     def test_unexpected_or_missing_members_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "input.zip"

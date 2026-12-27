@@ -213,6 +213,9 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
   .s140_file_sha = MOTA_RESIDENT_S140_FILE_SHA,
   .zephyr_file_sha = MOTA_RESIDENT_ZEPHYR_FILE_SHA,
   #endif
+#if defined(MOTA_STANDARD_PACK)
+  .recovery_board = MOTA_PACK_TARGET,
+#else
   .app_sha = MOTA_RESIDENT_APP_SHA,
 #if defined(MOTA_RESIDENT_APP2_SHA)
   .app2_sha = MOTA_RESIDENT_APP2_SHA,
@@ -226,6 +229,7 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
                     0
   #endif
   },
+#endif
 #endif
 #elif defined(MOTA_GP37)
   .resident = {'M', 'O', 'T', 'A', 'S', 'D', '0', '2'},
@@ -575,8 +579,18 @@ static int hybrid_handoff_take(void) {
   #endif
   }
 #endif
-  if (resetreas_get() != MOTA_RESETREAS_SOFTWARE || !mota_hybrid_handoff_valid(&g_hybrid) ||
-      (g_hybrid.flash_start & (PAGE - 1u)) != 0u || (g_hybrid.flash_len & (PAGE - 1u)) != 0u ||
+  if (resetreas_get() != MOTA_RESETREAS_SOFTWARE || !mota_hybrid_handoff_valid(&g_hybrid)) goto invalid;
+#if defined(MOTA_TRACKER_SLOT)
+  if (g_hybrid.reserved == MOTA_TRACKER_SLOT) {
+    if (!ota_qspi_init()) goto invalid;
+    tracker_slot_size = g_hybrid.container_total;
+    if (ota_qspi_capacity() != TRACKER_NOR_BYTES ||
+        !slot_ctz_prepare(g_hybrid.flash_start, tracker_slot_size, TRACKER_NOR_BYTES)) goto invalid;
+    g_hybrid.flash_start = 0; // the verified file's logical offset
+    return 1;
+  }
+#endif
+  if ((g_hybrid.flash_start & (PAGE - 1u)) != 0u || (g_hybrid.flash_len & (PAGE - 1u)) != 0u ||
       g_hybrid.flash_start < APP_BASE || g_hybrid.flash_start > UINT32_MAX - g_hybrid.flash_len) {
     goto invalid;
   }
@@ -788,6 +802,11 @@ static bool slot_lfs_active;
 // back to an older approved container in internal flash (or vice versa).
 static int staged_read_raw(uint32_t address_or_offset, void *dst, uint32_t len) {
 #if defined(MOTA_TRACKER_SLOT)
+  #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
+  if (tracker_slot_size && g_hybrid.reserved == MOTA_TRACKER_SLOT)
+    return address_or_offset <= tracker_slot_size && len <= tracker_slot_size - address_or_offset &&
+           slot_ctz_read(address_or_offset, dst, len);
+  #endif
   if (tracker_slot_size) return tracker_slot_read(address_or_offset, dst, len);
 #endif
 #if defined(MOTA_SD_CARD)
@@ -1274,6 +1293,10 @@ static uint32_t scan_mota(struct mota_min *o, uint32_t stage_ceiling) {
         o->approval_addr > g_hybrid.flash_start + g_hybrid.flash_len - 4u) {
       return 0;
     }
+#if defined(MOTA_TRACKER_SLOT)
+    // The external file consumes none of the internal rewrite workspace.
+    if (tracker_slot_size) return APP_APPLY_END;
+#endif
     return g_hybrid.flash_start;
   }
   #endif
@@ -1345,6 +1368,13 @@ static int find_body_len(uint32_t app_limit, uint32_t *body_len_out) {
 }
 
 #if defined(MOTA_BOOTLOADER_UPDATE_ENABLED)
+static bool live_body_hash_valid(uint32_t body_len) {
+  uint8_t expected[8], actual[32];
+  fl_read(APP_BASE + body_len + 8u, expected, sizeof(expected));
+  sha256_region(APP_BASE, body_len, actual);
+  return !memcmp(actual, expected, sizeof(expected));
+}
+
 // An internal destination is safe only when the live application ends before
 // it. Do not trust a marker-shaped byte sequence alone: bind the first EndF to
 // the body by recomputing its truncated SHA-256 before any staged page is
@@ -1355,13 +1385,7 @@ bool ota_delta_live_app_fits_below(uint32_t limit) {
       body_len > limit - APP_BASE - ENDF_LEN) {
     return 0;
   }
-  uint8_t expected[8];
-  uint8_t actual[32];
-  fl_read(APP_BASE + body_len + 8u, expected, sizeof(expected));
-  sha256_region(APP_BASE, body_len, actual);
-  if (memcmp(actual, expected, sizeof(expected)) != 0) {
-    return 0;
-  }
+  if (!live_body_hash_valid(body_len)) return false;
 
   // A CRC-bound bank can cover bytes beyond the first EndF, including full
   // DFU padding. Keep those bytes until a verified permanent-image seal
@@ -1383,6 +1407,9 @@ bool ota_delta_live_app_fits_below(uint32_t limit) {
 #endif
 
 static int clear_approval(const struct mota_min *o) {
+#if defined(MOTA_TRACKER_SLOT)
+  if (tracker_slot_size) return 1; // read-only file, one-shot authorization already consumed
+#endif
 #if defined(MOTA_SD_CARD)
   // This backend has no raw-sector write primitive, so APRV remains on the
   // card. The retained authorization and GPREGRET were consumed before any
@@ -2074,6 +2101,10 @@ static bool finish_apply(bool result) {
 #endif
 #if defined(MOTA_TRACKER_SLOT)
   tracker_slot_close();
+  #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
+  g_hybrid.reserved = 0;
+  g_hybrid.container_total = 0;
+  #endif
 #endif
 #if defined(MOTA_SD_CARD)
   // A rejected handoff falls through to the application without a hardware
@@ -2228,6 +2259,9 @@ static bool ota_apply_requested(void) {
   // Format v3 is reserved for the distinct bootloader-update trigger. This is
   // the compatibility firewall that prevents a 40 KiB raw bootloader payload
   // from ever being installed at APP_BASE by the ordinary 0x6A path.
+#ifdef MOTA_TRACKER_SLOT
+  if (tracker_slot_size && !(m.flags & MFLAG_SIGNED)) return fail_apply(0xBD);
+#endif
   if (m.format_ver != 2 || (m.flags & ~(MFLAG_FULL | MFLAG_SIGNED)) != 0) {
     gpregret2_set(0xB3);
     goto reject;
@@ -2241,10 +2275,17 @@ static bool ota_apply_requested(void) {
   #else
   bool const restrict_app = true;
   #endif
+  #if defined(MOTA_STANDARD_PACK)
+  // MeshCore authenticates the manifest before arming the retained handoff.
+  // A compatible application may only advance to its own signed delta.
+  if (restrict_app && (m.flags != MFLAG_SIGNED || m.target_id != MOTA_PACK_TARGET ||
+                       m.image_size > RESIDENT_APP_LIMIT)) return fail_apply(0xBD);
+  #else
   if (restrict_app && !m.is_full &&
       (!(m.flags & MFLAG_SIGNED) || !resident_app_allowed(m.image_size, m.image_hash))) {
     return fail_apply(0xBD);
   }
+  #endif
 #endif
 #if defined(MOTA_SD_CARD)
   if (g_sd_source && !sd_authorized_container_valid()) {
@@ -2264,6 +2305,10 @@ static bool ota_apply_requested(void) {
   struct detools_validated_geometry geometry;
 #if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH)
   const bool full_external = external && m.is_full;
+#elif defined(MOTA_TRACKER_SLOT)
+  const bool full_external = tracker_slot_size && m.is_full;
+#endif
+#if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH) || defined(MOTA_TRACKER_SLOT)
   if (full_external) {
     if (m.codec_id != CODEC_FULL || m.image_size == 0 || m.payload_size != m.image_size ||
         m.image_size > APP_APPLY_END - APP_BASE) {
@@ -2313,7 +2358,7 @@ static bool ota_apply_requested(void) {
   inherited_watchdog_feed();
   if (!otah_settings_commit(BANK_INVALID_APP_V, 0, 0)) return fail_apply(0xBFu);
 
-#if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH)
+#if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH) || defined(MOTA_TRACKER_SLOT)
   if (full_external) {
     g_cache_page = 0;
     g_cache_dirty = 0;
@@ -2369,6 +2414,9 @@ static bool ota_apply_requested(void) {
     return fail_apply(0xB6);
   }
 
+#if defined(MOTA_STANDARD_PACK)
+  if (restrict_app && !resident_layout_valid(m.image_size)) return fail_apply(0xBD);
+#endif
   return finish_apply(finish_app_update(m.image_size, m.image_hash));
 
 reject:
@@ -2394,6 +2442,9 @@ __attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUA
 #endif
 #if defined(MOTA_TRACKER_SLOT)
     TRACKER_SLOT_CAPABILITY
+#if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
+    TRACKER_STAGE_CAPABILITY
+#endif
 #if defined(TRACKER_SLOT_DEFLATE)
     TRACKER_DEFLATE_CAPABILITY
 #endif

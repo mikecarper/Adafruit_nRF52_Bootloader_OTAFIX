@@ -586,7 +586,7 @@ tracker_t1000_slot_test tracker_x1_slot_test: ../lib/tinf/tinflate.c
 tracker_t1000_slot_test tracker_x1_slot_test: tracker_slot_test.c $(SRC)/ota_delta.c $(wildcard $(SRC)/ota*.h) \
     $(SRC)/detools/detools.c $(SRC)/sha256.c $(SRC)/usb/uf2/bootloader_image.c
 	$(CC) $(CFLAGS) -DMOTA_TRACKER_SLOT=$(TRACKER_MEDIA) -DOTA_DELTA_HOST_TEST -DMOTA_ROLLBACK_HOST_TEST \
-	  -DMOTA_NRF52_APP_BASE=0x27000 $(INC) tracker_slot_test.c $(SRC)/detools/detools.c $(SRC)/sha256.c \
+	  -DMOTA_NRF52_APP_BASE=0x27000 -DMOTA_RAM_ARENA_SIZE=65536 -DMOTA_INTERNAL_BOOTLOADER_UPDATE=1 $(INC) tracker_slot_test.c $(SRC)/detools/detools.c $(SRC)/sha256.c \
 	  $(SRC)/usb/uf2/bootloader_image.c $(TRACKER_CODEC) -o $@
 
 .PHONY: check-tracker-slots

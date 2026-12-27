@@ -902,6 +902,22 @@ ifeq ($(OTAFIX_PACKED_CODE),1)
 CFLAGS += -mslow-flash-data -fno-shrink-wrap -fno-reorder-blocks -fno-if-conversion2
 endif
 endif
+# The standard loader must retain dual DFU, the board identity and ordinary
+# artifact names. Lab pairs continue to use MOTA_RESIDENT_CONFIG above.
+ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(SD_NAME):$(SD_VERSION),1:1:s140:6.1.1)
+ifeq ($(strip $(MOTA_PREAPP_PAGES) $(DFU_VERIFY_SIGNATURES) $(filter 1,$(SECURE_DFU_TEST) $(DFU_COMPACT_UI))),)
+ifneq ($(filter 65536 0x10000 0X10000,$(MOTA_RAM_ARENA_SIZE)),)
+ifneq ($(filter heltec_t096 wiscore_rak3401_auto,$(BOARD)),)
+STANDARD_PACK := 1
+CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(GP37_ID_$(BOARD)) -includesrc/ota_standard_pack.h
+ifeq ($(BOARD),wiscore_rak3401_auto)
+CFLAGS += -flto-partition=1to1 -fno-tree-dse -fno-optimize-strlen -fno-caller-saves \
+          -fno-builtin-memcpy -DOTAFIX_SHARED_DELAY=1 -fno-tree-pre -fno-tree-switch-conversion
+endif
+endif
+endif
+endif
+endif
 LDFLAGS += \
 	-Wl,--sort-section=alignment \
 	$(CFLAGS) \
@@ -1025,12 +1041,18 @@ else ifeq ($(MOTA_GP37_FIELD),1)
 # Keep the original S140. A BL-only Nordic Legacy ZIP works over BLE and
 # serial. MeshCore signs the 40 KiB image separately as a v3 .mota.
 all: $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(OUT_NAME)-bl.zip
-$(BUILD)/$(OUT_NAME)-bl.zip: $(BUILD)/$(OUT_NAME).hex
-	@$(NRFUTIL) dfu genpkg --dev-type 0x0052 --dev-revision $(DFU_DEV_REV) --bootloader $< $@
 else ifneq ($(MOTA_PREAPP_PAGES),)
 all: $(BUILD)/$(OUT_NAME)_mbr.hex
 else
 all: $(BUILD)/$(OUT_NAME).out $(BUILD)/$(OUT_NAME)_mbr.hex $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(MERGED_FILE).hex $(DEFAULT_DFU_ZIP)
+endif
+
+ifneq ($(filter 1,$(MOTA_GP37_FIELD) $(STANDARD_PACK)),)
+# Standard combined files remain available for provisioning. In-place
+# Legacy updates preserve the verified S140 using the same 40 KiB image.
+all: $(BUILD)/$(OUT_NAME)-bl.zip
+$(BUILD)/$(OUT_NAME)-bl.zip: $(BUILD)/$(OUT_NAME).hex
+	@$(NRFUTIL) dfu genpkg --dev-type 0x0052 --dev-revision $(DFU_DEV_REV) --bootloader $< $@
 endif
 
 .PHONY: signed-package-skipped
@@ -1089,7 +1111,7 @@ $(OBJECT_BUILD)/lib/tinf/tinflate.o: private CFLAGS += -Wno-sign-compare -DNDEBU
 $(BUILD)/$(OUT_NAME).out: tools/pack_boot_code.py tools/requirements-packed.txt
 .DELETE_ON_ERROR:
 endif
-ifeq ($(MOTA_PREAPP_PAGES),37)
+ifneq ($(strip $(filter 37,$(MOTA_PREAPP_PAGES)) $(STANDARD_PACK)),)
 # TinyUSB otherwise probes SD via a raw magic word inside disposable pages.
 # GP37 never initializes USB while BLE owns the radio.
 $(OBJECT_BUILD)/$(TUSB_PATH)/portable/nordic/nrf5x/dcd_nrf5x.o: private CFLAGS += -USOFTDEVICE_PRESENT
@@ -1170,10 +1192,16 @@ endif
 $(BIN):
 	@$(MKDIR) "$@"
 
+ifeq ($(STANDARD_PACK),1)
+copy-artifact: $(BUILD)/$(OUT_NAME)-bl.zip
+endif
 copy-artifact: $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(MERGED_FILE).hex $(BUILD)/$(MERGED_FILE).zip | $(BIN)
 	@$(CP) $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BIN)
 	@$(CP) $(BUILD)/$(MERGED_FILE).hex $(BIN)
 	@$(PYTHON) tools/package_release_dfu.py "$(BUILD)/$(MERGED_FILE).zip" "$(BIN)/$(MERGED_FILE).zip"
+ifeq ($(STANDARD_PACK),1)
+	@$(PYTHON) tools/package_release_dfu.py "$(BUILD)/$(OUT_NAME)-bl.zip" "$(BIN)/$(OUT_NAME)-bl.zip"
+endif
 
 #--------------------------------------
 # Flash Target
@@ -1215,7 +1243,7 @@ flash-uf2: $(BUILD)/update-$(OUT_NAME)_mbr.uf2
 
 # dfu with adafruit-nrfutil using CDC interface
 dfu-flash: flash-dfu
-flash-dfu: $(BUILD)/$(MERGED_FILE).zip
+flash-dfu: $(if $(STANDARD_PACK),$(BUILD)/$(OUT_NAME)-bl.zip,$(BUILD)/$(MERGED_FILE).zip)
 	@:$(call check_defined, SERIAL, example: SERIAL=/dev/ttyACM0)
 	$(NRFUTIL) --verbose dfu serial --package $< -p $(SERIAL) -b 115200 --singlebank --touch 1200
 

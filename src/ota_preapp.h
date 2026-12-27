@@ -46,7 +46,9 @@
         #error "Local S140 compression requires its own RAK3401 or T096 field pair"
       #endif
       #define GP37_PACK_FREE_PAGES 12u
-      #if defined(MOTA_GP37_RETAIN_LOW_RAM)
+      #if defined(MOTA_STANDARD_PACK)
+        #define GP37_PACK_VERSION '6'
+      #elif defined(MOTA_GP37_RETAIN_LOW_RAM)
         #define GP37_PACK_VERSION '5'
       #else
         #define GP37_PACK_VERSION '4'
