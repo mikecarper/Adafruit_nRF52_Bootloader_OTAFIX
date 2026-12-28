@@ -73,8 +73,9 @@ void otah_gpregret2_set(uint32_t v) {
 #ifdef MOTA_STANDARD_PACK
 #define MOTA_RESIDENT_APP_SIZE RESIDENT_APP_LIMIT
 #endif
+static unsigned app_size = MOTA_RESIDENT_APP_SIZE;
 int otah_crc_bound_app_size(uint32_t *size) {
-  *size = MOTA_RESIDENT_APP_SIZE;
+  *size = app_size;
   return valid;
 }
 int otah_hybrid_ram_read(uint32_t offset, void *dst, uint32_t len) {
@@ -93,6 +94,7 @@ uint16_t otah_crc16(uint32_t addr, uint32_t n) {
 }
 bool otah_settings_commit(uint16_t bank, uint16_t crc, uint32_t n) {
   valid = bank == 1;
+  if (valid) app_size = n;
   return true;
 }
 int otah_installed_boot_info(bootloader_image_info_t *info) {
@@ -169,6 +171,15 @@ enum {
   base_size = 212 * 1024 + low
 };
 static unsigned stage(uint8_t *input, unsigned total) {
+  if (total <= PAGE) {
+    memcpy(flash, original, sizeof flash);
+    const unsigned start = MOTA_NRF52_APP_END - PAGE;
+    memcpy(flash + start, input, total);
+    memcpy(flash + start + offsetof(mota_fixed_header_t, approval), "APRV", 4);
+    result = GPREGRET2_OTA_STAGE_EXPANDED;
+    assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_READY && !writes);
+    return 0;
+  }
   memcpy(flash, loaned, sizeof flash);
   // Mirror the receiver's page-rounded flash prefix. The final frame can
   // cross any of the retained, workspace, low RAM, pre-app or FS boundaries.
@@ -230,10 +241,12 @@ static void apply(const char *delta, const char *next) {
   FILE          *f = fopen(delta, "rb");
   assert(f);
   unsigned total = fread(input, 1, sizeof input, f);
-  assert(fgetc(f) == EOF && total > PAGE && total <= sizeof input);
+  assert(fgetc(f) == EOF && total >= MOTA_MIN_LEN && total <= sizeof input);
   fclose(f);
   f = fopen(next, "rb");
-  assert(f && fread(expected, 1, sizeof expected, f) == sizeof expected && fgetc(f) == EOF);
+  assert(f);
+  unsigned new_size = fread(expected, 1, sizeof expected, f);
+  assert(new_size && fgetc(f) == EOF);
   fclose(f);
 #ifdef MOTA_STANDARD_PACK
   assert(g_mota_bl_info.codec_mask & (1u << CODEC_INPLACE_UPKR));
@@ -261,20 +274,24 @@ static void apply(const char *delta, const char *next) {
   unsigned fs = stage(input, total);
 #ifdef MOTA_GP37_RETAIN_LOW_RAM
   // Losing a retained byte must reject the staged file before app erase.
-  uint8_t *byte = total >= base_size ? sdpack_block + low - 1 : retained;
-  *byte ^= 1;
-  assert(!ota_delta_check_and_apply() && valid && !writes);
-  assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
-  stage(input, total);
+  if (total > PAGE) {
+    uint8_t *byte = total >= base_size ? sdpack_block + low - 1 : retained;
+    *byte ^= 1;
+    assert(!ota_delta_check_and_apply() && valid && !writes);
+    assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
+    stage(input, total);
+  }
 #endif
   patching = true;
   assert(ota_delta_check_and_apply() && valid);
   patching = false;
-  assert(boot(0) == OTA_RESIDENT_RESET);
+  if (total > PAGE) {
+    assert(boot(0) == OTA_RESIDENT_RESET);
+  }
   assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
-  assert(!memcmp(flash, original, APP_BASE) && !memcmp(flash + APP_BASE, expected, sizeof expected));
+  assert(!memcmp(flash, original, APP_BASE) && app_size == new_size && !memcmp(flash + APP_BASE, expected, new_size));
   assert(!memcmp(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs));
-  printf("Local restore after %u KiB hybrid delta passed\n", total / 1024);
+  printf("Applied %u bytes and verified S140\n", total);
 }
 
 int main(int argc, char **argv) {
