@@ -11,8 +11,9 @@ class SignedTemplatesWorkflowTest(unittest.TestCase):
     def test_exact_tag_build_stays_an_actions_artifact(self) -> None:
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("  workflow_dispatch:\n", workflow)
-        self.assertIn("OTAFIX_SOURCE_TAG: v0.11.0-OTAFIX2.4.18", workflow)
-        self.assertIn("OTAFIX_BOOT_VERSION: '0x020412FF'", workflow)
+        self.assertIn("OTAFIX_SOURCE_TAG: v0.11.0-OTAFIX2.4.23", workflow)
+        self.assertIn("OTAFIX_BOOT_VERSION: '0x020417FF'", workflow)
+        self.assertIn('tag = os.environ["OTAFIX_SOURCE_TAG"]', workflow)
         self.assertIn('test "$GITHUB_REF_TYPE" = tag', workflow)
         self.assertIn('test "$(git describe --dirty --always --tags)" = "$OTAFIX_SOURCE_TAG"', workflow)
         self.assertIn("if len(QUALIFIED_BOARDS) != 23:", workflow)

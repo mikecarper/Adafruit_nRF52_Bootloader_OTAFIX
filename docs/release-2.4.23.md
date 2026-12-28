@@ -3,7 +3,7 @@
 - **RAK3401 Auto and Heltec T096** can temporarily use 48 KiB more flash and 20 KiB more RAM for compatible MeshCore LoRa updates. Legacy and Secure Bluetooth DFU remain available.
 - **MeshTracker X1 and T1000-E** can receive full applications and deltas over LoRa using external flash. Both need matching MeshCore firmware.
 
-**Upgrading a RAK3401 Auto or T096 by Nordic DFU?** Use your board’s **`-bl.zip`** and keep S140 6.1.1 installed. Back up settings and keep the matching application ready.
+**Upgrading a RAK3401 Auto or T096 by Nordic DFU?** Use the board-specific **`-bl.zip`** and keep S140 6.1.1 installed. Back up settings and keep the matching application ready.
 
 <details>
 <summary>Storage, compatibility and recovery</summary>

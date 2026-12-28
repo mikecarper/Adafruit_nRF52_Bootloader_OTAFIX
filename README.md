@@ -6,7 +6,7 @@ The [2.4.23 changes](docs/release-2.4.23.md) add temporary update space on
 RAK3401 Auto and Heltec T096. MeshTracker X1 and T1000-E can stage full
 and delta LoRa application updates on external flash with matching firmware.
 
-**RAK3401 Auto and Heltec T096** use the exact board’s **`-bl.zip`** for
+**RAK3401 Auto and Heltec T096** use the board-specific **`-bl.zip`** for
 Nordic bootloader updates starting with 2.4.23. Keep S140 6.1.1 installed.
 
 [Experimental GP37 installation](docs/gp37-field.md) covers the RAK3401 and T096 test builds.

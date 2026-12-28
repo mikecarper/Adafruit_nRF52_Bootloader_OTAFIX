@@ -380,7 +380,7 @@ jobs:
             _release/*.sha256
             _release/*.py
 
-      - name: Label RAK4631 release profiles
+      - name: Label storage profiles and bootloader-only ZIPs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

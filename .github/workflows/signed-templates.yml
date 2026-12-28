@@ -7,8 +7,8 @@ permissions:
   contents: read
 
 env:
-  OTAFIX_SOURCE_TAG: v0.11.0-OTAFIX2.4.18
-  OTAFIX_BOOT_VERSION: '0x020412FF'
+  OTAFIX_SOURCE_TAG: v0.11.0-OTAFIX2.4.23
+  OTAFIX_BOOT_VERSION: '0x020417FF'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -24,7 +24,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Require the exact clean 2.4.18 source tag
+      - name: Require the exact clean source tag
         run: |
           test "$GITHUB_REF_TYPE" = tag
           test "$GITHUB_REF_NAME" = "$OTAFIX_SOURCE_TAG"
@@ -142,6 +142,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import hashlib
+          import os
           from pathlib import Path
           import shutil
           import sys
@@ -149,7 +150,7 @@ jobs:
           sys.path.insert(0, "tools")
           from build_bootloader_mota_release import QUALIFIED_BOARDS
 
-          tag = "v0.11.0-OTAFIX2.4.18"
+          tag = os.environ["OTAFIX_SOURCE_TAG"]
           output = Path("_signed-release")
           expected = {f"{board}_bootloader-{tag}-secure-template.bin" for board in QUALIFIED_BOARDS}
           actual = {path.name for path in output.iterdir() if path.is_file()}

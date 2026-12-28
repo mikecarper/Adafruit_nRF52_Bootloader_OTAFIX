@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Label RAK4631 release assets by application and storage profile."""
+"""Label RAK4631 storage profiles and distinguish the two resident-S140 ZIPs."""
 
 import argparse
 import itertools
@@ -47,6 +47,13 @@ def asset_labels(assets, tag):
             labels[name] = f"RAK4631 {description} - {kind} ({identity})"
     if len(labels) != 3 * len(profiles):
         raise ValueError("expected three RAK4631 release assets per profile")
+    for board, model in (("wiscore_rak3401_auto", "RAK3401 Auto"), ("heltec_t096", "Heltec T096")):
+        prefix = f"{board}_bootloader-{tag}"
+        upgrade = prefix + "-bl.zip"
+        combined = prefix + "_s140_6.1.1.zip"
+        if upgrade in available and combined in available:
+            labels[upgrade] = f"{model} - DFU upgrade, keeps S140 6.1.1"
+            labels[combined] = f"{model} - S140 archive, use -bl.zip for DFU"
     return labels
 
 
