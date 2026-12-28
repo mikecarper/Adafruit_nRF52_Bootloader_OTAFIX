@@ -1,9 +1,10 @@
 # Signing OTAFIX bootloader mOTA packages
 
-Use the signed `OTAFIX-2.4.21-bootloader-mota.zip` bundle from the
-[current 2.4.21 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.21).
-The [release notes](release-2.4.21.md) record the supported profiles and
-unperformed physical RAK15002/NOR interruption checks.
+Use the signed `OTAFIX-<version>-bootloader-mota.zip` bundle from the
+[latest stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
+Replace the example version in the commands below with your downloaded
+version. The [2.4.21 notes](release-2.4.21.md) record the supported profiles
+and outstanding RAK15002/NOR interruption checks for that release.
 
 Bootloader `.mota` files are privileged format-3 packages. They must contain a
 full, exact-board 40 KiB bootloader image and a valid Ed25519 signature from a
@@ -43,7 +44,7 @@ Existing standard board devices can install them as ordinary signed bootloader
 updates, without a migration bridge. There is one normal `*_auto` image per
 physical RAK model. Updated unified applications detect optional external NOR
 through a separate capability record; bootloader packages always stage
-internally. See the [current release notes](release-2.4.21.md) and
+internally. See the [2.4.21 release notes](release-2.4.21.md) and
 [hardware qualification](hardware-qualification-2.4.10-rak-auto.md).
 The repaired adaptive `R_` recovery builds accept signed bootloader `.mota`
 packages for their exact historical `*_AUTO_DFU` identities after they have

@@ -19,8 +19,11 @@ a full image or an exact-base delta. Older loaders keep internal staging.
 Bootloader updates retain the original internal identity on both boards.
 
 Host tests cover fragmented files, bad metadata and invalid reset reasons.
-Physical qualification needs both trackers with existing Reader data
-and saved firmware, plus a full and a delta LoRa install on each.
+Both trackers passed [full and delta LoRa installs](qualification-2.4.23.md#signed-lora-updates-on-the-trackers)
+on the Mercerwood bench. The X1 retained both saved firmware files.
+The T1000-E retained a Reader file and a saved image in raw storage.
+Use a matching MeshCore build that rechecks full-image support after
+`ota cancel` when retrying a transfer.
 
 ## Original X1 profile
 

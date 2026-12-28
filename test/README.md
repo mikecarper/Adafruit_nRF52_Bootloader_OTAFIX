@@ -1,6 +1,6 @@
 # Bootloader `.mota` apply - host simulation test
 
-See the [2.4.23 candidate checks](../docs/release-2.4.23.md) and the
+See the [2.4.23 qualification results](../docs/qualification-2.4.23.md) and the
 [latest published release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
 Validates the nRF52 in-place delta apply (`src/ota_delta.c` + the vendored `detools` decoder + `sha256`)

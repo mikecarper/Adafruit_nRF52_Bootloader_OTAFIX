@@ -18,6 +18,9 @@ against its trusted signers before handing it off. The loader checks the
 handoff digest and verifies both the packed and restored stack. Firmware
 revisions can share a board loader. No external A/B slot is required.
 
+See the [2.4.23 qualification results](qualification-2.4.23.md) for
+bench coverage of packed updates, USB and Bluetooth.
+
 ## Experimental GP37 field installation
 
 Start with standard OTAFIX 2.4.22 and intact Nordic S140 6.1.1. The

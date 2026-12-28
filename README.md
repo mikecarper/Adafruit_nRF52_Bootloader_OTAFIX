@@ -1100,7 +1100,7 @@ make BOARD=heltec_t096 SIGNED_FW=1 \
 The resulting DFU 0.8 ZIP is signed in the standard Nordic Legacy format. The
 private key is used only for package generation and must not be committed.
 
-Use the [OTAFIX 2.4.21 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.21)
+Use the [latest stable OTAFIX release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest)
 and its exact-board download manifest. Check the required internal, SD, or QSPI
 apply mode before installing.
 
@@ -1114,9 +1114,8 @@ instructions for signing a custom OTAFIX variant.
 
 ### Historical 2.4.6 field recipe: update a GAT562 bootloader over LoRa
 
-For current bootloader packages, use the 2.4.21 signed bundle and the updater
-above. The following archived recipe describes the separate 2.4.6 field kit;
-2.4.21 does not bundle that kit.
+For current bootloader packages, use the latest stable signed bundle and the
+updater above. This archived recipe requires the separate 2.4.6 field kit.
 
 Download `GAT562-OTAFIX-2.4.6-LoRa-field-kit.zip` and its `.sha256` sidecar from
 the OTAFIX 2.4.6 release. This is a phone-driven update:
@@ -1353,7 +1352,9 @@ identities remain represented by matching local recovery bridges in
 transition, then install the normal image for the physical board. Do not
 cross-flash a signed `.mota` package to change identity.
 
-Current exact-board bootloader UF2 downloads:
+These legacy UF2 links match the 2.4.21 example above. For current files, use
+the [web flasher](https://mikecarper.github.io/meshfirmware/) or the
+[latest stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
 - [Heltec T1 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.21/update-heltec_t1_bootloader-v0.11.0-OTAFIX2.4.21_mbr.uf2)
 - [Heltec T096 UF2](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/download/v0.11.0-OTAFIX2.4.21/update-heltec_t096_bootloader-v0.11.0-OTAFIX2.4.21_mbr.uf2)
@@ -1366,7 +1367,9 @@ in [combined MeshTower migration](docs/meshtower-dual-storage.md), even though
 its target ID matches the current combined profile. Use the manifest for
 all other boards and verify file checksums before installation.
 
-If you have somehow managed to accidentally flash an incorrect bootloader to your device you will likely require flashing a full bootloader and SoftDevice zip package using ``adafruit-nrfutil``
+If you installed the wrong bootloader, follow the
+[board recovery instructions](docs/recovery-allow-all.md). The 2.4.23
+RAK3401 Auto and T096 loaders reject DFU packages containing a SoftDevice.
 
 ---
 

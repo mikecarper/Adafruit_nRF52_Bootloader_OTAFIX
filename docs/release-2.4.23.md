@@ -20,9 +20,13 @@ application package. X1 shares its existing filesystem. T1000-E shares
 the Reader volume and keeps saved builds in their existing raw storage.
 Bootloader self-updates still use internal staging. See the
 [tracker storage guide](meshtracker-x1-qualification.md).
+Use a MeshCore build with the `ota cancel` fix when retrying a full
+image after a timeout.
 
 If the device stays in DFU after a bootloader update, install its matching
 application. See [USB update behavior](release-2.4.22.md) and
 [Bluetooth mode selection](release-2.4.21.md).
+
+See the [build and physical radio results](qualification-2.4.23.md).
 
 </details>
