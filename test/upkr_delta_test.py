@@ -1,12 +1,13 @@
-"""Apply signed and unsigned codec 3 deltas with S140 intact and packed.
+"""Exercise signed and unsigned codec 3 deltas with S140 intact and packed.
 
-Use literal detools segments so no external diff tool or firmware is
-needed. Include raw and compressed frames, and a short final frame.
+Use literal detools segments so no external diff tool or firmware is needed.
 """
 
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -17,6 +18,36 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from gp37_boards import BOARDS
 from rak_sd_store_test import BASE as RAK_BASE, SD as RAK_SD
+
+
+ROOT = Path(__file__).resolve().parents[1]
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+SIGNING_CASES = (False, True)
+# WinLibs MinGW does not ship the ASan and UBSan runtimes.
+SANITIZERS = [] if WINDOWS else ["-fsanitize=address,undefined", "-fno-omit-frame-pointer"]
+
+
+def host_compiler():
+    override = os.environ.get("CC")
+    compiler = shutil.which(override or "cc")
+    if not compiler and WINDOWS and not override:
+        compiler = shutil.which("gcc") or shutil.which("clang")
+    if not compiler:
+        raise SystemExit(f"Host C compiler {override or 'cc'!r} unavailable. "
+                         "Set CC to the path of a native GCC or Clang executable.")
+    return compiler
+
+
+@lru_cache(maxsize=1)
+def encoder():
+    local = ROOT / "_build" / "host-tools" / "bin" / "upkr.exe"
+    if WINDOWS and local.is_file():
+        return str(local)
+    path = shutil.which("upkr")
+    if not path:
+        raise SystemExit("Missing Upkr host encoder. See tools/requirements-packed.txt for the pinned revision.")
+    return path
 
 
 def number(value, first=6):
@@ -48,7 +79,7 @@ def package(base, image, *, signed=True, compact=False, bad_last=False):
         chunk = body[i:i+4096]
         if compact or i >= 56 * 4096:
             if chunk not in cache:
-                cache[chunk] = subprocess.check_output(["upkr", "--nrf52", "-4"], input=chunk,
+                cache[chunk] = subprocess.check_output([encoder(), "--nrf52", "-4"], input=chunk,
                                                        stderr=subprocess.DEVNULL)
             if len(cache[chunk]) < len(chunk):
                 chunk = cache[chunk]
@@ -72,15 +103,19 @@ def package(base, image, *, signed=True, compact=False, bad_last=False):
         assert len(rest) + 8 <= 4096
     else:
         assert 224 * 1024 < len(rest) + 8 < 244 * 1024
-    return b"mOTA" + struct.pack("<I", len(rest) + 8) + rest
+    container = b"mOTA" + struct.pack("<I", len(rest) + 8) + rest
+    if key:
+        # Check the serialized manifest against the test key before simulating approval.
+        key.public_key().verify(container[137:201], container[8:137])
+    return container
 
 
-def external(path, base, image):
+def external(path, base, image, compiler):
     # Model the receiver approval with the SD and QSPI harnesses. Even a
     # correctly signed, authenticated container can have an invalid frame.
     root = Path(__file__).resolve().parent
     cases = []
-    for signed in (False, True):
+    for signed in SIGNING_CASES:
         for malformed in (False, True):
             name = path / f"external-{signed}-{malformed}.mota"
             name.write_bytes(package(base, image, signed=signed, bad_last=malformed))
@@ -91,21 +126,21 @@ def external(path, base, image):
                 "-DUSB_DESC_VID=0x239A", "-DUSB_DESC_UF2_PID=0x0029", '-DDEVICE_NAME="3401_DFU"',
                 "-include", "../src/ota_standard_pack.h", "../src/usb/uf2/bootloader_image.c"]
     for flag, extra in (("MOTA_SD_CARD", []), ("MOTA_QSPI_FLASH", []), ("MOTA_QSPI_FLASH", standard)):
-        binary = path / flag
+        binary = path / (flag + EXE)
         subprocess.run([
-            os.getenv("CC", "cc"), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined",
-            "-fno-omit-frame-pointer", "-DDETOOLS_CONFIG_IN_PLACE_RESUME=0", "-DOTA_DELTA_HOST_TEST",
+            compiler, "-std=c11", "-O1", "-g", *SANITIZERS,
+            "-DDETOOLS_CONFIG_IN_PLACE_RESUME=0", "-DOTA_DELTA_HOST_TEST",
             "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", *extra,
             "-DMOTA_UPKR_DELTA", "-D" + flag, "-I../src", "-I../src/detools", "sd_apply_test.c",
             "../src/detools/detools.c", "../src/sha256.c", "../src/packed_upkr.c", "-o", binary,
         ], cwd=root, check=True)
-        if not extra:
+        if not extra and not WINDOWS:
             subprocess.run([binary], cwd=root, check=True)  # ordinary full and codec 2
         for name, args in cases:
             subprocess.run([binary, path / "app1.bin", name, path / "app2.bin", *args], check=True)
 
 
-def adaptive(path):
+def adaptive(path, compiler):
     # A smaller app leaves enough room for the same package to be tested
     # on internal flash as well as SD, RAK15001, QSPI and header W25.
     root = Path(__file__).resolve().parent
@@ -114,39 +149,45 @@ def adaptive(path):
     vectors.mkdir()
     (vectors / "base.img").write_bytes(base)
     (vectors / "new.img").write_bytes(image)
-    binary = path / "adaptive"
+    binary = path / ("adaptive" + EXE)
     subprocess.run([
-        os.getenv("CC", "cc"), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined",
-        "-fno-omit-frame-pointer", *RAK_BASE, *RAK_SD, "-DMOTA_UPKR_DELTA", "-DMOTA_ROLLBACK_HOST_TEST",
+        compiler, "-std=c11", "-O1", "-g", *SANITIZERS,
+        *RAK_BASE, *RAK_SD, "-DMOTA_UPKR_DELTA", "-DMOTA_ROLLBACK_HOST_TEST",
         "-I../src", "-I../src/detools", "rak_sd_apply_test.c", "../src/detools/detools.c",
         "../src/sha256.c", "../src/packed_upkr.c", "../src/usb/uf2/bootloader_image.c", "-o", binary,
     ], cwd=root, check=True)
-    for signed in (False, True):
+    for signed in SIGNING_CASES:
         (vectors / "delta.mota").write_bytes(package(base, image, signed=signed))
         for scenario in (0, 2, 3, 4, 5, 10):
             subprocess.run([binary, str(scenario)], cwd=path, check=True)
 
 
 def main():
+    compiler = host_compiler()
+    packer = encoder()
+    if WINDOWS:
+        print(f"Native Windows Upkr tests\nCompiler: {compiler}\nEncoder: {packer}", flush=True)
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
-        adaptive(path)
+        adaptive(path, compiler)
         base, image = (application(0x10420123, b"RAK_3401", v) for v in (1, 2))
         (path / "app1.bin").write_bytes(base)
         (path / "app2.bin").write_bytes(image)
-        external(path, base, image)
+        external(path, base, image, compiler)
         for board, hw in (("rak3401", b"RAK_3401"), ("t096", b"Heltec_t096")):
             base, image = (application(BOARDS[board].target + 16, hw, v) for v in (1, 2))
             (path / "app1.bin").write_bytes(base)
             (path / "app2.bin").write_bytes(image)
             deltas = []
-            for signed in (False, True):
+            for signed in SIGNING_CASES:
                 for compact in (True, False):
                     delta = path / f"sd06-{signed}-{compact}.mota"
                     delta.write_bytes(package(base, image, signed=signed, compact=compact))
                     deltas.extend(["--delta", delta])
+            print(f"Checking S140 on {board}", flush=True)
             subprocess.run([sys.executable, str(Path(__file__).with_name("s140_pack_test.py")),
-                            "--standard", "--board", board, "--pack", path, *deltas], check=True)
+                            "--standard", "--board", board, "--pack", path, *deltas],
+                           env={**os.environ, "CC": compiler}, check=True)
 
 
 if __name__ == "__main__":

@@ -129,6 +129,19 @@ experiment also used ID 3. Its packages are incompatible with Upkr.
 The regression suite keeps ordinary codec 2, full-image, geometry and
 bootloader-update checks.
 
+**Windows Upkr tests**
+
+From the repository root, run `python test/upkr_delta_test.py` in PowerShell.
+Use Python with `cryptography` and `intelhex`, a native MinGW GCC or compatible
+Clang, and the [pinned Upkr encoder](../tools/requirements-packed.txt).
+The runner honors `CC`, otherwise it looks for `cc`, `gcc`, then `clang`.
+It checks `_build/host-tools/bin/upkr.exe` before searching `PATH`.
+
+The Windows run exercises both signed and unsigned codec 3 fixtures and
+verifies signed manifests with the test Ed25519 key. It skips the separate
+codec 2 and full-image baseline runs and the Linux sanitizer flags. No WSL or
+radio is needed for this test.
+
 Debug an arbitrary scenario (e.g. the real firmware that misbehaved on a device):
 
 ```bash
