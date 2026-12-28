@@ -1,4 +1,4 @@
-"""Apply a signed codec 3 delta larger than twice the SD06 staging budget.
+"""Apply signed and unsigned codec 3 deltas with S140 intact and packed.
 
 Use literal detools segments so no external diff tool or firmware is
 needed. Include raw and compressed frames, and a short final frame.
@@ -35,7 +35,7 @@ def application(target, hw, version, size=712704):
     return body + struct.pack("<4sI8sII32s", b"EndF", len(body), sha256(body).digest()[:8], version, target, hw)
 
 
-def package(base, image, *, bad_last=False):
+def package(base, image, *, signed=True, compact=False, bad_last=False):
     assert len(image) % 4096 == 0 and len(base) == len(image)
     geometry = b"\x12" + b"".join(map(number, (len(base) + 8192, 4096, 8192, len(base), len(image))))
     segments = b"".join(b"\0\0" + number(4096) + image[i:i+4096] + b"\0" for i in range(0, len(image), 4096))
@@ -46,7 +46,7 @@ def package(base, image, *, bad_last=False):
     cache = {}
     for i in range(0, len(body), 4096):
         chunk = body[i:i+4096]
-        if i >= 56 * 4096:
+        if compact or i >= 56 * 4096:
             if chunk not in cache:
                 cache[chunk] = subprocess.check_output(["upkr", "--nrf52", "-4"], input=chunk,
                                                        stderr=subprocess.DEVNULL)
@@ -59,13 +59,19 @@ def package(base, image, *, bad_last=False):
     while len(level) > 1:
         level = [sha256(level[i] + level[i+1]).digest()[:4] if i+1 < len(level) else level[i]
                  for i in range(0, len(level), 2)]
-    key = Ed25519PrivateKey.generate()
+    key = Ed25519PrivateKey.generate() if signed else None
+    signer = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw) if key else bytes(32)
     version, target = struct.unpack("<II", image[-40:-32])
-    manifest = (struct.pack("<BBBIIIIB", 2, 2, 0x12, target, version,
+    manifest = (struct.pack("<BBBIIIIB", 2, 2 if signed else 0, 0x12, target, version,
                             len(image), len(payload), 11) + level[0] + sha256(image).digest() + b"\x03" +
-                image[-32:] + base[-48:-40] + key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
-    rest = manifest + key.sign(manifest) + b"\xff" * 4 + b"".join(leaves) + payload + b"vk496"
-    assert len(body) > len(image) and 224 * 1024 < len(rest) < 244 * 1024
+                image[-32:] + base[-48:-40] + signer)
+    signature = key.sign(manifest) if key else bytes(64)
+    rest = manifest + signature + b"\xff" * 4 + b"".join(leaves) + payload + b"vk496"
+    assert len(body) > len(image)
+    if compact:
+        assert len(rest) + 8 <= 4096
+    else:
+        assert 224 * 1024 < len(rest) + 8 < 244 * 1024
     return b"mOTA" + struct.pack("<I", len(rest) + 8) + rest
 
 
@@ -73,8 +79,12 @@ def external(path, base, image):
     # Model the receiver approval with the SD and QSPI harnesses. Even a
     # correctly signed, authenticated container can have an invalid frame.
     root = Path(__file__).resolve().parent
-    bad = path / "bad.mota"
-    bad.write_bytes(package(base, image, bad_last=True))
+    cases = []
+    for signed in (False, True):
+        for malformed in (False, True):
+            name = path / f"external-{signed}-{malformed}.mota"
+            name.write_bytes(package(base, image, signed=signed, bad_last=malformed))
+            cases.append((name, ["--reject"] if malformed else []))
     # RAK3401 Auto also accepts ordinary receivers without an S140 loan.
     standard = ["-DMOTA_RAK_AUTO_STORE", "-DMOTA_INTERNAL_BOOTLOADER_UPDATE",
                 "-DMOTA_RAM_ARENA_SIZE=65536", "-DMOTA_RESIDENT_BUILD_BOARD=0x5A340110",
@@ -91,8 +101,8 @@ def external(path, base, image):
         ], cwd=root, check=True)
         if not extra:
             subprocess.run([binary], cwd=root, check=True)  # ordinary full and codec 2
-        for name, args in (("update.mota", []), ("bad.mota", ["--reject"])):
-            subprocess.run([binary, path / "app1.bin", path / name, path / "app2.bin", *args], check=True)
+        for name, args in cases:
+            subprocess.run([binary, path / "app1.bin", name, path / "app2.bin", *args], check=True)
 
 
 def adaptive(path):
@@ -104,7 +114,6 @@ def adaptive(path):
     vectors.mkdir()
     (vectors / "base.img").write_bytes(base)
     (vectors / "new.img").write_bytes(image)
-    (vectors / "delta.mota").write_bytes(package(base, image))
     binary = path / "adaptive"
     subprocess.run([
         os.getenv("CC", "cc"), "-std=c11", "-O1", "-g", "-fsanitize=address,undefined",
@@ -112,8 +121,10 @@ def adaptive(path):
         "-I../src", "-I../src/detools", "rak_sd_apply_test.c", "../src/detools/detools.c",
         "../src/sha256.c", "../src/packed_upkr.c", "../src/usb/uf2/bootloader_image.c", "-o", binary,
     ], cwd=root, check=True)
-    for scenario in (0, 2, 3, 4, 5, 10):
-        subprocess.run([binary, str(scenario)], cwd=path, check=True)
+    for signed in (False, True):
+        (vectors / "delta.mota").write_bytes(package(base, image, signed=signed))
+        for scenario in (0, 2, 3, 4, 5, 10):
+            subprocess.run([binary, str(scenario)], cwd=path, check=True)
 
 
 def main():
@@ -123,16 +134,19 @@ def main():
         base, image = (application(0x10420123, b"RAK_3401", v) for v in (1, 2))
         (path / "app1.bin").write_bytes(base)
         (path / "app2.bin").write_bytes(image)
-        (path / "update.mota").write_bytes(package(base, image))
         external(path, base, image)
         for board, hw in (("rak3401", b"RAK_3401"), ("t096", b"Heltec_t096")):
             base, image = (application(BOARDS[board].target + 16, hw, v) for v in (1, 2))
             (path / "app1.bin").write_bytes(base)
             (path / "app2.bin").write_bytes(image)
-            delta = path / "update.mota"
-            delta.write_bytes(package(base, image))
+            deltas = []
+            for signed in (False, True):
+                for compact in (True, False):
+                    delta = path / f"sd06-{signed}-{compact}.mota"
+                    delta.write_bytes(package(base, image, signed=signed, compact=compact))
+                    deltas.extend(["--delta", delta])
             subprocess.run([sys.executable, str(Path(__file__).with_name("s140_pack_test.py")),
-                            "--standard", "--board", board, "--pack", path, "--delta", delta], check=True)
+                            "--standard", "--board", board, "--pack", path, *deltas], check=True)
 
 
 if __name__ == "__main__":

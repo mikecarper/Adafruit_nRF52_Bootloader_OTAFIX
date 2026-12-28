@@ -357,6 +357,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	python3 resident_bridge_test.py --pages 37
 	python3 resident_bridge_test.py --pages 37 --zephyr
 	python3 resident_bridge_test.py --pages 37 --zephyr --field --board rak3401
+	python3 resident_bridge_test.py --pages 37 --zephyr --field --board rak3401 --unsigned-s140-fixture
 	python3 resident_bridge_test.py --pages 37 --zephyr --field --board t096
 	python3 resident_bridge_test.py --pages 37 --zephyr --field --board gat562_30s
 	python3 resident_bridge_test.py --pages 37 --zephyr --field --board tower_v2

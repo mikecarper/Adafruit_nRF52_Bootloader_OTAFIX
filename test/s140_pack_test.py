@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise an SD04, SD05 or standard SD06 loader with a local S140 image and signed lab delta."""
+"""Exercise an SD04, SD05 or standard SD06 loader with local S140 and lab deltas."""
 
 import argparse
 import hashlib
@@ -20,7 +20,8 @@ def main():
     parser.add_argument("--board", choices=("rak3401", "t096"), required=True)
     parser.add_argument("--pack", type=Path, required=True, help="package_resident.py --gp37 --local-pack output")
     parser.add_argument("--standard", action="store_true", help="use SD06 with --pack pointing at capacity_fixture output")
-    parser.add_argument("--delta", type=Path, required=True, help="capacity_fixture.py packed or packed-ram forward.mota")
+    parser.add_argument("--delta", type=Path, required=True, action="append",
+                        help="Delta for the same two apps. Repeat for additional cases.")
     args = parser.parse_args()
     profile = BOARDS[args.board]
     pack = args.pack.resolve()
@@ -42,7 +43,10 @@ def main():
             "-include", "src/ota_standard_pack.h" if args.standard else pack / "resident.h", "src/usb/uf2/bootloader_image.c", "src/sha256.c",
             "src/packed_upkr.c", "src/detools/detools.c", "test/s140_pack_test.c", "-o", output,
         ], cwd=ROOT, check=True)
-        subprocess.run([output, raw, pack / ("app1.bin" if args.standard else "app.bin"), args.delta.resolve(), pack / "app2.bin"], check=True)
+        # Each simulated boot needs fresh loader globals, including the retained handoff state.
+        for delta in args.delta:
+            subprocess.run([output, raw, pack / ("app1.bin" if args.standard else "app.bin"),
+                            delta.resolve(), pack / "app2.bin"], check=True)
 
 
 if __name__ == "__main__":

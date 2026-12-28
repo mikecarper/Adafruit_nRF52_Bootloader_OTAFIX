@@ -650,8 +650,8 @@ int main(int argc, char** argv) {
 #if defined(MOTA_RESIDENT_BRIDGE)
     bool pair_only = argc == 7 && !strcmp(argv[6], "--pair-only");
     bool pair_ok = (argc == 6 || pair_only) && resident_after_delta(argv[4], argv[5]);
-    printf("[%s] reject unsigned/third app, apply delta, restore S140: %s\n",
-           TEST_PREAPP_MARKER, pair_ok ? "PASS" : "FAIL");
+    printf("[%s] reject unpaired app, apply %s delta, restore S140: %s\n", TEST_PREAPP_MARKER,
+           g_mota_n > 9 && (g_mota[9] & MFLAG_SIGNED) ? "signed" : "unsigned", pair_ok ? "PASS" : "FAIL");
     if (pair_only) return pair_ok ? 0 : 1;
     if (!pair_ok) fails++;
 #endif

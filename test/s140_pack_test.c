@@ -248,9 +248,9 @@ static void apply(const char *delta, const char *next) {
   unsigned new_size = fread(expected, 1, sizeof expected, f);
   assert(new_size && fgetc(f) == EOF);
   fclose(f);
+  const mota_fixed_header_t *header = (const mota_fixed_header_t *)input;
 #ifdef MOTA_STANDARD_PACK
   assert(g_mota_bl_info.codec_mask & (1u << CODEC_INPLACE_UPKR));
-  const mota_fixed_header_t *header = (const mota_fixed_header_t *)input;
   if (header->codec_id == CODEC_INPLACE_UPKR) {
     unsigned end = total - sizeof(TRAILER);
     unsigned pos = end - rd_u32(header->payload_size) + 1;
@@ -291,7 +291,9 @@ static void apply(const char *delta, const char *next) {
   assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
   assert(!memcmp(flash, original, APP_BASE) && app_size == new_size && !memcmp(flash + APP_BASE, expected, new_size));
   assert(!memcmp(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs));
-  printf("Applied %u bytes and verified S140\n", total);
+  printf("Applied %s codec %u delta (%u bytes, S140 %s), verified app and S140\n",
+         header->flags & MFLAG_SIGNED ? "signed" : "unsigned", header->codec_id, total,
+         total <= PAGE ? "intact" : "packed");
 }
 
 int main(int argc, char **argv) {

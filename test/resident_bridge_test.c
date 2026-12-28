@@ -278,7 +278,9 @@ static void run(const char *file, const resident_pin_t *pin) {
       case 0: reason = 0; break;
       case 1: reason |= 1; break;
       case 2: flash[approval] = 0; break;
-      case 3: flash[addr + 9] &= ~MFLAG_SIGNED; break;
+      case 3:
+        flash[addr + 9] ^= MFLAG_SIGNED; // File pin includes the signed flag.
+        break;
       case 4: flash[addr + 11] ^= 1; break;
       case 5: flash[addr + 137] ^= 1; break;
       case 6: flash[APP_BASE + 9] ^= 1; break;

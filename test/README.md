@@ -117,10 +117,14 @@ the runner then uses the same state-independent STOP/START terminal entry that
 is covered by the cross-role `uf2reset` tests.
 
 The internal, SD and QSPI application tests check the advertised codec mask
-and reject unsupported or unsigned Upkr deltas before changing the application.
-Run `python3 upkr_delta_test.py` for signed codec 3 coverage on packed loaders,
-including the combined RAK4631 storage selectors, ordinary RAK3401 NOR,
-malformed final frames and the SD06 S140 loan. The historical DEFLATE
+and reject unsupported codecs and malformed frames before changing the application.
+Run `python3 upkr_delta_test.py` for signed and unsigned codec 3 coverage,
+including the RAK4631 storage selectors and ordinary RAK3401 NOR. On
+RAK3401 Auto and Heltec T096, the SD06 tests apply a one-page delta with
+S140 intact and a larger delta with S140 temporarily compressed. They compare
+the installed app and restored S140 with the original input files. The host
+simulates receiver approval. A passing test does not establish that a particular
+MeshCore receiver will approve an unsigned package over LoRa. The historical DEFLATE
 experiment also used ID 3. Its packages are incompatible with Upkr.
 The regression suite keeps ordinary codec 2, full-image, geometry and
 bootloader-update checks.
@@ -335,9 +339,9 @@ and `MOTA_RESIDENT_APP2_SHA` are optional as a pair. As with
 through EndF and use the full 32-byte SHA-256 initializer. Two builds can
 have equal sizes. Both must target this board and support GP24 migration.
 
-The app verifies the Ed25519 signature before approving an app delta. The
-GP24 loader requires the signed flag and an exact match for a pinned output
-size and SHA-256. A mismatch returns `0xBD` before any flash write. The
+The app controls approval of an app delta. The GP24 loader requires an
+exact match for a pinned output size and SHA-256 with either value of the
+signed flag. A mismatch returns `0xBD` before any flash write. The
 loader verifies the reconstructed bytes before activation. A single-pin
 loader therefore cannot accept a different app over LoRa. To authorize
 a third app, provision a loader with the new pair by SWD. The gate covers
@@ -395,9 +399,9 @@ occupy settings pages 2, 4 and 6 on S140 or three GP24 pages on Zephyr.
 The simulator exercises
 both directions on each app and reactivates the first app. A separate
 detools test uses the repository's two fixture apps, verifies rejection
-of unsigned and unpinned outputs without flash changes, then updates the
-app and switches the resident twice. The host models approval after
-signature verification and tests the loader's checks only.
+of unpinned outputs without flash changes, then updates the app and switches
+the resident twice. The host models approval for signed and unsigned deltas
+and tests the loader's checks only.
 
 ### GP37 app staging in the entire S140 region
 
@@ -407,7 +411,7 @@ Use this separate SWD-only profile for a standalone app that runs at
 `MOTAFS01MOTAGP37MOTASD02`. To enable an intermediate level, supply both
 `MOTA_RESIDENT_ZEPHYR_SHA` and `MOTA_RESIDENT_ZEPHYR_FILE_SHA`. This announces
 `MOTAFS01MOTAGP37MOTASD03` followed by four consecutive 32-byte SHA-256
-digests. In order, they identify the exact signed S140 and Zephyr files
+digests. In order, they identify the exact S140 and Zephyr files
 (APRV normalized to zero), then the first and second apps through EndF.
 Only the second app slot may be all zero, meaning no second app was enrolled.
 These raw pins allow the client to check compatibility before transfer.
@@ -457,8 +461,10 @@ at `0xD6000` and occupies 92 KiB. Representative replay cases follow.
 | 276 KiB with Zephyr | 24 | 4 | `0x181E` |
 | 328 KiB without a resident | 37 | 4 | `0x251E` |
 
-Restoring S140 requires the GP37 signed package and software-reset
-request `0x69`. The loader authenticates the top 14 pages and the 24
+Restoring S140 requires the exact pinned GP37 package and software-reset
+request `0x69`. The `--unsigned-s140-fixture` test pins a synthetic unsigned
+package. Changing the signed flag after pinning invalidates the file hash.
+The loader authenticates the top 14 pages and the 24
 in-place tail pages exactly as in GP24, journals the operation and only
 copies the first 13 S140 pages. An interrupted restore resumes before
 app dispatch and rechecks the package. Damage to a pending source or

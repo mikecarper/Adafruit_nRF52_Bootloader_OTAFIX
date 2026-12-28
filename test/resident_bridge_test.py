@@ -21,7 +21,7 @@ def sha(data):
     return hashlib.sha256(data).digest()
 
 
-def synthetic_pack(directory, board, with_zephyr):
+def synthetic_pack(directory, board, with_zephyr, unsigned_s140=False):
     # Only exercise loader policy and fault handling here. Production lab
     # packages must have been independently signed and verified before pinning.
     original = (ROOT / "test/vectors/base.img").read_bytes()
@@ -43,11 +43,13 @@ def synthetic_pack(directory, board, with_zephyr):
     ]:
         if name == "ZEPHYR" and board & 0x10 and not with_zephyr:
             continue
+        signed = name != "S140" or not unsigned_s140
         header = bytearray(205 + 4 * (len(image) // 1024))
         struct.pack_into("<4sIBBBIIIIB", header, 0, b"mOTA", len(header) + len(image) + 5,
-                         2, 3, 0x12, board | identifier, 1, len(image), len(image), 10)
+                         2, 3 if signed else 1, 0x12, board | identifier, 1, len(image), len(image), 10)
         header[32:64] = sha(image)
-        header[105:201] = bytes(range(96))  # Test-only signer and signature fields.
+        if signed:
+            header[105:201] = bytes(range(96))  # Test-only signer and signature fields.
         container = header + image + b"vk496"
         (directory / (name.lower() + ".mota")).write_bytes(container)
         pins[name] = sha(image)
@@ -160,8 +162,7 @@ def run(pack, build, board, profile, app_deltas, reverse, pages, field=False):
             print("#undef", prefix + "_SHA", file=header)
             print("#define", prefix + "_SIZE", len(data), file=header)
             print("#define", prefix + "_SHA", "{" + ",".join(map(str, sha(data))) + "}", file=header)
-    # The loader consumes the application's approval. This test-only
-    # fixture exercises signed-flag policy, not signature verification.
+    # The host models application approval for both flag values.
     delta = bytearray((vectors / "delta.mota").read_bytes())
     delta[9] |= 2
     signed = build / "approved-test.mota"
@@ -174,9 +175,10 @@ def run(pack, build, board, profile, app_deltas, reverse, pages, field=False):
     binary = build / "readback"
     subprocess.run(flags + ["-include", str(pins), "test/readback_test.c",
                              "src/detools/detools.c", "-o", binary], check=True, cwd=ROOT)
-    subprocess.run([binary, vectors / "base.img", signed, vectors / "new.img",
-                    files[1], files[2]] + (["--pair-only"] if pages == 37 else []),
-                   check=True, cwd=ROOT / "test")
+    for fixture in (signed, vectors / "delta.mota"):
+        subprocess.run([binary, vectors / "base.img", fixture, vectors / "new.img",
+                        files[1], files[2]] + (["--pair-only"] if pages == 37 else []),
+                       check=True, cwd=ROOT / "test")
 
 
 if __name__ == "__main__":
@@ -187,9 +189,13 @@ if __name__ == "__main__":
                         help="Previously verified app.bin to app2.bin delta, repeat for multiple sizes")
     parser.add_argument("--pages", type=int, choices=(24, 37), default=24)
     parser.add_argument("--zephyr", action="store_true", help="include Zephyr in the synthetic GP37 test")
+    parser.add_argument("--unsigned-s140-fixture", action="store_true",
+                        help="Pin an unsigned S140 file in the synthetic test loader")
     parser.add_argument("--field", action="store_true", help="Exercise stock-to-GP37 field installation")
     parser.add_argument("--reverse", action="store_true", help="Replay an app2.bin to app.bin delta")
     args = parser.parse_args()
+    if args.pack and args.unsigned_s140_fixture:
+        parser.error("--unsigned-s140-fixture requires synthetic inputs")
     if args.field and args.pages != 37:
         parser.error("--field requires --pages 37")
     if args.reverse and not args.delta:
@@ -201,6 +207,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         if not args.pack:
-            synthetic_pack(root, target, args.zephyr)
+            synthetic_pack(root, target, args.zephyr, args.unsigned_s140_fixture)
         run(args.pack.resolve() if args.pack else root, root, target, profile, args.delta, args.reverse,
             args.pages, args.field)

@@ -539,24 +539,28 @@ int main(int argc, char **argv) {
   long     expected_len = load("vectors/new.img", &expected);
   int      failures     = 0;
 
-  printf("[codec guard] %s unsupported codecs and capability mask: ", STORE_NAME);
+  printf("[codec guard] %s invalid codec or payload and capability mask: ", STORE_NAME);
   {
     const uint8_t original_codec = delta[64u];
-    const uint8_t unsupported[] = {1u, 3u, 255u}; // codec 3 requires a signed container
+    const uint8_t codecs[]       = {1u, CODEC_INPLACE_UPKR, 255u};
 #if defined(MOTA_UPKR_DELTA)
     const uint16_t expected_mask = 0x0du;
 #else
     const uint16_t expected_mask = (1u << CODEC_FULL) | (1u << CODEC_INPLACE);
 #endif
     int ok = g_mota_bl_info.codec_mask == expected_mask;
-    for (size_t i = 0; i < sizeof(unsupported); i++) {
+    for (size_t i = 0; i < sizeof(codecs); i++) {
       reset_device(base, (uint32_t)base_len);
-      delta[64u] = unsupported[i];
-      if (!stage_external_mota(delta, (uint32_t)delta_len)) return 2;
+      delta[64u] = codecs[i];
+      // The codec 2 fixture has no Upkr frames. An Upkr-capable loader
+      // recognizes codec 3 and must reject this payload during preflight.
+      const bool upkr = codecs[i] == CODEC_INPLACE_UPKR && (expected_mask & (1u << CODEC_INPLACE_UPKR));
+      if (!stage_external_mota(delta, (uint32_t)delta_len)) {
+        return 2;
+      }
       bool bad_applied = ota_delta_check_and_apply();
-      ok = ok && !bad_applied && g_bank0 == BANK_VALID_APP_V && g_settings_writes == 0 &&
-           g_gpregret == 0 && g_gpregret2 == 0xB3u &&
-           memcmp(FLASH + MOTA_NRF52_APP_BASE, base, (size_t)base_len) == 0;
+      ok = ok && !bad_applied && g_bank0 == BANK_VALID_APP_V && g_settings_writes == 0 && g_gpregret == 0 &&
+           g_gpregret2 == (upkr ? 0xB9u : 0xB3u) && memcmp(FLASH + MOTA_NRF52_APP_BASE, base, (size_t)base_len) == 0;
     }
     delta[64u] = original_codec;
     if (ok) {
@@ -600,36 +604,48 @@ int main(int argc, char **argv) {
   }
 
 #if defined(MOTA_GP37_FIELD)
-  printf("[field] %s rejects unsigned deltas and full images from a paired app: ", STORE_NAME);
-  int blocked = 1;
-  for (unsigned step = 0; step < 4; ++step) {
-    reset_device(base, (uint32_t)base_len);
-    resident_is_paired = true;
-    resident_is_sd = (step & 1u) != 0;
-    if (!stage_external_mota(step < 2 ? delta : full, step < 2 ? (uint32_t)delta_len : full_len)) return 2;
-    applied = ota_delta_check_and_apply();
-    if (applied || g_gpregret || g_gpregret2 != 0xBDu || g_bank0 != BANK_VALID_APP_V ||
-        g_settings_writes || memcmp(FLASH + MOTA_NRF52_APP_BASE, base, (size_t)base_len)) blocked = 0;
+  // The host models an approved handoff. Both application formats must
+  // respect the receiver pair with or without the signed flag.
+  uint32_t paired_len;
+  uint8_t *paired = make_full_mota(expected, (uint32_t)expected_len, &paired_len);
+  const struct {
+    const char *name;
+    uint8_t    *file;
+    uint32_t    len;
+    bool        accept;
+  } cases[] = {
+    {"delta", delta, (uint32_t)delta_len, true},
+    {"full", paired, paired_len, true},
+    {"reject unpaired full", full, full_len, false},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+    uint8_t      *flags = &cases[i].file[offsetof(mota_fixed_header_t, flags)];
+    const uint8_t saved = *flags;
+    for (unsigned sign = 0; sign < 2; ++sign) {
+      *flags = sign ? saved | MFLAG_SIGNED : saved & ~MFLAG_SIGNED;
+      for (unsigned sd = 0; sd < 2; ++sd) {
+        reset_device(base, (uint32_t)base_len);
+        resident_is_paired = resident_app_valid();
+        resident_is_sd     = sd != 0;
+        if (!stage_external_mota(cases[i].file, cases[i].len)) {
+          return 2;
+        }
+        applied = ota_delta_check_and_apply();
+        bool ok = resident_is_paired;
+        if (cases[i].accept) {
+          ok = ok && result_ok(applied, expected, (uint32_t)expected_len) && resident_app_valid();
+        } else {
+          ok = ok && !applied && !g_gpregret && g_gpregret2 == 0xBDu && g_bank0 == BANK_VALID_APP_V &&
+               !g_settings_writes && !memcmp(FLASH + MOTA_NRF52_APP_BASE, base, (size_t)base_len);
+        }
+        printf("[field] %s %s %s with S140 %s: %s\n", STORE_NAME, sign ? "signed" : "unsigned", cases[i].name,
+               sd ? "intact" : "absent", ok ? "PASS" : "FAIL");
+        failures += !ok;
+      }
+    }
+    *flags = saved;
   }
-  printf("%s\n", blocked ? "PASS" : "FAIL");
-  failures += !blocked;
-  // Match the approved fixture in resident_bridge_test.py. The application
-  // verifies signatures before staging. The loader checks both image pins.
-  uint8_t const old_flags = delta[9];
-  delta[9] |= MFLAG_SIGNED;
-  for (unsigned sd = 0; sd < 2; ++sd) {
-    reset_device(base, (uint32_t)base_len);
-    resident_is_paired = resident_app_valid();
-    resident_is_sd = sd != 0;
-    if (!stage_external_mota(delta, (uint32_t)delta_len)) return 2;
-    applied = ota_delta_check_and_apply();
-    int const ok = resident_is_paired && result_ok(applied, expected, (uint32_t)expected_len) &&
-                   resident_app_valid();
-    printf("[field] %s approved paired delta with S140 %s: %s\n", STORE_NAME,
-           sd ? "intact" : "absent", ok ? "PASS" : "FAIL");
-    failures += !ok;
-  }
-  delta[9] = old_flags;
+  free(paired);
 #endif
   printf("[flash] %s full image retries a transient app-page mismatch: ", STORE_NAME);
   reset_device(base, (uint32_t)base_len);

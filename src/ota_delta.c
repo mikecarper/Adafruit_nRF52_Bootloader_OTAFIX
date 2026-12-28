@@ -2328,7 +2328,9 @@ static bool ota_apply_requested(void) {
   if (restrict_app && (m.target_id != MOTA_PACK_TARGET ||
                        m.image_size > RESIDENT_APP_LIMIT)) return fail_apply(0xBD);
   #else
-  if (restrict_app && !m.is_full && !resident_app_allowed(m.image_size, m.image_hash)) {
+  // A full image needs the same resident compatibility as a delta. The
+  // paired loader can only boot one of its two pinned apps without S140.
+  if (restrict_app && !resident_app_allowed(m.image_size, m.image_hash)) {
     return fail_apply(0xBD);
   }
   #endif
