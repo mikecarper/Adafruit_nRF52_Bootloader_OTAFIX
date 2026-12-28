@@ -1,6 +1,6 @@
-# Signed Upkr deltas for OTAFIX 2.4.24
+# Upkr deltas for OTAFIX 2.4.24
 
-All packed nRF52840 board profiles support signed Upkr in-place application
+All packed nRF52840 board profiles support signed or unsigned Upkr in-place application
 deltas (codec 3). The bootloader reads the same frames from internal flash,
 retained RAM, SD or QSPI. The selected board and application must already
 support the storage medium. This feature does not require an S140 loan.
@@ -38,14 +38,14 @@ header (0x12 and its five sizes) stays readable. The rest is framed as follows.
    The target hash still describes the reconstructed firmware. Radio
    DEFLATE remains independent of this format.
 
-MeshCore verifies the signed package before approval. OTAFIX validates
+MeshCore verifies the package (and its signature when signed) before approval. OTAFIX validates
 the base and workspace, then decodes every frame before invalidating the
 application. It replays frames into the in-place decoder using two 4 KiB
 buffers outside retained staging memory. S140 backup and restore use the
 existing SD06 path. An interruption during application rewrite can still
 require DFU recovery.
 
-Run `python3 test/upkr_delta_test.py` for signed internal, SD and QSPI host
+Run `python3 test/upkr_delta_test.py` for signed and unsigned internal, SD and QSPI host
 simulations, including malformed final frames and ordinary RAK3401 NOR. To exercise
 an actual motatool pair of 696 KiB images, place them in one directory as
 `app1.bin` and `app2.bin`. Pass that directory as `--pack` to

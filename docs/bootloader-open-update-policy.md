@@ -55,10 +55,9 @@ deliberate security tradeoff: a buggy or malicious application can now overwrite
 the bootloader or its copy parameters. Hashes and CRCs detect corruption; they
 do not authenticate an author. Application code can set its own flash protections.
 
-Current MeshCore and motatool have their own signed-bootloader requirements.
-Those requirements are not changed here, so an unsigned end-to-end LoRa workflow
-still needs corresponding application/tool support. Official package generation
-remains signed for backward compatibility with existing devices.
+MeshCore, motatool, and OTAFIX now accept unsigned bootloader and application
+packages in addition to signed ones. Official package generation remains signed
+for backward compatibility with existing devices.
 
 ## XIAO LoRa migration to one image
 
