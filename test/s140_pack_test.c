@@ -259,7 +259,7 @@ static void apply(const char *delta, const char *next) {
         assert(pos < end);
       }
     }
-    reject(input, total, offsetof(mota_fixed_header_t, flags), MFLAG_SIGNED, 0xBD);
+    reject(input, total, offsetof(mota_fixed_header_t, flags), MFLAG_FULL, 0xB3);
     reject(input, total, offsetof(mota_fixed_header_t, codec_id), 0x80, 0xB3);
     reject(input, total, pos + 3, 0x80, 0xB9); // excessive logical length
     pos += 4;

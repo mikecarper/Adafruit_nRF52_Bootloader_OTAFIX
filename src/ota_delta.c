@@ -2311,9 +2311,6 @@ static bool ota_apply_requested(void) {
   // Format v3 is reserved for the distinct bootloader-update trigger. This is
   // the compatibility firewall that prevents a 40 KiB raw bootloader payload
   // from ever being installed at APP_BASE by the ordinary 0x6A path.
-#ifdef MOTA_TRACKER_SLOT
-  if (tracker_slot_size && !(m.flags & MFLAG_SIGNED)) return fail_apply(0xBD);
-#endif
   if (m.format_ver != 2 || (m.flags & ~(MFLAG_FULL | MFLAG_SIGNED)) != 0) {
     gpregret2_set(0xB3);
     goto reject;
@@ -2323,18 +2320,15 @@ static bool ota_apply_requested(void) {
   // is intact. A loan must finish on a known receiver with a return path.
   #if defined(MOTA_GP37_FIELD)
   bool const restrict_app = ota_resident_paired() || !ota_resident_has_s140();
-  if (restrict_app && m.is_full) return fail_apply(0xBD);
   #else
   bool const restrict_app = true;
   #endif
   #if defined(MOTA_STANDARD_PACK)
-  // MeshCore authenticates the manifest before arming the retained handoff.
-  // A compatible application may only advance to its own signed delta.
-  if (restrict_app && (m.flags != MFLAG_SIGNED || m.target_id != MOTA_PACK_TARGET ||
+  // A compatible application may advance using either a delta or full image. Signing is optional.
+  if (restrict_app && (m.target_id != MOTA_PACK_TARGET ||
                        m.image_size > RESIDENT_APP_LIMIT)) return fail_apply(0xBD);
   #else
-  if (restrict_app && !m.is_full &&
-      (!(m.flags & MFLAG_SIGNED) || !resident_app_allowed(m.image_size, m.image_hash))) {
+  if (restrict_app && !m.is_full && !resident_app_allowed(m.image_size, m.image_hash)) {
     return fail_apply(0xBD);
   }
   #endif
@@ -2378,14 +2372,14 @@ static bool ota_apply_requested(void) {
     bool     supported = m.codec_id == CODEC_INPLACE;
 #if defined(MOTA_UPKR_DELTA)
     if (m.codec_id == CODEC_INPLACE_UPKR) {
-      // MeshCore verifies the signed package before arming the source.
-      supported = m.flags == MFLAG_SIGNED;
   #if defined(MOTA_STANDARD_PACK)
       // A paired SD06 app needs a retained handoff or one flash page
       // with S140 intact. Ordinary receivers can also stage on NOR.
-      supported = supported && (restrict_app ? (g_hybrid.container_total ||
-                                                (m.total <= PAGE && ota_resident_has_s140()))
-                                              : m.target_id != MOTA_PACK_TARGET);
+      supported = restrict_app ? (g_hybrid.container_total ||
+                                  (m.total <= PAGE && ota_resident_has_s140()))
+                               : m.target_id != MOTA_PACK_TARGET;
+  #else
+      supported = true;
   #endif
     }
 #endif

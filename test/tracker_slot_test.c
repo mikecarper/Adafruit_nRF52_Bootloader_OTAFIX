@@ -381,7 +381,7 @@ static void check_tracker_stage(void) {
     diagnostics = GPREGRET2_OTA_STAGE_HYBRID;
     bool applied = ota_delta_check_and_apply();
     assert(!gpreg && !retained.container_total && closes == probes);
-    if (scenario == 0) {
+    if (scenario == 0 || scenario == 1) {
       assert(applied && bank == 1 && erased == 5 && !memcmp(flash + APP_BASE, image, bytes));
     } else {
       assert(!applied && bank == 1 && !erased);

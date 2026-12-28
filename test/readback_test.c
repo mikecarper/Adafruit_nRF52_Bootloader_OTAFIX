@@ -465,10 +465,9 @@ static bool resident_delta_sequence(const uint8_t *sd, const uint8_t *zephyr,
 #if defined(MOTA_GP37)
     if (prefix) last = start_zephyr && g_mota_n - prefix > MOTA_HYBRID_ARENA_SIZE + 2u * PAGE ? 6 : 5;
 #endif
-    for (unsigned fault = 0; fault <= last; ++fault) {
+    for (unsigned fault = 1; fault <= last; ++fault) {
         uint8_t saved[64];
         memcpy(saved, g_mota, sizeof(saved));
-        if (fault == 0) g_mota[9] &= ~MFLAG_SIGNED;
         if (fault == 1) g_mota[63] ^= 1; // Last byte of the full app hash.
         if (fault == 2) { // Wrong size with the second app digest.
             uint32_t wrong_size = (uint32_t)g_base_n + (g_base_n == g_exp_n);

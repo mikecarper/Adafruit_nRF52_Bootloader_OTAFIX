@@ -244,7 +244,7 @@ static bool resident_package_valid(const resident_pin_t *pin) {
   uint8_t vectors[8], trailer[sizeof(TRAILER)];
   fl_read(RESIDENT_STAGE, &h, sizeof(h));
   if (memcmp(h.magic, MAGIC, sizeof(h.magic)) || memcmp(h.approval, APRV, sizeof(h.approval)) ||
-      h.format_ver != 2u || h.flags != (MFLAG_FULL | MFLAG_SIGNED) || h.codec_id != CODEC_FULL ||
+      h.format_ver != 2u || (h.flags & ~MFLAG_SIGNED) != MFLAG_FULL || h.codec_id != CODEC_FULL ||
       h.hash_algo != 0x12u || h.block_size_log2 != 10u || rd_u32(h.target_id) != pin->id ||
       rd_u32(h.total) != RESIDENT_TOTAL(pin->size) || rd_u32(h.image_size) != pin->size ||
       rd_u32(h.payload_size) != pin->size || memcmp(h.image_hash, pin->image, sizeof(pin->image))) return false;
