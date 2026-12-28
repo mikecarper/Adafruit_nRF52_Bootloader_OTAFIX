@@ -361,6 +361,7 @@ check: apply_sim readback_test readback_test_v7 readback_internal_test readback_
 	python3 resident_bridge_test.py --pages 37 --zephyr --field --board gat562_30s
 	python3 resident_bridge_test.py --pages 37 --zephyr --field --board tower_v2
 	python3 gp37_field_dfu_test.py
+	python3 upkr_delta_test.py
 	python3 zdfu_transition_test.py
 	python3 cf2_guard_test.py
 	python3 peer_data_linker_test.py

@@ -595,7 +595,8 @@ struct detools_validated_geometry {
     uint32_t segment, shift, from, to, header_size;
 };
 
-#if defined(MOTA_RAK_SD_STORE)
+#if defined(MOTA_RAK_SD_STORE) || defined(MOTA_STANDARD_PACK)
+#define DETOOLS_VALIDATED_CRLE 1
 /* One-shot CRLE apply after the caller validates geometry and moves the base. */
 int detools_apply_validated_crle(const struct detools_validated_geometry *geometry,
                                 detools_mem_read_t mem_read,

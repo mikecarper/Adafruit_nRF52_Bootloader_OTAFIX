@@ -2245,7 +2245,7 @@ static int in_place_callbacks_process(
     return (res);
 }
 
-#if defined(MOTA_RAK_SD_STORE)
+#if defined(DETOOLS_VALIDATED_CRLE)
 struct crle_input {
     detools_read_t read;
     void *arg;

@@ -11,6 +11,8 @@ Nordic bootloader updates starting with 2.4.23. Keep S140 6.1.1 installed.
 The combined ZIP is for stack extraction. Back up settings and have the
 matching application ready in case it needs to be reinstalled.
 
+[Upkr application deltas](docs/upkr-deltas.md) target 2.4.24 development builds.
+
 [Experimental GP37 installation](docs/gp37-field.md) covers the RAK3401 and T096 test builds.
 
 The independent Companion receiver uses a separate [Zephyr DFU loader](docs/zephyr-dfu.md).

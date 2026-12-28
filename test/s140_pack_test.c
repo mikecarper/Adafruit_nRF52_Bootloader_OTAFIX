@@ -164,54 +164,108 @@ static void all_cuts(const uint8_t *before, unsigned trigger, unsigned count) {
   }
   cut = 0;
 }
-static void apply(const char *delta, const char *next) {
-  enum {
-    low       = GP37_LOW_RAM_PAGES * PAGE,
-    base_size = 212 * 1024 + low
-  };
-  static uint8_t input[base_size + 6 * PAGE], expected[RESIDENT_APP_LIMIT];
-  FILE          *f = fopen(delta, "rb");
-  assert(f);
-  unsigned total = fread(input, 1, sizeof input, f);
-  assert(fgetc(f) == EOF && total >= base_size && total <= sizeof input && !(total % PAGE));
-  fclose(f);
-  f = fopen(next, "rb");
-  assert(f && fread(expected, 1, sizeof expected, f) == sizeof expected && fgetc(f) == EOF);
-  fclose(f);
+enum {
+  low       = GP37_LOW_RAM_PAGES * PAGE,
+  base_size = 212 * 1024 + low
+};
+static unsigned stage(uint8_t *input, unsigned total) {
   memcpy(flash, loaned, sizeof flash);
-  const unsigned prefix = 23 * PAGE;
-  memcpy(flash + SDPACK_UPPER + 2 * PAGE, input, prefix);
+  // Mirror the receiver's page-rounded flash prefix. The final frame can
+  // cross any of the retained, workspace, low RAM, pre-app or FS boundaries.
+  unsigned prefix = PAGE;
+  if (total > sizeof retained + PAGE) {
+    prefix = (total - sizeof retained + PAGE - 1) & ~(PAGE - 1);
+    if (prefix > 23 * PAGE) {
+      prefix = 23 * PAGE;
+    }
+  }
+  const unsigned start = MOTA_NRF52_APP_END - prefix;
+  memcpy(flash + start, input, prefix);
   const unsigned approval = offsetof(mota_fixed_header_t, approval);
-  memcpy(flash + SDPACK_UPPER + 2 * PAGE + approval, "APRV", 4);
+  memcpy(flash + start + approval, "APRV", 4);
   memset(input + approval, 0, 4);
   memcpy(retained, input + prefix, sizeof retained);
   const unsigned work = prefix + sizeof retained;
-  memcpy(flash + SDPACK_UPPER, input + work, 2 * PAGE);
-  memcpy(sdpack_block, input + work + 2 * PAGE, low);
-  memcpy(flash + RESIDENT_START, input + work + 2 * PAGE + low, GP37_PACK_FREE_PAGES * PAGE);
-  unsigned fs = total - base_size;
+  unsigned       pages = 0;
+  if (total > work) {
+    memcpy(flash + SDPACK_UPPER, input + work, 2 * PAGE);
+    if (total > work + 2 * PAGE) {
+      pages = (total - work - 2 * PAGE + PAGE - 1) / PAGE;
+      if (pages > GP37_PACK_SPILL_PAGES) {
+        pages = GP37_PACK_SPILL_PAGES;
+      }
+      memcpy(sdpack_block, input + work + 2 * PAGE, low);
+      memcpy(flash + RESIDENT_START, input + work + 2 * PAGE + low, GP37_PACK_FREE_PAGES * PAGE);
+    }
+  }
+  unsigned fs = total > base_size ? total - base_size : 0;
   memcpy(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs);
   sha256_ctx_t ctx;
   uint8_t      hash[32];
   sha256_init(&ctx);
   sha256_update(&ctx, input, total);
   sha256_final(&ctx, hash);
-  mota_hybrid_handoff_encode(&handoff, total, SDPACK_UPPER + 2 * PAGE, prefix, total - prefix, hash);
-  handoff.reserved  = (GP37_PACK_SPILL_PAGES << 8) | ((1u << (fs / PAGE + 1)) - 2);
+  mota_hybrid_handoff_encode(&handoff, total, start, prefix, total - prefix, hash);
+  handoff.reserved  = (pages << 8) | ((1u << ((fs + PAGE - 1) / PAGE + 1)) - 2);
   handoff.crc32     = mota_hybrid_handoff_crc32((uint8_t *)&handoff, offsetof(mota_hybrid_handoff_t, crc32));
   handoff.crc32_inv = ~handoff.crc32;
   result            = GPREGRET2_OTA_STAGE_HYBRID;
   assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_READY && !writes);
+  return fs;
+}
+
+#ifdef MOTA_STANDARD_PACK
+static void reject(uint8_t *input, unsigned total, unsigned offset, unsigned mask, unsigned code) {
+  // A fresh digest exercises loader validation independently of transport integrity.
+  input[offset] ^= mask;
+  stage(input, total);
+  assert(!ota_delta_check_and_apply() && valid && result == code);
+  assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
+  input[offset] ^= mask;
+}
+#endif
+
+static void apply(const char *delta, const char *next) {
+  static uint8_t input[base_size + 6 * PAGE], expected[RESIDENT_APP_LIMIT];
+  FILE          *f = fopen(delta, "rb");
+  assert(f);
+  unsigned total = fread(input, 1, sizeof input, f);
+  assert(fgetc(f) == EOF && total > PAGE && total <= sizeof input);
+  fclose(f);
+  f = fopen(next, "rb");
+  assert(f && fread(expected, 1, sizeof expected, f) == sizeof expected && fgetc(f) == EOF);
+  fclose(f);
+#ifdef MOTA_STANDARD_PACK
+  assert(g_mota_bl_info.codec_mask & (1u << CODEC_INPLACE_UPKR));
+  const mota_fixed_header_t *header = (const mota_fixed_header_t *)input;
+  if (header->codec_id == CODEC_INPLACE_UPKR) {
+    unsigned end = total - sizeof(TRAILER);
+    unsigned pos = end - rd_u32(header->payload_size) + 1;
+    for (unsigned i = 0; i < 5; ++i) {
+      while (input[pos++] & 0x80u) {
+        assert(pos < end);
+      }
+    }
+    reject(input, total, offsetof(mota_fixed_header_t, flags), MFLAG_SIGNED, 0xBD);
+    reject(input, total, offsetof(mota_fixed_header_t, codec_id), 0x80, 0xB3);
+    reject(input, total, pos + 3, 0x80, 0xB9); // excessive logical length
+    pos += 4;
+    reject(input, total, pos + 1, 0x80, 0xB9); // oversized frame
+    while (pos + 2 + rd_u16(input + pos) < end) {
+      pos += 2 + rd_u16(input + pos);
+    }
+    assert(pos + 2 + rd_u16(input + pos) == end);
+    reject(input, total, pos, 1, 0xB9); // short or trailing final frame
+  }
+#endif
+  unsigned fs = stage(input, total);
 #ifdef MOTA_GP37_RETAIN_LOW_RAM
-  // Losing one retained byte must reject the staged file before app erase.
-  mota_hybrid_handoff_t saved = handoff;
-  sdpack_block[low - 1] ^= 1;
+  // Losing a retained byte must reject the staged file before app erase.
+  uint8_t *byte = total >= base_size ? sdpack_block + low - 1 : retained;
+  *byte ^= 1;
   assert(!ota_delta_check_and_apply() && valid && !writes);
   assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
-  sdpack_block[low - 1] ^= 1;
-  handoff = saved;
-  result  = GPREGRET2_OTA_STAGE_HYBRID;
-  assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_READY && !writes);
+  stage(input, total);
 #endif
   patching = true;
   assert(ota_delta_check_and_apply() && valid);
