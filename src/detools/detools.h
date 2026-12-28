@@ -595,7 +595,12 @@ struct detools_validated_geometry {
     uint32_t segment, shift, from, to, header_size;
 };
 
-#if defined(MOTA_RAK_SD_STORE) || defined(MOTA_STANDARD_PACK)
+/* All packed board builds already link the nRF52 decoder for startup. */
+#if defined(OTAFIX_PACKED_CODE) || defined(MOTA_STANDARD_PACK)
+#define MOTA_UPKR_DELTA 1
+#endif
+#if defined(MOTA_RAK_SD_STORE) || defined(MOTA_UPKR_DELTA)
+#define DETOOLS_CRLE_BLOCK 4096u
 #define DETOOLS_VALIDATED_CRLE 1
 /* One-shot CRLE apply after the caller validates geometry and moves the base. */
 int detools_apply_validated_crle(const struct detools_validated_geometry *geometry,
@@ -603,7 +608,7 @@ int detools_apply_validated_crle(const struct detools_validated_geometry *geomet
                                 detools_mem_write_t mem_write,
                                 detools_mem_erase_t mem_erase,
                                 detools_read_t patch_read,
-                                size_t patch_size,
+                                size_t patch_size, uint8_t *buffer,
                                 void *arg);
 #endif
 

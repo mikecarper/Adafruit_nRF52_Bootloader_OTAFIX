@@ -978,8 +978,9 @@ the loader refuses cancellation.
 
 The Docker image includes the [nRF52 fork of Upkr](https://github.com/mikecarper/upkr).
 For a native build, install it with `cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr`
-and keep the Cargo bin directory on PATH. Upkr compresses only the bootloader's
-own RAM code. Application ZIP, UF2, and tracker snapshot formats stay unchanged.
+and keep the Cargo bin directory on PATH. Upkr packs the bootloader's RAM code
+and can also compress signed in-place mOTA deltas. Application ZIP, UF2 and
+tracker snapshot formats stay unchanged.
 
 The Docker environment installs Arm GNU Toolchains **14.2.Rel1 and 15.3.Rel1**,
 with pinned archive checksums for Linux x86_64 and AArch64. It includes Make and

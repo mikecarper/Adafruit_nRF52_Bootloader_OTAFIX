@@ -2252,13 +2252,13 @@ struct crle_input {
     size_t remaining, offset, buffered;
     uint32_t run;
     uint8_t kind, value;
-    uint8_t buffer[512];
+    uint8_t *buffer;
 };
 
 static int crle_refill(struct crle_input *input)
 {
     if (input->offset != input->buffered) return 0;
-    size_t n = MIN(input->remaining, sizeof(input->buffer));
+    size_t n = MIN(input->remaining, DETOOLS_CRLE_BLOCK);
     if (n == 0) return -DETOOLS_NOT_ENOUGH_PATCH_DATA;
     if (input->read(input->arg, input->buffer, n)) return -DETOOLS_IO_FAILED;
     input->remaining -= n;
@@ -2333,10 +2333,10 @@ int detools_apply_validated_crle(const struct detools_validated_geometry *g,
                                 detools_mem_write_t mem_write,
                                 detools_mem_erase_t mem_erase,
                                 detools_read_t patch_read,
-                                size_t patch_size,
+                                size_t patch_size, uint8_t *buffer,
                                 void *arg)
 {
-    struct crle_input input = {.read = patch_read, .arg = arg, .remaining = patch_size};
+    struct crle_input input = {.read = patch_read, .arg = arg, .remaining = patch_size, .buffer = buffer};
 
     uint8_t to[128], base[128];
     for (uint32_t pos = 0; pos < g->to;) {

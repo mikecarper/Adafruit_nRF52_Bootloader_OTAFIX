@@ -234,6 +234,10 @@ int otah_mbr_copy_bl(uint32_t source, uint32_t word_count) {
 #endif
 
 #include "ota_delta.c"
+
+#if defined(MOTA_UPKR_DELTA)
+void otafix_watchdog_feed(void) {}
+#endif
 #if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE)
 int otah_installed_boot_info(bootloader_image_info_t *info) {
   (void)info;
@@ -469,7 +473,7 @@ static int result_ok(bool applied, const uint8_t *expected, uint32_t expected_le
          memcmp(FLASH + MOTA_NRF52_APP_BASE, expected, expected_len) == 0;
 }
 
-static int run_external(const char *base_path, const char *mota_path, const char *expected_path) {
+static int run_external(const char *base_path, const char *mota_path, const char *expected_path, bool reject) {
   uint8_t *base;
   uint8_t *mota;
   uint8_t *expected;
@@ -497,9 +501,16 @@ static int run_external(const char *base_path, const char *mota_path, const char
   }
 
   bool applied = ota_delta_check_and_apply();
-  int  ok      = result_ok(applied, expected, (uint32_t)expected_len);
-  printf("%s EXTERNAL RESULT: %s", STORE_NAME, ok ? "APPLY OK" : "APPLY FAILED");
-  printf(" - app region %s expected image\n", ok ? "matches" : "does not match");
+  int ok = reject ? !applied && g_bank0 == BANK_VALID_APP_V && g_settings_writes == 0 &&
+                      g_gpregret2 == 0xB9u &&
+                      memcmp(FLASH + MOTA_NRF52_APP_BASE, base, (size_t)base_len) == 0
+                  : result_ok(applied, expected, (uint32_t)expected_len);
+  if (reject) {
+    printf("%s invalid frame rejected before erase: %s\n", STORE_NAME, ok ? "PASS" : "FAIL");
+  } else {
+    printf("%s EXTERNAL RESULT: %s", STORE_NAME, ok ? "APPLY OK" : "APPLY FAILED");
+    printf(" - app region %s expected image\n", ok ? "matches" : "does not match");
+  }
   if (!ok) {
     printf("  applied=%d bank=0x%X size=%u settings=%d unsafe=%d\n", applied, g_bank0, g_size, g_settings_writes,
            g_app_write_while_valid);
@@ -512,11 +523,11 @@ static int run_external(const char *base_path, const char *mota_path, const char
 }
 
 int main(int argc, char **argv) {
-  if (argc == 4) {
-    return run_external(argv[1], argv[2], argv[3]);
+  if (argc == 4 || (argc == 5 && !strcmp(argv[4], "--reject"))) {
+    return run_external(argv[1], argv[2], argv[3], argc == 5);
   }
   if (argc != 1) {
-    fprintf(stderr, "usage: %s [<base.img> <full-or-delta.mota> <expected-new.img>]\n", argv[0]);
+    fprintf(stderr, "usage: %s [<base.img> <full-or-delta.mota> <expected-new.img> [--reject]]\n", argv[0]);
     return 2;
   }
 
@@ -531,8 +542,12 @@ int main(int argc, char **argv) {
   printf("[codec guard] %s unsupported codecs and capability mask: ", STORE_NAME);
   {
     const uint8_t original_codec = delta[64u];
-    const uint8_t unsupported[] = {1u, 3u, 255u};
+    const uint8_t unsupported[] = {1u, 3u, 255u}; // codec 3 requires a signed container
+#if defined(MOTA_UPKR_DELTA)
+    const uint16_t expected_mask = 0x0du;
+#else
     const uint16_t expected_mask = (1u << CODEC_FULL) | (1u << CODEC_INPLACE);
+#endif
     int ok = g_mota_bl_info.codec_mask == expected_mask;
     for (size_t i = 0; i < sizeof(unsupported); i++) {
       reset_device(base, (uint32_t)base_len);

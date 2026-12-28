@@ -40,8 +40,11 @@ volatile dfu_result_t dfu_result;
   #include "usb/uf2/bootloader_image.h"
 #endif
 #include "detools/detools.h"
-#if defined(MOTA_STANDARD_PACK)
+#if defined(MOTA_UPKR_DELTA)
   #include "packed_upkr.h"
+  #define MOTA_DELTA_CODECS ((1u << 2) | (1u << 3))
+#else
+  #define MOTA_DELTA_CODECS (1u << 2)
 #endif
 #include <stddef.h>
 #include <string.h>
@@ -142,20 +145,16 @@ __attribute__((used, aligned(4))) const mota_bl_info_t g_mota_bl_info = {
    MOTA_BL_MAGIC7},
   MOTA_BL_APPLY_ABI,
 #if defined(MOTA_SD_CARD) && !defined(MOTA_RAK_SD_STORE)
-  (uint16_t)((1u << 0) | (1u << 2)), // SD: full images and in-place deltas
+  (uint16_t)((1u << 0) | MOTA_DELTA_CODECS), // SD: full images and in-place deltas
   {MOTA_SD_STORAGE_FLAGS, 0, 0, 0},  // retained-auth SD source
 #elif defined(MOTA_QSPI_FLASH) && (!defined(MOTA_RAK_AUTO_STORE) || !defined(MOTA_INTERNAL_BOOTLOADER_UPDATE))
-  (uint16_t)((1u << 0) | (1u << 2)), // QSPI: full images and in-place deltas
+  (uint16_t)((1u << 0) | MOTA_DELTA_CODECS), // QSPI: full images and in-place deltas
   {MOTA_QSPI_STORAGE_FLAGS, 0, 0, 0},
 #elif defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) && (!defined(MOTA_PREAPP_PAGES) || defined(MOTA_GP37_FIELD))
-  #if defined(MOTA_STANDARD_PACK)
-  (uint16_t)((1u << 0) | (1u << 2) | (1u << 3)), // also signed Upkr in-place deltas
-  #else
-  (uint16_t)((1u << 0) | (1u << 2)), // internal staging: bootloader full image + app in-place delta
-  #endif
+  (uint16_t)((1u << 0) | MOTA_DELTA_CODECS),
   {MOTA_BOOT_UPDATE_STORAGE_FLAGS, 0, 0, 0},
 #else
-  (uint16_t)(1u << 2), // internal flash: in-place deltas only
+  MOTA_DELTA_CODECS, // internal flash: in-place deltas only
   {MOTA_BL_STORAGE_STAGE_CEILING, 0, 0, 0}, // GPREGRET2 selects the safe staging ceiling
 #endif
 };
@@ -1034,8 +1033,8 @@ static int cerase(uint32_t addr, uint32_t n) {
 // ---- detools in-place callbacks (region addresses are 0-based; base sits at workspace offset 0) ---
 struct apply_ctx {
   uint32_t patch_addr, patch_len, patch_pos;
-#if defined(MOTA_STANDARD_PACK)
-  uint32_t unpacked, remaining, available;
+#if defined(MOTA_UPKR_DELTA)
+  uint32_t unpacked;
 #endif
   uint32_t ws_hi; // workspace = [APP_BASE, ws_hi)
 };
@@ -1090,67 +1089,48 @@ static int dt_stored(struct apply_ctx *c, void *dst, size_t n) {
   return DETOOLS_OK;
 }
 
-#if defined(MOTA_STANDARD_PACK)
-// Codec 3 leaves the detools header readable for MeshCore geometry checks.
-// Independent frames avoid retaining the whole patch or using loaned SRAM.
-static uint8_t dt_decoded[PAGE];
-static int     dt_frame(struct apply_ctx *c) {
-  static uint8_t input[PAGE];
-  uint16_t       stored;
-  uint32_t       n = c->remaining < PAGE ? c->remaining : PAGE;
-  if (dt_stored(c, &stored, sizeof(stored)) || !stored || stored > n ||
-      dt_stored(c, stored == n ? dt_decoded : input, stored) ||
-      (stored != n && !packed_boot_upkr(dt_decoded, n, input, stored))) {
-    return 0;
-  }
-  c->remaining -= n;
-  c->available = n;
-  return 1;
-}
-
-// Validate even the last frame before invalidating the application. The
-// handoff digest covers the stored bytes. Replay them on demand at apply.
-static int dt_prepare(struct apply_ctx *c) {
-  if (dt_stored(c, &c->unpacked, sizeof(c->unpacked)) || !c->unpacked || c->unpacked > 1024u * 1024u) {
-    return 0;
-  }
-  uint32_t start = c->patch_pos;
-  c->remaining   = c->unpacked;
-  while (c->remaining) {
-    if (!dt_frame(c)) {
-      return 0;
-    }
-  }
-  if (c->patch_pos != c->patch_len) {
-    return 0;
-  }
-  c->patch_pos = start;
-  c->remaining = c->unpacked;
-  c->available = 0;
-  return 1;
-}
+#if defined(DETOOLS_VALIDATED_CRLE)
+// Each refill consumes exactly one frame, including the final short one.
+// Reuse this buffer during preflight without touching retained storage.
+_Static_assert(DETOOLS_CRLE_BLOCK == PAGE, "CRLE refill must match one Upkr frame");
+static uint8_t dt_decoded[DETOOLS_CRLE_BLOCK];
 #endif
 
 static int dt_pr(void *arg, uint8_t *dst, size_t n) {
   struct apply_ctx *c = arg;
-#if defined(MOTA_STANDARD_PACK)
+#if defined(MOTA_UPKR_DELTA)
   if (c->unpacked) {
-    while (n) {
-      if (!c->available && !dt_frame(c)) {
-        return -DETOOLS_IO_FAILED;
-      }
-      uint32_t take = n < c->available ? n : c->available;
-      uint32_t pos  = c->unpacked - c->remaining - c->available;
-      memcpy(dst, dt_decoded + (pos % PAGE), take);
-      c->available -= take;
-      dst += take;
-      n -= take;
+    static uint8_t input[PAGE];
+    uint16_t       stored;
+    if (n > PAGE || dt_stored(c, &stored, sizeof(stored)) || !stored || stored > n ||
+        dt_stored(c, stored == n ? dst : input, stored) ||
+        (stored != n && !packed_boot_upkr(dst, n, input, stored))) {
+      return -DETOOLS_IO_FAILED;
     }
     return DETOOLS_OK;
   }
 #endif
   return dt_stored(c, dst, n);
 }
+
+#if defined(MOTA_UPKR_DELTA)
+// Codec 3 leaves the geometry header readable. Decode every frame before
+// invalidating the application, then replay the same stream during apply.
+static int dt_prepare(struct apply_ctx *c) {
+  if (dt_stored(c, &c->unpacked, sizeof(c->unpacked)) || !c->unpacked || c->unpacked > 1024u * 1024u) {
+    return 0;
+  }
+  uint32_t start = c->patch_pos;
+  for (uint32_t left = c->unpacked; left;) {
+    uint32_t n = left < PAGE ? left : PAGE;
+    if (dt_pr(c, dt_decoded, n)) return 0;
+    left -= n;
+  }
+  if (c->patch_pos != c->patch_len) return 0;
+  c->patch_pos = start;
+  return 1;
+}
+#endif
 
 struct mota_min {
   // Keep frequently tested flags in range of Thumb's narrow byte loads.
@@ -2375,7 +2355,7 @@ static bool ota_apply_requested(void) {
   const uint32_t workspace_span = mota_addr - APP_BASE;
 #endif
   struct apply_ctx                  c = {.patch_addr = m.payload_addr, .patch_len = m.payload_size};
-  struct detools_validated_geometry geometry;
+  struct detools_validated_geometry geometry = {0};
 #if defined(MOTA_SD_CARD) || defined(MOTA_QSPI_FLASH)
   const bool full_external = external && m.is_full;
 #elif defined(MOTA_TRACKER_SLOT)
@@ -2396,11 +2376,17 @@ static bool ota_apply_requested(void) {
     uint32_t body_len;
     uint8_t base_hash[32];
     bool     supported = m.codec_id == CODEC_INPLACE;
-#if defined(MOTA_STANDARD_PACK)
-    // A one-page SD06 package stays in internal flash. All larger
-    // packages require the authenticated retained handoff.
+#if defined(MOTA_UPKR_DELTA)
     if (m.codec_id == CODEC_INPLACE_UPKR) {
-      supported = restrict_app && (g_hybrid.container_total || (m.total <= PAGE && ota_resident_has_s140()));
+      // MeshCore verifies the signed package before arming the source.
+      supported = m.flags == MFLAG_SIGNED;
+  #if defined(MOTA_STANDARD_PACK)
+      // A paired SD06 app needs a retained handoff or one flash page
+      // with S140 intact. Ordinary receivers can also stage on NOR.
+      supported = supported && (restrict_app ? (g_hybrid.container_total ||
+                                                (m.total <= PAGE && ota_resident_has_s140()))
+                                              : m.target_id != MOTA_PACK_TARGET);
+  #endif
     }
 #endif
     if (m.is_full || !supported || m.image_size == 0 || m.image_size > app_limit - APP_BASE) {
@@ -2422,7 +2408,7 @@ static bool ota_apply_requested(void) {
     }
 #if defined(DETOOLS_VALIDATED_CRLE)
     c.patch_pos = geometry.header_size;
-  #if defined(MOTA_STANDARD_PACK)
+  #if defined(MOTA_UPKR_DELTA)
     if (m.codec_id == CODEC_INPLACE_UPKR && !dt_prepare(&c)) {
       gpregret2_set(0xB9);
       goto reject;
@@ -2480,12 +2466,12 @@ static bool ota_apply_requested(void) {
     if (!flash_page_write_verified(dest, (const uint32_t *)g_cache)) return fail_apply(0x9Au);
   }
   uint32_t body_size = c.patch_len - c.patch_pos;
-  #if defined(MOTA_STANDARD_PACK)
+  #if defined(MOTA_UPKR_DELTA)
   if (c.unpacked) {
     body_size = c.unpacked;
   }
   #endif
-  int r = detools_apply_validated_crle(&geometry, dt_mr, dt_mw, dt_me, dt_pr, body_size, &c);
+  int r = detools_apply_validated_crle(&geometry, dt_mr, dt_mw, dt_me, dt_pr, body_size, dt_decoded, &c);
 #else
   int r = detools_apply_patch_in_place_callbacks(dt_mr, dt_mw, dt_me, NULL,
                                                 NULL, dt_pr, (size_t)m.payload_size, &c);

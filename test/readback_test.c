@@ -781,7 +781,7 @@ int main(int argc, char** argv) {
     g_fault_erases_remaining = 0;
 
     // Codec identifiers are an explicit allowlist, not an invitation to feed an
-    // unknown payload to detools. This includes the withdrawn codec-3 format.
+    // unknown payload to detools. This unpacked fixture has no Upkr decoder.
     printf("[codec guard] unsupported codecs and capability mask: ");
     {
         const uint8_t original_codec = g_mota[64u];

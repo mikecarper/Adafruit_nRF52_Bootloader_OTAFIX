@@ -116,11 +116,14 @@ USB-capable board in the candidate qualification document. Add
 the runner then uses the same state-independent STOP/START terminal entry that
 is covered by the cross-role `uf2reset` tests.
 
-The internal, SD, and QSPI application tests also verify the advertised codec
-mask and reject unsupported codecs (including codec 3) before invalidating or
-changing the running application. Ordinary codec-2 updates, malformed detools
-geometry checks, and the existing full-image/bootloader-update safeguards remain
-covered. All native harnesses inherit `CFLAGS` for `make sanitize`.
+The internal, SD and QSPI application tests check the advertised codec mask
+and reject unsupported or unsigned Upkr deltas before changing the application.
+Run `python3 upkr_delta_test.py` for signed codec 3 coverage on packed loaders,
+including the combined RAK4631 storage selectors, ordinary RAK3401 NOR,
+malformed final frames and the SD06 S140 loan. The historical DEFLATE
+experiment also used ID 3. Its packages are incompatible with Upkr.
+The regression suite keeps ordinary codec 2, full-image, geometry and
+bootloader-update checks.
 
 Debug an arbitrary scenario (e.g. the real firmware that misbehaved on a device):
 

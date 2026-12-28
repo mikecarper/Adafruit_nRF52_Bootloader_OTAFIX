@@ -1,18 +1,27 @@
 # Signed Upkr deltas for OTAFIX 2.4.24 development builds
 
-Use this optional format with a matching SD06 MeshCore repeater on RAK3401
-Auto (target `5A340120`) or Heltec T096 (`5A009620`). Check for `MCRFPK06`
-in `ota resident` and bit 3 in the `ota self` codec mask (normally `0xd`).
-Both the installed application and bootloader must support codec 3.
-Use an ordinary signed in-place update to install a compatible receiver
-first. OTAFIX 2.4.23 accepts ordinary codec 2 deltas.
+All packed nRF52840 board profiles support signed Upkr in-place application
+deltas (codec 3). The bootloader reads the same frames from internal flash,
+retained RAM, SD or QSPI. The selected board and application must already
+support the storage medium. This feature does not require an S140 loan.
+
+Install a compatible MeshCore receiver using an ordinary update first.
+Check for bit 3 in the `ota self` codec mask (normally `0xd`). An older
+app can display its loader's mask even if the app cannot handle codec 3.
+Use codec 2 with older receivers or OTAFIX 2.4.23. The SD06 S140 storage
+extension is still specific to RAK3401 Auto and Heltec T096. It requires
+a paired receiver reporting `MCRFPK06` in `ota resident`.
 
 Use the nRF52 Upkr revision in [requirements-packed.txt](../tools/requirements-packed.txt)
 on the packaging host. With the corresponding motatool build, select
 `--patch-type in-place-upkr` and supply the same base, target and signing key
-as for `in-place`. Size against live staging estimates. The usual SD06
+as for `in-place`. Both images must carry nRF52 layout records and matching
+hardware and target IDs. Size against live staging estimates. The usual SD06
 maximum application size of 696 KiB including EndF still applies. Compression
-depends on the two images. Compare complete container lengths before sending.
+depends on the two images. Check the full file size for staging. To minimize
+radio packets, compare the number of DATA fragments, requests, proofs and
+manifest packets for each candidate. The 2 KiB transport encoder can send
+already-compressed blocks verbatim.
 
 ## Stored format
 
@@ -36,7 +45,8 @@ buffers outside retained staging memory. S140 backup and restore use the
 existing SD06 path. An interruption during application rewrite can still
 require DFU recovery.
 
-Run `python3 test/upkr_delta_test.py` for the host simulation. To exercise
+Run `python3 test/upkr_delta_test.py` for signed internal, SD and QSPI host
+simulations, including malformed final frames and ordinary RAK3401 NOR. To exercise
 an actual motatool pair of 696 KiB images, place them in one directory as
 `app1.bin` and `app2.bin`. Pass that directory as `--pack` to
 `test/s140_pack_test.py --standard --board rak3401 --delta update.mota`
