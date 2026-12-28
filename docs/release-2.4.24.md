@@ -1,5 +1,8 @@
 # OTAFIX 2.4.24
 
+**Withdrawn.** These notes describe the 2.4.24 build. For current downloads
+and installation instructions, see the [stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
+
 All 23 standard nRF52840 bootloaders can apply [signed Upkr application
 deltas](upkr-deltas.md) from the storage their boards support. The bootloader
 expands the patch a frame at a time during installation. MeshCore can still
