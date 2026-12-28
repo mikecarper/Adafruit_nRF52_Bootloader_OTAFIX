@@ -1,6 +1,6 @@
 # Adafruit nRF52 Bootloader with Enhanced OTA DFU
 
-## OTAFIX 2.4.23 candidate
+## OTAFIX 2.4.23
 
 The [2.4.23 changes](docs/release-2.4.23.md) add temporary update space on
 RAK3401 Auto and Heltec T096. MeshTracker X1 and T1000-E can stage full
@@ -8,6 +8,8 @@ and delta LoRa application updates on external flash with matching firmware.
 
 **RAK3401 Auto and Heltec T096** use the board-specific **`-bl.zip`** for
 Nordic bootloader updates starting with 2.4.23. Keep S140 6.1.1 installed.
+The combined ZIP is for stack extraction. Back up settings and have the
+matching application ready in case it needs to be reinstalled.
 
 [Experimental GP37 installation](docs/gp37-field.md) covers the RAK3401 and T096 test builds.
 
@@ -81,7 +83,7 @@ for current bridges. It includes the legacy MeshCore Bluetooth DFU reset
 fallback. The [historical 2.4.11 correction](docs/release-2.4.11-recovery-correction.md)
 records its original Nordic nRF Connect and MeshCore Open qualification,
 including unchanged settings and the one-time DFU ZIP bootstrap for older
-applications without `EndF`. The 2.4.21 release retains those protections.
+applications without `EndF`. The 2.4.23 release retains those protections.
 
 ## Updating an application
 
