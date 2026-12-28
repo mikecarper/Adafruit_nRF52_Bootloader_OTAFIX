@@ -1,4 +1,4 @@
-# Upkr deltas for OTAFIX 2.4.24
+# Upkr deltas for OTAFIX
 
 All packed nRF52840 board profiles support signed or unsigned Upkr in-place application
 deltas (codec 3). The bootloader reads the same frames from internal flash,
@@ -11,6 +11,12 @@ app can display its loader's mask even if the app cannot handle codec 3.
 Use codec 2 with older receivers or OTAFIX 2.4.23. The SD06 S140 storage
 extension is still specific to RAK3401 Auto and Heltec T096. It requires
 a paired receiver reporting `MCRFPK06` in `ota resident`.
+
+On these SD06 boards, a complete Upkr `.mota` of at most 4096 bytes fits
+in the last staging page. With S140 compressed, the loader preserves that
+page for an approved update on a software reset, then restores S140 on
+the next boot. Larger SD06 deltas use the hybrid flash and RAM handoff.
+On loaders without the single-page fix, leave S140 intact for small deltas.
 
 Use the nRF52 Upkr revision in [requirements-packed.txt](../tools/requirements-packed.txt)
 on the packaging host. With the corresponding motatool build, select
@@ -25,7 +31,7 @@ already-compressed blocks verbatim.
 
 ## Stored format
 
-Application format 2, signed delta, codec 3. The detools in-place CRLE
+Application format 2, signed or unsigned delta, codec 3. The detools in-place CRLE
 header (0x12 and its five sizes) stays readable. The rest is framed as follows.
 
 1. A little-endian uint32 gives the original CRLE body length, 1 to 1048576 bytes.

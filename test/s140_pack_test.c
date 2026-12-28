@@ -170,9 +170,10 @@ enum {
   low       = GP37_LOW_RAM_PAGES * PAGE,
   base_size = 212 * 1024 + low
 };
-static unsigned stage(uint8_t *input, unsigned total) {
+static unsigned stage(uint8_t *input, unsigned total, bool packed) {
+  app_size = MOTA_RESIDENT_APP_SIZE;
   if (total <= PAGE) {
-    memcpy(flash, original, sizeof flash);
+    memcpy(flash, packed ? loaned : original, sizeof flash);
     const unsigned start = MOTA_NRF52_APP_END - PAGE;
     memcpy(flash + start, input, total);
     memcpy(flash + start + offsetof(mota_fixed_header_t, approval), "APRV", 4);
@@ -180,6 +181,7 @@ static unsigned stage(uint8_t *input, unsigned total) {
     assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_READY && !writes);
     return 0;
   }
+  assert(packed);
   memcpy(flash, loaned, sizeof flash);
   // Mirror the receiver's page-rounded flash prefix. The final frame can
   // cross any of the retained, workspace, low RAM, pre-app or FS boundaries.
@@ -229,12 +231,63 @@ static unsigned stage(uint8_t *input, unsigned total) {
 static void reject(uint8_t *input, unsigned total, unsigned offset, unsigned mask, unsigned code) {
   // A fresh digest exercises loader validation independently of transport integrity.
   input[offset] ^= mask;
-  stage(input, total);
+  stage(input, total, total > PAGE);
   assert(!ota_delta_check_and_apply() && valid && result == code);
   assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
   input[offset] ^= mask;
 }
+
+static void check_page_recovery(uint8_t *input, unsigned total) {
+  app_size             = MOTA_RESIDENT_APP_SIZE;
+  const unsigned start = MOTA_NRF52_APP_END - PAGE;
+  // Missing approval, a different board and a bad trailer must all restore S140.
+  const unsigned corrupt[] = {offsetof(mota_fixed_header_t, approval), offsetof(mota_fixed_header_t, target_id),
+                              total - 1};
+  for (unsigned i = 0; i < sizeof corrupt / sizeof corrupt[0]; ++i) {
+    memcpy(flash, loaned, sizeof flash);
+    memcpy(flash + start, input, total);
+    memcpy(flash + start + offsetof(mota_fixed_header_t, approval), "APRV", 4);
+    flash[start + corrupt[i]] ^= 1;
+    result = GPREGRET2_OTA_STAGE_EXPANDED;
+    assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_RESET && !request);
+    assert(!memcmp(flash, original, SDPACK_UPPER));
+  }
+
+  // A valid handoff still goes through the normal base check before app erase.
+  input[offsetof(mota_fixed_header_t, base_hash)] ^= 1;
+  stage(input, total, true);
+  input[offsetof(mota_fixed_header_t, base_hash)] ^= 1;
+  assert(!ota_delta_check_and_apply() && !request && valid && result == 0xB5);
+  assert(boot(0) == OTA_RESIDENT_RESET);
+  assert(!memcmp(flash, original, SDPACK_UPPER));
+}
 #endif
+
+static void apply_staged(uint8_t *input, unsigned total, const uint8_t *expected, unsigned new_size, bool packed) {
+  const mota_fixed_header_t *header = (const mota_fixed_header_t *)input;
+  unsigned                   fs     = stage(input, total, packed);
+#ifdef MOTA_GP37_RETAIN_LOW_RAM
+  // Losing a retained byte must reject the staged file before app erase.
+  if (total > PAGE) {
+    uint8_t *byte = total >= base_size ? sdpack_block + low - 1 : retained;
+    *byte ^= 1;
+    assert(!ota_delta_check_and_apply() && valid && !writes);
+    assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
+    stage(input, total, packed);
+  }
+#endif
+  patching = true;
+  assert(ota_delta_check_and_apply() && valid && !request && result == 0xB8);
+  patching = false;
+  if (packed) {
+    assert(boot(0) == OTA_RESIDENT_RESET);
+  }
+  assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
+  assert(!memcmp(flash, original, APP_BASE) && app_size == new_size && !memcmp(flash + APP_BASE, expected, new_size));
+  assert(!memcmp(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs));
+  printf("Applied %s codec %u delta (%u bytes, S140 %s), verified app and S140\n",
+         header->flags & MFLAG_SIGNED ? "signed" : "unsigned", header->codec_id, total, packed ? "packed" : "intact");
+}
 
 static void apply(const char *delta, const char *next) {
   static uint8_t input[base_size + 6 * PAGE], expected[RESIDENT_APP_LIMIT];
@@ -248,8 +301,8 @@ static void apply(const char *delta, const char *next) {
   unsigned new_size = fread(expected, 1, sizeof expected, f);
   assert(new_size && fgetc(f) == EOF);
   fclose(f);
-  const mota_fixed_header_t *header = (const mota_fixed_header_t *)input;
 #ifdef MOTA_STANDARD_PACK
+  const mota_fixed_header_t *header = (const mota_fixed_header_t *)input;
   assert(g_mota_bl_info.codec_mask & (1u << CODEC_INPLACE_UPKR));
   if (header->codec_id == CODEC_INPLACE_UPKR) {
     unsigned end = total - sizeof(TRAILER);
@@ -271,29 +324,13 @@ static void apply(const char *delta, const char *next) {
     reject(input, total, pos, 1, 0xB9); // short or trailing final frame
   }
 #endif
-  unsigned fs = stage(input, total);
-#ifdef MOTA_GP37_RETAIN_LOW_RAM
-  // Losing a retained byte must reject the staged file before app erase.
-  if (total > PAGE) {
-    uint8_t *byte = total >= base_size ? sdpack_block + low - 1 : retained;
-    *byte ^= 1;
-    assert(!ota_delta_check_and_apply() && valid && !writes);
-    assert(!memcmp(flash + APP_BASE, original + APP_BASE, RESIDENT_APP_LIMIT));
-    stage(input, total);
+  apply_staged(input, total, expected, new_size, total > PAGE);
+#ifdef MOTA_STANDARD_PACK
+  if (total <= PAGE && header->codec_id == CODEC_INPLACE_UPKR) {
+    check_page_recovery(input, total);
+    apply_staged(input, total, expected, new_size, true);
   }
 #endif
-  patching = true;
-  assert(ota_delta_check_and_apply() && valid);
-  patching = false;
-  if (total > PAGE) {
-    assert(boot(0) == OTA_RESIDENT_RESET);
-  }
-  assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
-  assert(!memcmp(flash, original, APP_BASE) && app_size == new_size && !memcmp(flash + APP_BASE, expected, new_size));
-  assert(!memcmp(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs));
-  printf("Applied %s codec %u delta (%u bytes, S140 %s), verified app and S140\n",
-         header->flags & MFLAG_SIGNED ? "signed" : "unsigned", header->codec_id, total,
-         total <= PAGE ? "intact" : "packed");
 }
 
 int main(int argc, char **argv) {
@@ -341,7 +378,7 @@ int main(int argc, char **argv) {
     assert(boot(request) == OTA_RESIDENT_READY && ota_resident_has_s140());
     assert(ota_resident_ble_allowed(request == DFU_MAGIC_OTA_RESET) == (i == 0));
   }
-  // A stale apply without the matching RAM stage must not skip restore.
+  // A stale apply without a staging marker must not skip restore.
   memcpy(flash, loaned, sizeof flash);
   result = 0;
   assert(boot(GPREGRET_OTA_APPLY) == OTA_RESIDENT_RESET && !request);

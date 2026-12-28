@@ -289,10 +289,24 @@ int ota_resident_boot(void) {
     return OTA_RESIDENT_READY;
   }
   bool lower = sdpack_valid(SDPACK_LOWER);
-  // Only this specific warm, paired handoff may still need the delta bytes.
-  if (lower && resident_is_paired && software && trigger == GPREGRET_OTA_APPLY &&
-      gpregret2_get() == GPREGRET2_OTA_STAGE_HYBRID) {
-    return OTA_RESIDENT_READY;
+  // Restoring the upper S140 copy would overwrite the staged delta.
+  // Defer only for a warm, paired apply with a verified lower copy.
+  if (lower && resident_is_paired && software && trigger == GPREGRET_OTA_APPLY) {
+    const uint32_t stage = gpregret2_get();
+    if (stage == GPREGRET2_OTA_STAGE_HYBRID) {
+      return OTA_RESIDENT_READY;
+    }
+#if defined(MOTA_STANDARD_PACK) && defined(MOTA_UPKR_DELTA)
+    // SD06 uses the last flash page alone when the whole file fits.
+    // Never search lower pages for a stale approval during recovery.
+    if (stage == GPREGRET2_OTA_STAGE_EXPANDED) {
+      struct mota_min m;
+      if (parse_mota_at(MOTA_NRF52_APP_END - PAGE, MOTA_NRF52_APP_END, &m) && m.approved && m.format_ver == 2 &&
+          !(m.flags & ~MFLAG_SIGNED) && m.codec_id == CODEC_INPLACE_UPKR && m.target_id == MOTA_PACK_TARGET) {
+        return OTA_RESIDENT_READY;
+      }
+    }
+#endif
   }
   if (!sdpack_valid(SDPACK_UPPER)) {
     if (!lower) {

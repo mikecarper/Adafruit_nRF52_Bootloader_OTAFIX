@@ -2375,11 +2375,12 @@ static bool ota_apply_requested(void) {
 #if defined(MOTA_UPKR_DELTA)
     if (m.codec_id == CODEC_INPLACE_UPKR) {
   #if defined(MOTA_STANDARD_PACK)
-      // A paired SD06 app needs a retained handoff or one flash page
-      // with S140 intact. Ordinary receivers can also stage on NOR.
-      supported = restrict_app ? (g_hybrid.container_total ||
-                                  (m.total <= PAGE && ota_resident_has_s140()))
-                               : m.target_id != MOTA_PACK_TARGET;
+      // With S140 packed, resident boot preserves only a hybrid handoff
+      // or a single approved page at the expanded staging ceiling.
+      supported = restrict_app
+                    ? (g_hybrid.container_total ||
+                       (m.total <= PAGE && (ota_resident_has_s140() || mota_addr == MOTA_NRF52_APP_END - PAGE)))
+                    : m.target_id != MOTA_PACK_TARGET;
   #else
       supported = true;
   #endif

@@ -121,7 +121,8 @@ and reject unsupported codecs and malformed frames before changing the applicati
 Run `python3 upkr_delta_test.py` for signed and unsigned codec 3 coverage,
 including the RAK4631 storage selectors and ordinary RAK3401 NOR. On
 RAK3401 Auto and Heltec T096, the SD06 tests apply a one-page delta with
-S140 intact and a larger delta with S140 temporarily compressed. They compare
+S140 both intact and compressed, then exercise a larger hybrid delta. They
+check that an unapproved page still triggers S140 restoration and compare
 the installed app and restored S140 with the original input files. The host
 simulates receiver approval. A passing test does not establish that a particular
 MeshCore receiver will approve an unsigned package over LoRa. The historical DEFLATE
