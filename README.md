@@ -1,17 +1,20 @@
 # Adafruit nRF52 Bootloader with Enhanced OTA DFU
 
-## OTAFIX 2.4.23
+## OTAFIX 2.4.24
 
-The [2.4.23 changes](docs/release-2.4.23.md) add temporary update space on
-RAK3401 Auto and Heltec T096. MeshTracker X1 and T1000-E can stage full
-and delta LoRa application updates on external flash with matching firmware.
+[Signed Upkr application deltas](docs/upkr-deltas.md) can reduce LoRa traffic
+on all 23 standard nRF52840 profiles, including boards with SD or QSPI storage.
+Install a compatible MeshCore receiver first. Keep using ordinary in-place
+deltas with older receivers, even if the bootloader reports `codecs=0xd`.
+See the [2.4.24 release notes](docs/release-2.4.24.md) for measured packet counts.
 
 **RAK3401 Auto and Heltec T096** use the board-specific **`-bl.zip`** for
 Nordic bootloader updates starting with 2.4.23. Keep S140 6.1.1 installed.
 The combined ZIP is for stack extraction. Back up settings and have the
 matching application ready in case it needs to be reinstalled.
 
-[Upkr application deltas](docs/upkr-deltas.md) target 2.4.24 development builds.
+The [2.4.23 storage guide](docs/release-2.4.23.md) covers temporary S140 compression
+and the external flash used by MeshTracker X1 and T1000-E.
 
 [Experimental GP37 installation](docs/gp37-field.md) covers the RAK3401 and T096 test builds.
 
@@ -85,7 +88,7 @@ for current bridges. It includes the legacy MeshCore Bluetooth DFU reset
 fallback. The [historical 2.4.11 correction](docs/release-2.4.11-recovery-correction.md)
 records its original Nordic nRF Connect and MeshCore Open qualification,
 including unchanged settings and the one-time DFU ZIP bootstrap for older
-applications without `EndF`. The 2.4.23 release retains those protections.
+applications without `EndF`. These protections remain in 2.4.24.
 
 ## Updating an application
 
@@ -1373,7 +1376,7 @@ its target ID matches the current combined profile. Use the manifest for
 all other boards and verify file checksums before installation.
 
 If you installed the wrong bootloader, follow the
-[board recovery instructions](docs/recovery-allow-all.md). The 2.4.23
+[board recovery instructions](docs/recovery-allow-all.md). Since 2.4.23, the
 RAK3401 Auto and T096 loaders reject DFU packages containing a SoftDevice.
 
 ---

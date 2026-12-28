@@ -1,4 +1,4 @@
-# Signed Upkr deltas for OTAFIX 2.4.24 development builds
+# Signed Upkr deltas for OTAFIX 2.4.24
 
 All packed nRF52840 board profiles support signed Upkr in-place application
 deltas (codec 3). The bootloader reads the same frames from internal flash,
