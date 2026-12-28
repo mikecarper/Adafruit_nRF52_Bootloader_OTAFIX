@@ -148,6 +148,17 @@ def load_board_profile(board: str, root: Path = REPOSITORY_ROOT) -> BoardProfile
     if not header_path.is_file():
         raise HilError(f"unknown board or missing board.h: {board}")
     header = header_path.read_text(encoding="ascii")
+    # Adaptive RAK and SD Tower profiles inherit USB IDs from a sibling.
+    # Keep local definitions first and respect explicit removals.
+    parents = re.findall(r'^\s*#include\s+"\.\./([a-zA-Z0-9_]+)/board\.h"', header, re.MULTILINE)
+    if len(parents) > 1:
+        raise HilError(f"ambiguous parent board for {board}")
+    if parents:
+        parent = header_path.parent.parent / parents[0] / "board.h"
+        inherited = parent.read_text(encoding="ascii")
+        for name in re.findall(r"^\s*#undef\s+(\w+)", header, re.MULTILINE):
+            inherited = re.sub(rf"^\s*#define\s+{re.escape(name)}\b.*$", "", inherited, flags=re.MULTILINE)
+        header += "\n" + inherited
     cmake_path = header_path.with_name("board.cmake")
     if not cmake_path.is_file():
         raise HilError(f"board has no board.cmake: {board}")

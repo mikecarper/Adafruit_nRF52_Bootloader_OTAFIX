@@ -1,6 +1,7 @@
 # Bootloader `.mota` apply - host simulation test
 
-Current release: [OTAFIX 2.4.13](../docs/release-2.4.13.md). See the [2.4.13 release qualification](../docs/release-2.4.13.md#qualification) for build and hardware results.
+See the [2.4.23 candidate checks](../docs/release-2.4.23.md) and the
+[latest published release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
 Validates the nRF52 in-place delta apply (`src/ota_delta.c` + the vendored `detools` decoder + `sha256`)
 **on the host, without hardware**. It compiles the real `ota_delta_check_and_apply()` with the
@@ -70,10 +71,10 @@ This RAK3401 example uses S140 6.1.1's
 
 ```bash
 python3 tools/uf2_drive_hil.py \
-  --board wiscore_rak3401 \
+  --board wiscore_rak3401_auto \
   --port /dev/serial/by-id/usb-EXACT_RAK3401_ID \
   --serial EXACT_NONRESERVED_RADIO_SERIAL \
-  --application /path/to/RAK_4631_repeater.uf2 \
+  --application /path/to/RAK_3401_repeater.uf2 \
   --sha256 EXACT_64_CHARACTER_SHA256 \
   --family 0xADA52840 \
   --app-base 0x26000 \

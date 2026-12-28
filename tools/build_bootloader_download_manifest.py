@@ -18,7 +18,7 @@ def build_manifest(release, mapping):
     if mapping.get("schemaVersion") != 1 or mapping.get("repository") != repo:
         raise ValueError("unsupported board mapping")
     tag = release["tag_name"]
-    label, _, _ = version_from_tag(tag)
+    label, _, packed = version_from_tag(tag)
     release_url = f"https://github.com/{repo}/releases/tag/{tag}"
     if release.get("draft") or release.get("html_url") != release_url:
         raise ValueError("expected a published OTAFIX release")
@@ -55,11 +55,16 @@ def build_manifest(release, mapping):
             storage = next(kind.lower() for kind in ("INTERNAL", "QSPI", "SD")
                            if f"set(MOTA_{kind}_BOOTLOADER_UPDATE ON)" in cmake)
         files = {}
-        for kind in ("uf2", "zip", "hex"):
-            pattern = (f"update-{board}_bootloader-{tag}_mbr.uf2" if kind == "uf2"
-                       else f"{board}_bootloader-{tag}_s140_")
+        prefix = f"{board}_bootloader-{tag}"
+        exact = {"uf2": f"update-{prefix}_mbr.uf2"}
+        # MOTASD06 keeps the resident S140. Retain the combined archive for
+        # stack extraction, never for this upgrade.
+        if packed >= 0x020417FF and board in {"heltec_t096", "wiscore_rak3401_auto"}:
+            exact["bootloaderZip"] = f"{prefix}-bl.zip"
+        for kind in (*exact, "zip", "hex"):
+            pattern = prefix + "_s140_"
             matches = [asset for asset in release["assets"]
-                       if (asset["name"] == pattern if kind == "uf2" else
+                       if (asset["name"] == exact[kind] if kind in exact else
                            asset["name"].startswith(pattern) and
                            re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+\." + kind,
                                         asset["name"][len(pattern):]))]
@@ -94,7 +99,8 @@ def main():
     args.output.write_bytes(data)
     args.output.with_name(args.output.name + ".sha256").write_text(
         hashlib.sha256(data).hexdigest() + "  " + args.output.name + "\n", encoding="ascii")
-    print(f"Wrote {len(manifest['profiles'])} profiles / {3 * len(manifest['profiles'])} direct bootloader downloads")
+    count = sum(len(profile["files"]) for profile in manifest["profiles"])
+    print(f"Wrote {len(manifest['profiles'])} profiles / {count} direct bootloader downloads")
 
 
 if __name__ == "__main__":

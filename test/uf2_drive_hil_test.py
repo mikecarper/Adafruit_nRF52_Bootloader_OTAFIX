@@ -271,6 +271,13 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(profile.volume_label, "RAK3401")
         self.assertEqual(profile.application_limit, APP_LIMIT)
 
+    def test_inherited_usb_ids_keep_local_drive_identity(self) -> None:
+        rak = hil.load_board_profile("wiscore_rak3401_auto")
+        self.assertEqual((rak.boot_vid, rak.boot_pid), ("239a", "0029"))
+        self.assertEqual((rak.volume_label, rak.board_id, rak.product_name), ("3401A", "3401A", "RAK3401"))
+        tower = hil.load_board_profile("heltec_mesh_tower_v2_sdcard")
+        self.assertEqual((tower.boot_vid, tower.boot_pid, tower.volume_label), ("239a", "0071", "HT-n5262"))
+
 
 class CopyAndKernelTests(unittest.TestCase):
     def test_exclusive_usb_path_claim_survives_node_and_serial_changes(self) -> None:

@@ -1,6 +1,13 @@
 # Adafruit nRF52 Bootloader with Enhanced OTA DFU
 
-## OTAFIX 2.4.21
+## OTAFIX 2.4.23 candidate
+
+The [2.4.23 changes](docs/release-2.4.23.md) add temporary update space on
+RAK3401 Auto and Heltec T096. MeshTracker X1 and T1000-E can stage full
+and delta LoRa application updates on external flash with matching firmware.
+
+**RAK3401 Auto and Heltec T096** use the exact board’s **`-bl.zip`** for
+Nordic bootloader updates starting with 2.4.23. Keep S140 6.1.1 installed.
 
 [Experimental GP37 installation](docs/gp37-field.md) covers the RAK3401 and T096 test builds.
 
@@ -9,14 +16,14 @@ Keep its matched packages separate from the GP37 repeater build.
 
 [2.4.22 build notes](docs/release-2.4.22.md) cover bootloader UF2 updates when there is no separate 40 KiB slot.
 
-[Download 2.4.21](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.21) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
+[Download the latest stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
 Choose the exact board and back up your application and settings first.
 See the [release notes](docs/release-2.4.21.md) for application size limits,
 compatibility and recovery. See [RAK3401 recovery](docs/rak3401-legacy-handoff.md)
 for failed upgrades.
 
 For the first upgrade from 2.4.15 or earlier, use a supported USB or LoRa
-bootloader update. Standard 2.4.21 can receive future bootloader updates
+bootloader update. Standard 2.4.21 and later can receive future bootloader updates
 over Secure Bluetooth on compatible boards. The optional
 [2.4.18 signed-only edition](docs/release-2.4.18-signed-only.md) requires a
 personal key for Nordic application updates.
@@ -68,8 +75,8 @@ before using it: first install the bridge matching the **installed bootloader**,
 then the normal bootloader matching the **physical board**. Recovery packages are
 separately labelled and must not be left installed for normal operation.
 
-Use `OTAFIX-2.4.21-R_recovery.zip` from the
-[2.4.21 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.21)
+Use the `-R_recovery.zip` archive from the
+[latest stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest)
 for current bridges. It includes the legacy MeshCore Bluetooth DFU reset
 fallback. The [historical 2.4.11 correction](docs/release-2.4.11-recovery-correction.md)
 records its original Nordic nRF Connect and MeshCore Open qualification,
@@ -89,7 +96,7 @@ ZIPs on the same radio. Choose the format that matches the updater and board.
 | USB drag-and-drop | Application UF2 for the board |
 
 **Back up your node identity, settings, contacts and channels before flashing.**
-In 2.4.21, single-bank nRF52840 application updates
+Single-bank nRF52840 application updates
 over UF2 or Nordic DFU can overwrite stored data without prompting. With S140
 6.1.1, an application starting at `0x26000` can use **824 KiB** up to the
 bootloader at `0xF4000`. That is 3,296 blocks in an application-only UF2.
@@ -518,7 +525,7 @@ candidates are not release artifacts.
 
   Internal bootloader updates require nRF52840 Make/CMake definitions proving the fixed layout and exact staging backend. [The supported target inventory](supported_boards.md#internal-app-preserving-bootloader-update-identities) includes MeshTracker X1's dedicated S140 7.3.0 internal-staging profile included in 2.4.13. The X1 uses external flash for compatible saved application slots. Full application mOTA remains unsupported on its internal staging profile. `tools/check_internal_bootloader_targets.py` validates canonical identities and derived-target collision freedom. Populated flash alone does not authorize another board's QSPI mapping or an external-staging application handoff: use an exact matching profile and storage contract. The non-watch GAT562 carriers use internal staging; Watch13 needs its dedicated QSPI profile. Other pending ports remain excluded from normal releases as recorded in the [coverage audit](docs/meshcore-hardware-coverage.md).
 
-  X1's promotion covers bootloader builds and exact-profile package support. A matching released internal-staging MeshCore application and its LoRa bootloader-update handoff still require separate integration; this promotion does not enable that application path.
+  Starting in 2.4.23, compatible X1 and T1000-E receivers can stage full application images and deltas on [external LittleFS](docs/meshtracker-x1-qualification.md). Bootloader self-updates retain their internal staging identity.
 
 - **MeshTower V2 microSD bootloader self-update**
   The exact `heltec_mesh_tower_v2_sdcard` target can accept signed format-3 bootloader packages from the contiguous raw-sector SD run named by the retained-RAM authorization above. Its identity is board ID `0x239A0071`, device name `TOWER_V2_OTA`, hardware ID `NRF_BL_239A0071_TOWER_V2_OTA`, and package target `0x1150F50E`. The installed and candidate `MOTABLDR` capability profile is exactly `0x09` (`SD|BOOT_UPDATE`), and bootloader apply uses the distinct `GPREGRET2=0x53` source marker. The LoRa packet type remains `0x0C`.

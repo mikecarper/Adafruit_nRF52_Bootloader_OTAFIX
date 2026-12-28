@@ -1,0 +1,28 @@
+# OTAFIX 2.4.23
+
+- **RAK3401 Auto and Heltec T096** can temporarily use 48 KiB more flash and 20 KiB more RAM for compatible MeshCore LoRa updates. Legacy and Secure Bluetooth DFU remain available.
+- **MeshTracker X1 and T1000-E** can receive full applications and deltas over LoRa using external flash. Both need matching MeshCore firmware.
+
+**Upgrading a RAK3401 Auto or T096 by Nordic DFU?** Use your board’s **`-bl.zip`** and keep S140 6.1.1 installed. Back up settings and keep the matching application ready.
+
+<details>
+<summary>Storage, compatibility and recovery</summary>
+
+The same 23 standard profiles fit in the existing 40 KiB bootloader area.
+RAK3401 Auto and T096 compress S140 locally for compatible updates.
+The loader checks the restored stack before Bluetooth starts. These profiles
+reject DFU packages that include a SoftDevice. The combined HEX remains
+available for initial programming. Use the [standard compression guide](gp37-field.md#standard-bootloaders)
+for details.
+
+The trackers use up to 1 MiB of available LittleFS space for the signed
+application package. X1 shares its existing filesystem. T1000-E shares
+the Reader volume and keeps saved builds in their existing raw storage.
+Bootloader self-updates still use internal staging. See the
+[tracker storage guide](meshtracker-x1-qualification.md).
+
+If the device stays in DFU after a bootloader update, install its matching
+application. See [USB update behavior](release-2.4.22.md) and
+[Bluetooth mode selection](release-2.4.21.md).
+
+</details>

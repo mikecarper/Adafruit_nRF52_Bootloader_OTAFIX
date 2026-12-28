@@ -80,12 +80,21 @@ def get_standard(tag, board):
     if len(matches) != 1:
         raise ValueError(f"unknown exact board profile {board!r}; use --list")
     profile = matches[0]
-    file = profile["files"]["zip"]
+    version = tuple(map(int, source["tag_name"].split("OTAFIX")[1].split(".")))
+    preserve = (version >= (2, 4, 23)
+                and board in {"heltec_t096", "wiscore_rak3401_auto"})
+    file = profile["files"].get("bootloaderZip" if preserve else "zip")
+    prefix = f"{board}_bootloader-{source['tag_name']}"
+    if preserve:
+        if not file or file["name"] != prefix + "-bl.zip":
+            raise ValueError("expected the exact board's bootloader-only ZIP")
+    elif not file or not re.fullmatch(re.escape(prefix) + r"_s140_\d+\.\d+\.\d+\.zip", file["name"]):
+        raise ValueError("expected the exact board's combined S140 ZIP")
     data, asset = release_asset(source, file["name"])
     if (file["url"], file["size"], "sha256:" + file["sha256"]) != (
             asset["browser_download_url"], asset["size"], asset["digest"]):
         raise ValueError("standard DFU ZIP differs from the board manifest")
-    return source["tag_name"], profile, data
+    return source["tag_name"], {**profile, "download": file}, data
 
 
 def bootloader_crc(image):
@@ -109,13 +118,19 @@ def personalize(template, standard, public_key, expected_name):
             raise ValueError("invalid standard DFU ZIP")
         manifest = json.loads(archive.read("manifest.json"))
         dfu = manifest["manifest"]
-        item = dfu["softdevice_bootloader"]
+        standalone = "bootloader" in dfu
+        kind = "bootloader" if standalone else "softdevice_bootloader"
+        if set(dfu) != {"dfu_version", kind}:
+            raise ValueError("expected one bootloader component")
+        item = dfu[kind]
         payload = archive.read(item["bin_file"])
         init = bytearray(archive.read(item["dat_file"]))
-    sd_size = item["sd_size"]
-    if (dfu["dfu_version"] != 0.5 or sd_size <= 0 or item["bl_size"] != IMAGE_SIZE
+    sd_size = 0 if standalone else item["sd_size"]
+    if (dfu["dfu_version"] != 0.5
+            or (standalone and ("sd_size" in item or "bl_size" in item or b"MOTASD06" not in payload))
+            or (not standalone and (sd_size <= 0 or item["bl_size"] != IMAGE_SIZE))
             or len(payload) != sd_size + IMAGE_SIZE or len(init) < 12):
-        raise ValueError("expected matching standard SoftDevice/bootloader ZIP")
+        raise ValueError("expected matching standard bootloader ZIP")
     count, = struct.unpack_from("<H", init, 8)
     if len(init) != 12 + 2 * count or int.from_bytes(init[-2:], "little") != binascii.crc_hqx(payload, 0xFFFF):
         raise ValueError("invalid standard DFU init packet")
@@ -313,7 +328,7 @@ def main():
                 flash_zip(output, args.port)
             return 0
         tag, profile, data = get_standard(args.tag, args.board)
-        name = profile["files"]["zip"]["name"]
+        name = profile["download"]["name"]
         if args.signed_only:
             template, _ = release_asset(release(f"S_{tag}"),
                                         f"{args.board}_bootloader-{tag}-secure-template.bin")

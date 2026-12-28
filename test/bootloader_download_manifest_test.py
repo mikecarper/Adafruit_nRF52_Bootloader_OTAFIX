@@ -6,12 +6,14 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from build_bootloader_download_manifest import build_manifest
 from build_bootloader_mota_release import LEGACY_RAK_PROFILES
 from check_board_coverage import lookup_product, product_index
+import otafix_bootloader as cli
 
 
 class DownloadManifestTests(unittest.TestCase):
@@ -44,6 +46,48 @@ class DownloadManifestTests(unittest.TestCase):
             self.assertEqual(storage, profiles[board]["storage"])
             self.assertEqual({"uf2", "zip", "hex"}, set(profiles[board]["files"]))
         self.assertEqual("4631_DFU", profiles["wiscore_rak4631_auto"]["deviceName"])
+
+    def test_resident_stack_profiles_require_the_exact_bootloader_only_zip(self):
+        self.release = json.loads(json.dumps(self.release).replace("2.4.10", "2.4.23"))
+        boards = {"wiscore_rak3401_auto", "heltec_t096"}
+        for board in boards:
+            asset = next(a for a in self.release["assets"] if a["name"].startswith(board + "_")
+                         and a["name"].endswith(".zip"))
+            self.release["assets"].append(json.loads(json.dumps(asset).replace("_s140_6.1.1.zip", "-bl.zip")))
+        profiles = build_manifest(self.release, self.mapping)["profiles"]
+        self.assertEqual({p["id"] for p in profiles if "bootloaderZip" in p["files"]}, boards)
+        for profile in profiles:
+            if profile["id"] in boards:
+                self.assertTrue(profile["files"]["zip"]["name"].endswith("_s140_6.1.1.zip"))
+                self.assertTrue(profile["files"]["bootloaderZip"]["name"].endswith("-bl.zip"))
+        self.release["assets"].pop()
+        with self.assertRaisesRegex(ValueError, "bootloaderZip"):
+            build_manifest(self.release, self.mapping)
+
+    def test_cli_does_not_fall_back_to_combined_or_cross_board_zip(self):
+        board = "heltec_t096"
+        release = json.loads(json.dumps(self.release).replace("2.4.10", "2.4.23"))
+        profile = next(p for p in build_manifest(self.release, self.mapping)["profiles"] if p["id"] == board)
+        manifest = {"tag": release["tag_name"], "repository": cli.REPO, "profiles": [profile]}
+        combined = json.loads(json.dumps(profile["files"]["zip"]).replace("2.4.10", "2.4.23"))
+        profile["files"]["zip"] = combined
+        standalone = json.loads(json.dumps(combined).replace("_s140_6.1.1.zip", "-bl.zip"))
+
+        def download(source, name):
+            if name == "bootloader-manifest.json":
+                return json.dumps(manifest).encode(), {}
+            self.assertEqual(name, standalone["name"])
+            return b"standalone", dict(browser_download_url=standalone["url"], size=standalone["size"],
+                                       digest="sha256:" + standalone["sha256"])
+
+        with patch.object(cli, "release", return_value=release), patch.object(cli, "release_asset", download):
+            with self.assertRaisesRegex(ValueError, "bootloader-only"):
+                cli.get_standard(None, board)
+            profile["files"]["bootloaderZip"] = {**standalone, "name": "R_" + standalone["name"]}
+            with self.assertRaisesRegex(ValueError, "bootloader-only"):
+                cli.get_standard(None, board)
+            profile["files"]["bootloaderZip"] = standalone
+            self.assertEqual(cli.get_standard(None, board)[2], b"standalone")
 
     def test_recovery_assets_are_not_normal_downloads(self):
         extra = copy.deepcopy(self.release["assets"][0])
