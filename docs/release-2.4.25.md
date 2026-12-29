@@ -44,11 +44,16 @@ before switching. On MeshPocket, the bootloader upgrade
 preserved all records. After the repeater test the original Companion
 needed its custom channels and contact restored from the export.
 The Linux restore tool recovered the contact and both channels, but the
-contact's last-modified timestamp changed. The [automated retest](qualification-2.4.25.md#automated-retest-with-the-usb-staging-fix)
-needed a separate binary copy of the contact to recover that timestamp.
+contact's last-modified timestamp changed. At meshfirmware `8309d97`,
+both Linux and the browser omit that timestamp during restore. The
+[MeshPocket retest](qualification-2.4.25.md#companion-restore-retest)
+verified both clients with [meshfirmware `4c38451`](https://github.com/mikecarper/meshfirmware/commit/4c38451).
+Use a client containing that fix for timestamp recovery.
 On the [T1000-E](qualification-2.4.25.md#t1000-e-s140-730-over-usb-and-lora),
-channel slot 1 also needed restoring after the repeater test. All 40
-channel slots matched the backup after reboot.
+channel slot 1 also needed restoring after the internal SD06 test. All
+40 channel slots matched the backup after reboot. The subsequent
+[QSPI receiver test](qualification-2.4.25.md#lora-storage-bench-tests)
+preserved all 40 slots without a restore.
 
 For application updates, keep using the [file for your updater](../README.md#updating-an-application).
 Standard builds accept unsigned Legacy and Secure ZIPs. Manual Bluetooth
@@ -72,6 +77,11 @@ The 23 standard nRF52840 profiles keep the 40 KiB bootloader allocation.
   PCA10056 use raw QSPI. The RAK Auto boards and MeshTower V2 SD select
   compatible media at runtime. Check the selected store before starting
   a transfer. The remaining ten boards use internal staging.
+- **Trial startup.** Let the application confirm the update before
+  rebooting for diagnostics. In the [RAK4631 retest](qualification-2.4.25.md#lora-storage-bench-tests)
+  we waited for 30 seconds of application uptime. For radios with
+  emergency power management, use a receiver with the
+  [trial confirmation fix](https://github.com/mikecarper/MeshCore/commit/b466a671d).
 - **Smaller deltas.** [Upkr](upkr-deltas.md) compresses in-place application
   patches on supported storage. Use codec 3 only with a compatible sender,
   receiver and loader. An older MeshCore application can report the loader's

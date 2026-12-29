@@ -55,8 +55,127 @@ passed. RAK4631 Auto had the smallest application margin at 12,484 bytes.
 The three internal test profiles for boards with optional media also
 matched their earlier builds. Use these only for explicit tests without
 the add-on storage. The earlier all-SD06 runs below tested loader
-recovery and capacity. The selected receivers still need physical
-transfer tests. No additional boards were flashed for this comparison.
+recovery and capacity.
+
+### LoRa storage bench tests
+
+The December 29 UTC follow-up used the receiver selection in MeshCore
+`f9cd299cb`. [MeshCore CI](https://github.com/mikecarper/MeshCore/actions/runs/52583894017)
+and [OTAFIX CI](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/52583900299)
+passed. OTAFIX `81ff866` adds package checks and documentation to
+`d822ba2`. The tests below used the corrected 2.4.25 loader and left
+S140 in place.
+
+GAT562 served unsigned application packages over LoRa. The one-block
+Upkr delta (codec 3) adds a 32-byte test marker to the exact base.
+The full package (codec 0) returns to the original receiver build.
+Each install used local hash approval with zero enrolled keys. After
+startup we checked the body hash, then read the application size and
+CRC from the USB loader and checked startup again. These tests used
+USB for setup and verification and did not require SWD.
+
+| Receiver | Detected storage | Delta CRC32 | Full CRC32 |
+| --- | --- | --- | --- |
+| T1000-E | 1 MiB QSPI LittleFS | `cb0a70c2` | `3a7ee3f3` (298 blocks) |
+| MeshTracker X1 | 1 MiB QSPI LittleFS | `b2745923` | `e85b279a` (316 blocks) |
+| RAK3401 Auto | No external NOR detected, 200 KiB internal capacity | `4620716e` | The 675,560-byte image exceeds internal capacity |
+| RAK4631 Auto | W25Q16 header, JEDEC `EF4015`, 2 MiB QSPI | `b913bbad` (15-block retest) | Cancelled at 1/342 blocks |
+| MeshTower V2 SD | SD primary, 958.9 MiB free | `a81c975c` | `a1be29dc` (326 blocks) |
+
+The T1000-E stopped progressing at 2/298 blocks with SF5. We cancelled
+that download, verified the empty receive slot and retried at SF7. All
+298 blocks arrived and the 609,108-byte application passed readback. A
+separate diagnostic reader matched the file digest and verified the
+609,928-byte saved image. Removing the test file and saved image
+returned storage to its original empty state. Companion retained its
+identity and all 40 channel slots across the role changes and reboot.
+
+The X1 received the full 646,800-byte application at SF7. With the
+test file present, all eight files matched the pre-transfer digest.
+After removing the test file, the original seven files (1,250,117
+bytes, including both saved firmware images) matched their baseline.
+
+The Batocera RAK4631 first identified the W25Q16 on 2.4.19. A USB
+bootloader-only upgrade to 2.4.25 preserved the original repeater
+(702,624 bytes, CRC32 `eafc4c75`) and S140 6.1.1. The 700,220-byte
+Auto receiver selected QSPI. Its first LoRa delta reached the expected
+body hash and USB CRC `2ce51e5d`. We entered USB diagnostics early
+in the trial. The next boot restored the original receiver hash
+`5da3f2b03c2d260e` and reported `AC`. A matching CRC alone cannot
+establish a persistent install.
+
+For the retest, GAT562 served the 30,408-byte Upkr delta to MeshCore
+`b466a671d` at 924.1 MHz, 125 kHz, SF9 and CR5. All 15 blocks arrived
+in 282 seconds. The RAK4631 reported QSPI and `B8`. We waited for 30
+seconds of application uptime before resetting for diagnostics. USB
+reported 700,268 bytes and CRC32 `b913bbad`. The updated receiver hash
+`bec9aac67e2f861b` matched again after reboot.
+
+On the same pair at 500 kHz, the RAK4631 did not see the full package
+at SF7, SF8 or SF9. At 125 kHz and SF9 it listed `8b0efa0a` for the
+correct application target and began receiving into QSPI. We cancelled
+at 1/342 blocks. The receiver reported an empty download slot and the
+same running hash. The full install passed in simulation only.
+
+On MeshTower, `get power.emergency` explained the initial zero-packet
+result. At about 2.95 V and 0% charge, automatic emergency mode had
+put the radio to sleep. After upgrading the earlier `5cb6ba8` loader,
+we used a timed USB `set power.awake` request for each transfer.
+Emergency protection remained enabled. At 919.5 MHz, 500 kHz, SF7,
+CR5 and a 96-symbol preamble, the radio received both packages.
+The full 665,684-byte image took about 12 minutes. Both installs
+passed USB readback and a second boot with SD selected.
+
+The nRF52 receiver needs five seconds of healthy mesh loops to confirm
+an OTA trial. Emergency sleep could skip the confirmation call. The
+[MeshCore fix](https://github.com/mikecarper/MeshCore/commit/b466a671d)
+keeps the loop running while a trial is pending. The watchdog and
+battery cutoff still apply. MeshTower received this build as a
+seven-block Upkr delta. With no further wake request after install,
+the radio returned to sleep at 0% charge. USB reported 665,716 bytes
+and CRC32 `24145463`. The application hash `89735dd71d431eda` matched
+again after reboot. Restoring Companion returned the original 492,704
+bytes (CRC32 `465234af`), identity and all 40 channel slots.
+
+We rebuilt all 23 receivers at MeshCore `b466a671d` and checked them
+against the 46 Make and CMake images and both prior release bundles
+(2.4.23 and 2.4.24). The smallest remaining flash margin was 12,436
+bytes on RAK4631 Auto. The lowest estimated RAM margin was 1,420
+bytes on T114. [motatool `2798b03`](https://github.com/mikecarper/motatool/commit/2798b03)
+reported the expected environment for all 23 application target IDs.
+
+The 2.4.25 host simulator applied the marker delta and full image on
+both RAK Auto profiles with QSPI and on MeshTower with SD. All six runs
+produced the expected application bytes.
+The simulator also applied the RAK4631 and MeshTower deltas to
+`b466a671d` and the full packages back to `f9cd299cb` byte for byte.
+The RAK3401 still needs a test with external NOR installed.
+
+### Companion restore retest
+
+On MeshPocket, the Linux and Chromium exports each contained two
+contacts and 40 channel slots. The test added a temporary contact
+and channel, backed them up, removed just those entries and restored
+them. Chromium used the binary Companion interface over a forwarded
+USB serial connection. The selective import merged the channel into
+the first free slot. Linux restored the saved slot.
+
+Both clients at meshfirmware `8309d97` reported success even though
+the contact's four-byte `lastmod` changed on readback and after reboot.
+The browser sent 144 bytes and the Linux library ended its command
+after the GPS coordinates. The fixes in
+[meshfirmware `4c38451`](https://github.com/mikecarper/meshfirmware/commit/4c38451)
+send and verify all 148 bytes. Both clients retained the complete
+contact and channel contents after reboot. We removed the test entries
+and restarted. The original contact and all 40 slots matched the
+initial binary capture. Chromium also restored the Linux archive.
+The Linux client restored a timestamp-only change from the Chromium
+archive and the record matched after reboot. This test
+did not replace the identity or restore messages.
+
+All seven devices finished the initial run with their original
+applications, identities and radio settings. The four Companion
+devices also matched their pre-test contacts and channels.
 
 ### Builds and simulations
 
@@ -582,18 +701,17 @@ introduced after 2.4.22.
 
 ## Release work remaining
 
-- Verify external staging with the selected receivers. Check the reported
-  medium before transferring a full application and a delta. On the
-  T1000-E and X1, verify LittleFS contents and saved slots after reboot.
+- Complete the [LoRa storage tests](#lora-storage-bench-tests) with
+  external NOR on a RAK3401 and a full image on the RAK4631.
   Bench-test the PCA10056 with the Semtech SX1262MB2DAS shield. Complete
   physical tests for the other untested boards.
 - The [T1000-E test](#t1000-e-s140-730-over-usb-and-lora) interrupted a
   download. For 7.3.0 coverage of a reset during the final flash write
   and independent readback, use an unsealed board with wired recovery.
 - Repeat manual T096 USER + RESET entry on the expanded candidate.
-- Test Companion backup and restore on the remaining supported role
-  transitions, including the browser workflow and populated contact
-  lists. Check contact timestamps after reboot.
+- Check [contact timestamps](#companion-restore-retest), populated
+  contact lists and channels after reboot on the remaining supported
+  Companion role transitions.
 - Build from the clean tag `v0.11.0-OTAFIX2.4.25`. The manual
   [Build workflow](../.github/workflows/githubci.yml) with
   `release_build` enabled produces production artifacts, the signed
