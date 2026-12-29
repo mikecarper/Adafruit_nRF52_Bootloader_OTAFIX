@@ -9,7 +9,7 @@ Install a compatible MeshCore receiver using an ordinary update first.
 Check for bit 3 in the `ota self` codec mask (normally `0xd`). An older
 app can display its loader's mask even if the app cannot handle codec 3.
 Use codec 2 with older receivers or OTAFIX 2.4.23. The SD06 S140 storage
-extension covers all standard boards in the 2.4.25 candidate. It requires
+extension covers all standard boards in 2.4.25. It requires
 a paired receiver reporting `MCRFPK06` in `ota resident`.
 
 On these SD06 boards, a complete Upkr `.mota` of at most 4096 bytes fits
@@ -29,6 +29,89 @@ depends on the two images. Check the full file size for staging. To minimize
 radio packets, compare the number of DATA fragments, requests, proofs and
 manifest packets for each candidate. The 2 KiB transport encoder can send
 already-compressed blocks verbatim.
+
+## RAK4631 compression results
+
+We compared 24 complete LoRa repeater images. After each simulated update,
+the OTAFIX host test reconstructed the target image byte for byte. Every
+target includes a LoRa updater. These are size comparisons only. We did
+not boot these pairs on hardware or transmit them over LoRa. Older
+receivers predate Upkr, and some packages exceed internal storage.
+
+All sizes include the `.mota` header, block hashes and trailer. The ratio
+is the size of the ordinary in-place delta (codec 2) divided by the size
+of the Upkr delta (codec 3). Savings are relative to codec 2. Airtime also
+depends on transport compression, packet overhead and retries.
+
+### Recent builds
+
+The [README](../README.md) compares [667cd0b30](https://github.com/mikecarper/MeshCore/commit/667cd0b3015b3974ad603fe208955c562ef7a4ba) to [b34a4fdea](https://github.com/mikecarper/MeshCore/commit/b34a4fdea8275b0e33033830b36c601f068eee23).
+Both revisions report 1.19.0. To see what splitting the same change does,
+we also tested [f9cd299cb](https://github.com/mikecarper/MeshCore/commit/f9cd299cbfd6cb4a612d95e9da8e1a8500fbabb9) as an intermediate build. Each leg uses a
+complete application of the same profile, with S140 intact.
+
+| Upkr packages | Full | Reduced sensors | SD06 |
+| --- | ---: | ---: | ---: |
+| Direct | 30,928 B | 24,465 B | 11,276 B |
+| First leg | 11,602 B | 11,351 B | 11,269 B |
+| Second leg | 30,441 B | 24,535 B | 312 B |
+| Both legs combined | 42,043 B | 35,886 B | 11,581 B |
+
+Splitting the reduced-sensor update increased the total by 11,421 bytes.
+The second Upkr file alone was 70 bytes larger than the direct update.
+
+### Historical builds
+
+Each entry shows **plain to Upkr in KiB (ratio, saved)**. The target
+marked `b34a4fdea` is the local build above. The first row changes from
+the original 1.16.05 repeater target to the reduced-sensor target.
+The 1.15.0 image lacked a LoRa receiver, so it is excluded.
+
+| MeshCore versions | Full | Reduced sensors |
+| --- | ---: | ---: |
+| 1.16.05 to 1.17.01 | - | 335.1 to 225.9 (1.48x, 32.6%) |
+| 1.17.01 to 1.17.1.9 | - | 445.4 to 324.0 (1.37x, 27.3%) |
+| 1.17.1.9 to 1.18.0.1 | 413.4 to 279.4 (1.48x, 32.4%) | 408.7 to 279.3 (1.46x, 31.7%) |
+| 1.18.0.1 to 1.18.0.2 | 359.3 to 221.4 (1.62x, 38.4%) | 404.4 to 263.2 (1.54x, 34.9%) |
+| 1.18.0.2 to 1.19.0.1 | 413.3 to 249.2 (1.66x, 39.7%) | 387.2 to 234.2 (1.65x, 39.5%) |
+| 1.19.0.1 to 1.19.0.2 | 526.9 to 384.3 (1.37x, 27.1%) | 320.6 to 192.8 (1.66x, 39.9%) |
+| 1.19.0.2 to b34a4fdea | 394.6 to 267.2 (1.48x, 32.3%) | 488.3 to 355.8 (1.37x, 27.1%) |
+| 1.17.1.9 to b34a4fdea | 604.7 to 447.9 (1.35x, 25.9%) | 571.5 to 422.6 (1.35x, 26.1%) |
+| 1.18.0.2 to b34a4fdea | 586.0 to 434.5 (1.35x, 25.9%) | 547.4 to 402.9 (1.36x, 26.4%) |
+
+[All 39 comparisons, byte counts, firmware links and image hashes](rak4631-upkr-sizes.csv)
+
+The reduced-sensor jump from 1.18.0.2 to `b34a4fdea` still takes 402.9 KiB
+with Upkr. The in-place patch stores 62.9% of the target as literal bytes
+before compression. The 1.19.0.1 and 1.19.0.2 intermediates leave second
+legs of 393.0 and 355.8 KiB respectively. Neither fits even a hypothetical
+276 KiB internal budget with S140 compressed. That estimate includes
+112 KiB of flash, 64 KiB of retained RAM, up to 32 KiB of reusable pages
+and 68 KiB from compressing S140. Only the paired SD06 receiver can
+use that last 68 KiB. Check the receiver's reported storage before
+planning a transfer.
+
+### How we measured
+
+We used the [motatool encoder](https://github.com/mikecarper/motatool/tree/52cb756d42dd62627e86f5ec37328915f3ca6f9d)
+with the minimum whole-page workspace, 4 KiB segments, `upkr --nrf52 -4`
+and 2 KiB mOTA blocks. For older layouts, we ran the encoder directly
+and assembled the same unsigned containers with MeshCore motalib.
+We verified both packages with motatool, simulated application with
+OTAFIX and independently applied the plain patches with detools 0.53.0.
+External staging in the simulator allows an oversized patch to be measured.
+
+We used published firmware ZIPs for [1.16.05](https://github.com/mikecarper/MeshCore/releases/tag/v1.16.05-halo-keymind-dev-a45c43f2),
+[1.17.01](https://github.com/mikecarper/MeshCore/releases/tag/lora-ota-v1.17.01-halo-keymind-cascade-dev-da7bfcf2),
+[1.17.1.9](https://github.com/mikecarper/MeshCore/releases/tag/lora-ota-v1.17.1.9-halo-keymind-cascade-dev-88c85108),
+[1.18.0.1](https://github.com/mikecarper/MeshCore/releases/tag/lora-ota-v1.18.0.1-halo-keymind-cascade-dev-03214a16),
+[1.18.0.2](https://github.com/mikecarper/MeshCore/releases/tag/lora-ota-2-v1.18.0.2-halo-keymind-cascade-dev-a723af94),
+[1.19.0.1](https://github.com/mikecarper/MeshCore/releases/tag/lora-ota-2-v1.19.0.1-halo-keymind-cascade-dev-d63a64a0)
+and [1.19.0.2](https://github.com/mikecarper/MeshCore/releases/tag/lora-ota-v1.19.0.2-halo-keymind-cascade-dev-86ece2b4). Full uses
+`RAK_4631_repeater_unified_lora_ota`. Reduced sensors uses
+`RAK_4631_repeater_lora_ota_no_external_sensors` from 1.17.01 onward.
+SD06 uses `RAK_4631_repeater_sd06`. Local builds passed the RAM budget
+checks and the application bytes matched between HEX and DFU ZIP.
 
 ## Stored format
 

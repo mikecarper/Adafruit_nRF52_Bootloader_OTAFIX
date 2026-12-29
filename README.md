@@ -1,8 +1,38 @@
-# Adafruit nRF52 Bootloader with Enhanced OTA DFU
+# OTAFIX for nRF52
 
-## OTAFIX 2.4.22
+## Smaller MeshCore updates over LoRa with Upkr
 
-[Download the latest stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
+Upkr cut the size of a simulated RAK4631 repeater update by **70% to 76%**
+across three builds. The sender compresses the delta. OTAFIX unpacks it on
+the nRF52 and updates the application in place.
+
+| RAK4631 repeater | Plain delta | Upkr delta | Ratio | Saved |
+| --- | ---: | ---: | ---: | ---: |
+| Full | 102.0 KiB | 30.2 KiB | 3.38x | 70.4% |
+| Reduced sensors | 84.3 KiB | 23.9 KiB | 3.53x | 71.7% |
+| SD06 | 46.6 KiB | 11.0 KiB | 4.23x | 76.4% |
+
+These sizes include the entire `.mota` file. Both builds in each pair
+report MeshCore 1.19.0. The larger jump from 1.18.0.1 to 1.18.0.2 saved
+**34.9%** on the reduced-sensor repeater.
+[Compare 39 updates](docs/upkr-deltas.md#rak4631-compression-results).
+
+All 23 standard boards support signed and unsigned Upkr deltas with a
+compatible MeshCore receiver. [Check your board](#update-capabilities-by-board)
+or [set up Upkr](docs/upkr-deltas.md).
+
+### How this fork differs
+
+This fork builds on [Adafruit](https://github.com/adafruit/Adafruit_nRF52_Bootloader),
+[oltaco's Bluetooth DFU improvements](https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX)
+and [vk496's in-place updater](https://github.com/vk496/Adafruit_nRF52_Bootloader_OTAFIX/tree/feature/ota-delta-apply).
+It adds Upkr, MeshCore bootloader updates over LoRa and S140 recovery.
+For the Meshtastic Android updater and factory erase files, see
+[Meshtastic's bootloader](https://github.com/meshtastic/nRF52_Bootloader).
+
+## OTAFIX 2.4.25
+
+[Download OTAFIX 2.4.25](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.25) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
 Choose the exact board and back up your application and settings first.
 Keep the matching application handy. A [2.4.22 bootloader UF2 update](docs/release-2.4.22.md)
 can use application flash when there is no separate 40 KiB slot.
@@ -19,10 +49,10 @@ over Secure Bluetooth on compatible boards. The optional
 [2.4.18 signed-only edition](docs/release-2.4.18-signed-only.md) requires a
 personal key for Nordic application updates.
 
-**Preparing OTAFIX 2.4.25.** The [candidate release notes](docs/release-2.4.25.md)
-cover Upkr application deltas, tracker storage, S140 recovery and the
-bootloader-only ZIP for each of the 23 standard boards. See the [qualification record](docs/qualification-2.4.25.md)
-for test results and outstanding checks. The stable download remains 2.4.22.
+**Upgrading the bootloader over Nordic DFU?** Use your board's `-bl.zip`
+to keep S140 installed. You can upgrade directly from 2.4.22, 2.4.23 or
+2.4.24. See the [release notes](docs/release-2.4.25.md) and
+[qualification record](docs/qualification-2.4.25.md).
 Before switching a Companion to an SD06 repeater, export contacts and
 channels. [The SD06 flash reserve overlaps internal ExtraFS](docs/gp37-field.md#standard-bootloaders).
 
@@ -113,7 +143,7 @@ when both services are present. For dual-service mode on standard OTAFIX
 or [convert an unsigned Legacy application ZIP](https://mikecarper.github.io/meshfirmware/convert.html)
 for your exact board. USB serial and Legacy Bluetooth clients use the original ZIP.
 
-On OTAFIX 2.4.21, 2.4.22 and the 2.4.25 candidate, manual Bluetooth entry
+On OTAFIX 2.4.21, 2.4.22 and 2.4.25, manual Bluetooth entry
 with a valid application defaults to **Legacy only**. The behavior of `start ota` depends
 on the installed MeshCore build. Use the Legacy
 ZIP in the Nordic app. On GAT562 carriers with a joystick, hold it down
@@ -548,7 +578,7 @@ candidates are not release artifacts.
 
   Internal bootloader updates require nRF52840 Make/CMake definitions proving the fixed layout and exact staging backend. [The supported target inventory](supported_boards.md#internal-app-preserving-bootloader-update-identities) includes MeshTracker X1's dedicated S140 7.3.0 internal-staging profile included in 2.4.13. The X1 uses external flash for compatible saved application slots. Full application mOTA remains unsupported on its internal staging profile. `tools/check_internal_bootloader_targets.py` validates canonical identities and derived-target collision freedom. Populated flash alone does not authorize another board's QSPI mapping or an external-staging application handoff: use an exact matching profile and storage contract. The non-watch GAT562 carriers use internal staging; Watch13 needs its dedicated QSPI profile. Other pending ports remain excluded from normal releases as recorded in the [coverage audit](docs/meshcore-hardware-coverage.md).
 
-  The 2.4.25 candidate supports [external LittleFS staging](docs/meshtracker-x1-qualification.md) for full application images and deltas on compatible X1 and T1000-E receivers. Bootloader self-updates retain their internal staging identity.
+  OTAFIX 2.4.25 supports [external LittleFS staging](docs/meshtracker-x1-qualification.md) for full application images and deltas on compatible X1 and T1000-E receivers. Bootloader self-updates retain their internal staging identity.
 
 - **MeshTower V2 microSD bootloader self-update**
   The exact `heltec_mesh_tower_v2_sdcard` target can accept signed format-3 bootloader packages from the contiguous raw-sector SD run named by the retained-RAM authorization above. Its identity is board ID `0x239A0071`, device name `TOWER_V2_OTA`, hardware ID `NRF_BL_239A0071_TOWER_V2_OTA`, and package target `0x1150F50E`. The installed and candidate `MOTABLDR` capability profile is exactly `0x09` (`SD|BOOT_UPDATE`), and bootloader apply uses the distinct `GPREGRET2=0x53` source marker. The LoRa packet type remains `0x0C`.
@@ -788,7 +818,7 @@ erased pages below the primary filesystem. After a successful copy it verifies
 the new loader and erases the borrowed ExtraFS pages. Keep power connected
 until restart. An interruption can leave a partial image in those pages.
 
-The 2.4.25 candidate can also use ten pages of a redundant SD06 compressed
+OTAFIX 2.4.25 can also use ten pages of a redundant SD06 compressed
 copy after restoring S140. The installed loader must verify the live S140
 and the entire compressed copy against their pinned hashes. The sealed
 application must end before the copy. A partial match or an active loan
@@ -1004,7 +1034,7 @@ the loader refuses cancellation.
 The Docker image includes the [nRF52 fork of Upkr](https://github.com/mikecarper/upkr).
 For a native build, install it with `cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr`
 and keep the Cargo bin directory on PATH. Upkr packs the bootloader's RAM code.
-The 2.4.25 candidate also supports signed or unsigned
+OTAFIX 2.4.25 also supports signed or unsigned
 [Upkr in-place application deltas](docs/upkr-deltas.md). Application ZIP,
 UF2 and tracker snapshot formats stay unchanged.
 
@@ -1400,7 +1430,7 @@ all other boards and verify file checksums before installation.
 
 If you installed the wrong bootloader, follow the
 [board recovery instructions](docs/recovery-allow-all.md). If your RAK3401 Auto
-or T096 already runs 2.4.23, 2.4.24 or the 2.4.25 candidate, its loader
+or T096 already runs 2.4.23, 2.4.24 or 2.4.25, its loader
 rejects DFU packages containing a SoftDevice. Use the exact board's
 bootloader-only `-bl.zip` for Nordic bootloader DFU and keep S140 6.1.1.
 

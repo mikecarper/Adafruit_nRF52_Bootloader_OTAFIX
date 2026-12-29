@@ -1,13 +1,12 @@
-# OTAFIX 2.4.25 candidate
+# OTAFIX 2.4.25
 
-**Unpublished. Requalification is in progress for the expanded S140 changes.** [2.4.22 is the stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
+[Download OTAFIX 2.4.25](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.25).
 Versions [2.4.23](release-2.4.23.md) and [2.4.24](release-2.4.24.md)
 were withdrawn. Neither is an upgrade prerequisite.
 
 ## Upgrading from 2.4.22, 2.4.23 or 2.4.24
 
-If you already installed 2.4.23 or 2.4.24, keep it in place until the
-2.4.25 release is available. Upgrade directly using your board's file.
+Upgrade directly from any of these versions using your board's file.
 The [automated T096 bench tests](qualification-2.4.25.md#expanded-s140-candidate)
 upgraded directly from all three versions to the expanded candidate.
 The Companion application, identity, settings and channel records survived
@@ -31,7 +30,7 @@ Restore a removed stack before upgrading the bootloader. The installed
 loader chooses the staging location. Earlier builds on MeshTracker X1
 and GAT562 used application flash when no separate 40 KiB slot was
 available. Reinstalling the saved applications restored normal operation.
-The updated candidate can reuse part of a verified duplicate SD06 copy
+OTAFIX 2.4.25 can reuse part of a verified duplicate SD06 copy
 after S140 is restored. [USB tests on both boards](qualification-2.4.25.md#usb-staging-on-meshtracker-x1-and-gat562)
 preserved the original applications once the fix was installed.
 

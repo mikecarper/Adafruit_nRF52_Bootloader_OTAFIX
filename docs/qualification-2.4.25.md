@@ -1,13 +1,23 @@
-# OTAFIX 2.4.25 candidate qualification
+# OTAFIX 2.4.25 qualification
 
 See the [upgrade notes](release-2.4.25.md) and the
 [standard compatibility checklist](../README.md#standard-release-compatibility).
-These results cover local builds and test equipment. Production packaging,
-signing and publication are separate.
+
+## Production release
+
+The [standard release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.25) uses the same
+[motatool revision](https://github.com/mikecarper/motatool/commit/52cb756d42dd62627e86f5ec37328915f3ca6f9d)
+as the MeshCore LoRa updater. The [production build](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/52619735631)
+covered 23 standard profiles and 28 recovery profiles. Verification covered
+the bootloader-only ZIPs, package signatures, board identities and update
+offers from 2.4.22, 2.4.23 and 2.4.24. All 23 production bootloader images
+matched local builds of the release tag byte for byte. Compared with
+the earlier bench builds, only the USB drive creation and update times
+differed in the unpacked image. Hardware coverage varies by board.
 
 ## Expanded S140 candidate
 
-**Hold the release.** The initial December 29, 2026 UTC run covered OTAFIX
+The initial December 29, 2026 UTC run covered OTAFIX
 `5cb6ba8`, the receiver code in [MeshCore `06081dbfe`](https://github.com/mikecarper/MeshCore/commit/06081dbfea190f03637bfc1bdd223704e68ae9c3)
 and motatool
 `94da395` for application updates. Arm GNU 15.3.Rel1 built the loaders
@@ -189,7 +199,7 @@ devices also matched their pre-test contacts and channels.
 | Local pack and restore | Simulated cuts at 85 compression and 124 restoration points on 6.1.1, and 88 and 128 on 7.3.0. The separate receiver encoder reproduced the pinned 6.1.1 stream. |
 | Full removal | The host loader refused unmarked receivers. For every one of the 23 board identities, signed and unsigned codec 3 deltas of approximately 343 KiB applied without S140 and the simulated receiver restarted directly. These 46 tests use synthetic applications at each layout's size limit. |
 | Reinstall | The host store exercised real signed and unsigned return files for all 23 CMake loaders. It checked board binding, rejected mismatched targets, retried an interrupted prefix write and restored the pinned Nordic bytes. |
-| Application tools | 73 motatool tests and 55 MeshCore packaging tests passed. The LoRa CLI ran 330 tests with two skips. The CLI repair pin and install guides now specify `94da395`. It verified all 23 CMake bootloader packages but could not build either RAK Auto package. Keep the workflow's separate packaging pin. |
+| Application tools | 73 motatool tests and 55 MeshCore packaging tests passed. The LoRa CLI ran 330 tests with two skips. The CLI repair pin and install guides used `94da395` for that run. It verified all 23 CMake bootloader packages but could not build either RAK Auto package. The [production build](#production-release) now uses one motatool revision for both tasks. |
 
 The T096 and T1 SD06 receivers retain 32 clients and 32 forwarding rules
 using a 16-color indexed framebuffer. Their RAM margins were 2,475 and
@@ -699,7 +709,7 @@ installed with S140 compressed. Both boards returned `B8`, matched the
 expected application CRC and restored S140. This exercises a capability
 introduced after 2.4.22.
 
-## Release work remaining
+## Follow-up testing
 
 - Complete the [LoRa storage tests](#lora-storage-bench-tests) with
   external NOR on a RAK3401 and a full image on the RAK4631.
@@ -708,17 +718,10 @@ introduced after 2.4.22.
 - The [T1000-E test](#t1000-e-s140-730-over-usb-and-lora) interrupted a
   download. For 7.3.0 coverage of a reset during the final flash write
   and independent readback, use an unsealed board with wired recovery.
-- Repeat manual T096 USER + RESET entry on the expanded candidate.
+- Manual T096 USER + RESET entry was covered by earlier testing and was
+  not repeated for the release build.
 - Check [contact timestamps](#companion-restore-retest), populated
   contact lists and channels after reboot on the remaining supported
   Companion role transitions.
-- Build from the clean tag `v0.11.0-OTAFIX2.4.25`. The manual
-  [Build workflow](../.github/workflows/githubci.yml) with
-  `release_build` enabled produces production artifacts, the signed
-  bootloader mOTA bundle and recovery files without publishing.
-- Verify the release images against the tested versions and check
-  package hashes, signatures, board identities and all 23
-  bootloader-only ZIPs. Check the published manifest and update offers
-  before marking the release Latest.
 - Qualify the optional signed-only edition separately with its configured
   key. The standard unsigned application tests do not cover that edition.
