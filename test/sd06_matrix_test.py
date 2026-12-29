@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the SD06 capability records in standard builds and withdrawn release fixtures."""
+"""Check standard loader capabilities, prior releases and optional LoRa receiver pairings."""
 
 import argparse
 from pathlib import Path
@@ -18,6 +18,9 @@ STACKS = {
     38: (0x123, "52102c1f530069395431dab626cf618310dd54ce579b8bf25aba1908526afd0b",
          "9f280563fe69c13b3eb24dbc213356860d81d8259dff4f23081511eae27151f1"),
 }
+
+# MOTABLDR and MOTASTOR use the storage bits from src/ota_bl_info.h.
+SD, STAGE_CEILING, QSPI, BOOT_UPDATE, HEADER_W25 = 1, 2, 4, 8, 16
 
 
 def records():
@@ -38,7 +41,7 @@ def prior_image(archive, board):
         return data
 
 
-def check(board, target, image, previous):
+def check(board, target, image, previous, receiver=None):
     pages = 38 if "7.3.0" in (ROOT / "src/boards" / board / "board.mk").read_text() else 37
     fwid, digest, packed = STACKS[pages]
     assert len(image) == 40960 and image[-32:-24] == b"BLM2SOFT", board
@@ -54,6 +57,28 @@ def check(board, target, image, previous):
     assert image[offset:offset+len(expected)] == expected, board
     record = image.index(b"MOTABLDR")
     assert struct.unpack_from("<HH", image, record + 8) == (3, 13), board
+    if receiver is not None:
+        # The tracker loader retains its internal bootloader-update identity.
+        # Only the board-specific file reader qualifies it for external app OTA.
+        marker = {"t1000_e": b"MCT1OTA1", "meshtracker_x1": b"MCX1OTA1"}.get(board)
+        flags, = struct.unpack_from("<I", image, record + 12)
+        if marker:
+            assert marker in image and flags == (STAGE_CEILING | BOOT_UPDATE), board
+            storage = "qspi-littlefs"
+        elif board in ("wiscore_rak3401_auto", "wiscore_rak4631_auto", "heltec_mesh_tower_v2_sdcard"):
+            tower = board == "heltec_mesh_tower_v2_sdcard"
+            primary = SD if tower else STAGE_CEILING
+            assert flags == (primary | BOOT_UPDATE), board
+            optional = struct.pack("<8sHHI", b"MOTASTOR", 1, 16, STAGE_CEILING if tower else QSPI | HEADER_W25)
+            assert image.startswith(optional, image.index(b"MOTARAMA") + 16), board
+            if board == "wiscore_rak4631_auto":
+                assert struct.pack("<8sHHBBH", b"MOTASDRA", 1, 72, SD, 0x53, 0) in image, board
+            storage = "auto"
+        else:
+            assert flags in (STAGE_CEILING | BOOT_UPDATE, STAGE_CEILING | BOOT_UPDATE | QSPI), board
+            storage = "qspi" if flags & QSPI else "sd06"
+        assert (receiver["board"], receiver["pages"], receiver["storage"]) == (board, pages, storage), board
+        assert (int(receiver["target"], 16) == target) == (storage == "sd06"), board
     for old in previous:
         start = old.index(b"MOTABLDR")
         assert old[start+12:start+16] == image[record+12:record+16], (board, "storage")
@@ -69,16 +94,26 @@ def main():
     parser.add_argument("--cmake", type=Path, help="directory containing BOARD/bootloader.bin")
     parser.add_argument("--make", type=Path, help="directory containing BOARD/*-bl.zip")
     parser.add_argument("--previous", type=Path, action="append", default=[], help="2.4.23 or 2.4.24 mOTA bundle")
+    parser.add_argument("--receivers", type=Path, help="default LoRa receiver builds, one directory per board")
+    parser.add_argument("--meshcore", type=Path, help="matching MeshCore checkout for receiver verification")
     args = parser.parse_args()
+    if args.receivers:
+        if not args.meshcore or not (args.cmake or args.make):
+            parser.error("--receivers requires --meshcore and at least one loader build directory")
+        sys.path.insert(0, str(args.meshcore / "tools/mota"))
+        from build_sd06_receivers import verify
     for board, target in records().items():
+        receiver = verify(board, args.receivers / board) if args.receivers else None
         previous = [prior_image(path, board) for path in args.previous]
         if args.cmake:
-            check(board, target, (args.cmake / board / "bootloader.bin").read_bytes(), previous)
+            check(board, target, (args.cmake / board / "bootloader.bin").read_bytes(), previous, receiver)
         if args.make:
             package, = (args.make / board).glob("*-bl.zip")
             with zipfile.ZipFile(package) as z:
                 name, = [n for n in z.namelist() if n.endswith(".bin")]
-                check(board, target, z.read(name), previous)
+                check(board, target, z.read(name), previous, receiver)
+    if args.receivers:
+        print("Verified 23 LoRa receiver packages against loader storage capabilities")
     print(f"Checked 23 SD06 targets, {23*(bool(args.cmake)+bool(args.make))} images, {len(args.previous)} prior bundles")
 
 

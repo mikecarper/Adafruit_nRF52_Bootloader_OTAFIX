@@ -15,15 +15,48 @@ from an isolated checkout with a local version tag and no push remote.
 The version is `0x020419FF`. This exercise did not create a public tag or
 production signatures. [OTAFIX CI](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/52440991502)
 and [MeshCore CI](https://github.com/mikecarper/MeshCore/actions/runs/52456557982)
-passed on the earlier revisions. Check CI again on the updated branches.
+passed on the earlier revisions.
 
-The follow-up used the local USB staging fix on OTAFIX `099baa1` and
-the new PCA10056 profile on MeshCore `4eabc4cd2`. It rebuilt both sets of
+The follow-up used the USB staging fix committed as OTAFIX `d822ba2` and
+the new PCA10056 profile committed as MeshCore `aacd1c225`. It rebuilt both sets of
 loaders, repeated startup, package, removal and reinstall simulations,
 and checked all 22 existing receiver builds plus the new DK build.
-Only the [X1 and GAT562 USB tests](#usb-staging-on-meshtracker-x1-and-gat562)
-ran on hardware with this later loader. The other bench results and
-application tool tests below are from the initial run.
+The [X1 and GAT562 USB tests](#usb-staging-on-meshtracker-x1-and-gat562)
+and the [automated retest](#automated-retest-with-the-usb-staging-fix)
+used the corrected loader. The earlier bench results remain below for comparison.
+The local build used a private qualification tag on `9d545c0`. The
+tracked files that differ from `d822ba2` are documentation and tests.
+The [OTAFIX build](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/52478001902)
+and [MeshCore tests](https://github.com/mikecarper/MeshCore/actions/runs/52477996793)
+passed on these follow-up revisions.
+
+### LoRa application storage
+
+The revised MeshCore builder selects external storage when available.
+All 23 receiver packages passed the identity, storage layout, RAM,
+application size and HEX/ZIP checks. The matrix test matched each
+receiver to both its CMake and Make loader and checked storage and
+codec compatibility against the 2.4.23 and 2.4.24 bundles. This run
+used local changes on MeshCore `aacd1c225` and OTAFIX `d822ba2`.
+
+| Default receiver | Boards | Result |
+| --- | --- | --- |
+| QSPI LittleFS | T1000-E, MeshTracker X1 | Both images contained the board-specific loader marker and `/.meshcore-update.mota`. Neither contained the SD06 pack or removal markers. |
+| Raw QSPI | T-Echo, T-Echo Lite, PCA10056, SenseCAP Solar P1, ThinkNode M1 and M6, Wio Tracker L1, XIAO nRF52840 BLE | All eight passed. The DK application uses target `0x35C05372`, 604,148 bytes and the onboard MX25R6435F. Its shield and flash still need a bench test. |
+| Automatic | RAK3401 Auto, RAK4631 Auto, MeshTower V2 SD | All three passed. The two unified RAK profiles use the Full sensor size settings from MeshCore's release script. Bare PlatformIO settings exceeded the RAM budget on both. |
+| Internal SD06 | The ten remaining boards | The generated profiles were unchanged. Rechecking the ten previous application packages passed. |
+
+The package checker rejected all 13 earlier internal images for the
+external and automatic profiles. It also rejected both tracker loaders
+with the file reader marker removed. The 133 MeshCore regression tests
+and host loader tests for the tracker files, QSPI, RAK Auto and MeshTower
+passed. RAK4631 Auto had the smallest application margin at 12,484 bytes.
+
+The three internal test profiles for boards with optional media also
+matched their earlier builds. Use these only for explicit tests without
+the add-on storage. The earlier all-SD06 runs below tested loader
+recovery and capacity. The selected receivers still need physical
+transfer tests. No additional boards were flashed for this comparison.
 
 ### Builds and simulations
 
@@ -33,7 +66,7 @@ application tool tests below are from the initial run.
 | Startup emulation | 180 passed across the 23 CMake binaries, 50 inapplicable. |
 | Loader records | All 46 binaries matched their board, S140 version, recovery hashes, layout and SD06 capabilities. Storage and codec support were preserved against the archived 2.4.23 and 2.4.24 bundles. All 23 Make bootloader-only ZIPs contained the expected 40 KiB image. |
 | Bootloader mOTA | The release workflow's motatool `65032857` produced 46 verified test packages using an ephemeral key. The 2.4.22, 2.4.23 and 2.4.24 staging simulations accepted both T096 images, checked the exact MBR source and rejected mismatched images. |
-| Receiver firmware | 23/23 PlatformIO builds passed RAM, compiled BLE handoff, EndF identity, page count, pack and removal markers, layout and size checks. Application HEX and DFU ZIP bytes matched on all 23. The PCA10056 DK build assumes the Semtech SX1262MB2DAS shield. Its 614,344-byte application leaves 98,360 flash bytes and an estimated 14,884 RAM bytes free. Radio operation on that hardware remains untested. |
+| Earlier internal SD06 test firmware | 23/23 PlatformIO builds passed RAM, compiled BLE handoff, EndF identity, page count, pack and removal markers, layout and size checks. Application HEX and DFU ZIP bytes matched on all 23. The PCA10056 DK build assumes the Semtech SX1262MB2DAS shield. Its 614,344-byte application leaves 98,360 flash bytes and an estimated 14,884 RAM bytes free. Radio operation on that hardware remains untested. |
 | Local pack and restore | Simulated cuts at 85 compression and 124 restoration points on 6.1.1, and 88 and 128 on 7.3.0. The separate receiver encoder reproduced the pinned 6.1.1 stream. |
 | Full removal | The host loader refused unmarked receivers. For every one of the 23 board identities, signed and unsigned codec 3 deltas of approximately 343 KiB applied without S140 and the simulated receiver restarted directly. These 46 tests use synthetic applications at each layout's size limit. |
 | Reinstall | The host store exercised real signed and unsigned return files for all 23 CMake loaders. It checked board binding, rejected mismatched targets, retried an interrupted prefix write and restored the pinned Nordic bytes. |
@@ -42,7 +75,8 @@ application tool tests below are from the initial run.
 The T096 and T1 SD06 receivers retain 32 clients and 32 forwarding rules
 using a 16-color indexed framebuffer. Their RAM margins were 2,475 and
 3,619 bytes respectively. T114 had the smallest RAM margin at 1,420 bytes.
-The Wio Tracker L1 had the smallest application flash margin at 28,816 bytes.
+In that internal test set, Wio Tracker L1 had the smallest application
+flash margin at 28,816 bytes.
 These are build estimates. The 93 RAM tests and the display, allocation,
 handoff and profile regression suites passed. The complete bootloader
 `make -C test check` suite also passed on the source revision. Physical
@@ -126,6 +160,15 @@ reserve. The contact and both channels were restored from the pre-test
 export. All records matched byte for byte after a further restart.
 Do not promise data preservation across this role change.
 
+**Why it happens.** MeshPocket's Companion allocates 25 flash pages
+(`0xD4000..0xECFFF`, 100 KiB) to ExtraFS. [Local S140 compression](../src/ota_s140_pack.inc)
+erases those same pages before writing 101,976 bytes of aligned compressed
+data. The number of saved contacts makes no difference to that erase.
+The 641,476-byte SD06 repeater ends at `0xC29C4` (exclusive), leaving
+17 whole pages (68 KiB) before ExtraFS. Moving the entire 25-page copy
+into that gap would require eight more pages (32 KiB). The primary
+filesystem starts at `0xED000`, outside the packed reserve.
+
 The host store test uses simulated flash and the real staged-file layout.
 It does not exercise radio transport, live signer enrollment or physical
 NVMC writes. The startup tests cover loader startup, separate from the
@@ -165,24 +208,197 @@ Identities, settings and the X1's 40 channel records matched. These
 updates kept the same applications throughout. Switching application
 roles still carries the ExtraFS risk described above.
 
+### Automated retest with the USB staging fix
+
+On December 29 UTC the bench used the same CMake loader images as the
+follow-up build checks. All Bluetooth entry in this run was requested
+by software. Only the RAK3401 had independent SWD recovery. The two
+sealed 7.3.0 boards remained closed. The X1 used USB only.
+
+**RAK3401 Auto, S140 6.1.1.** Installing the corrected loader through
+the previous loader required reinstalling the original repeater. The
+application CRC32 `34AE4390`, identity and radio settings matched.
+SWD readback of the new loader matched the candidate. After loading the
+SD06 receiver (body `7104BFCF88116C06`), explicit removal erased all
+37 stack pages. SWD confirmed every byte was `FF`. The repeater booted
+again after reset with `resident=absent`, 151,552 bytes of pre-application
+flash and 20,480 bytes of low RAM. Its estimate rose from 220 to 388 KiB.
+`pack off` directed the operator to the separate restore command.
+
+GAT562 served a 340,265-byte unsigned codec 3 test delta over LoRa.
+The fixture uses literal segments to exceed local compression capacity.
+After all 166 blocks arrived, local `ota installhash` approval produced
+`B8` and the receiver restarted without S140. The 670,436 bytes read
+through SWD matched the expected image, body `9DEE10278BA061FE` and
+CRC32 `02EC867D`.
+
+**Return failures on the RAK3401.** With the source offline, the request
+timed out waiting for the manifest. After cancellation the receiver
+accepted another request. The GAT562 then offered two files separately
+under the same S140 MID `0A058357`. One was the T096 return file and the
+other a RAK3401 file signed with an unenrolled test key. Both produced
+`failed (invalid manifest)` before any payload blocks were accepted.
+The receiver remained on `9DEE10278BA061FE` with the stack absent.
+
+After repeated block retries, we stopped the correct unsigned source at
+13 of 148 blocks and reset the RAK3401. It booted the same updated
+receiver without S140 and accepted another restore request.
+
+**Interrupted flash write.** On the next transfer the RAK3401 reached
+the final 13-page write of the verified stack. An SWD probe confirmed
+S140 data at `0xD000` while the stack vectors at `0x1000` were still
+absent. A controlled reset at that point booted the same updated
+receiver with `resident=absent`. Power remained connected.
+
+**Unsigned reinstall.** The GAT562 served the same 148-block RAK3401
+archive over LoRa again. The receiver reported `resident=s140 loan=off`
+with no enrolled keys. The MBR, S140, UICR and corrected bootloader
+matched the saved bytes. The SHA-256 of the 37 S140 pages was
+`2e31ca4bcb7d24368e9ccc1c26b6d0f40b7aea268961fe8836f93a70be576695`.
+The updated receiver passed another reboot and CRC check. Legacy BLE
+DFU then reinstalled the original unsigned repeater. USB diagnostics
+confirmed FWID `0x00B6`, 643,872 application bytes and CRC32 `34AE4390`.
+The original v1.19.0 repeater reports that LoRa OTA is disabled in
+that build. The removal, delta and return tests used the paired SD06
+receiver. The final check verified the saved repeater's own response.
+
+**T096.** The existing unsigned Legacy and Secure Bluetooth ZIPs and
+Legacy USB serial ZIP produced the original 581,476-byte application,
+CRC32 `E7216DF1`. The mounted UF2 produced 581,632 bytes, CRC32
+`B8F955EC`. On SD06 receiver `1DB26671C0C74B55`, UART 2 reported
+RS232 running, stopped, stopped a second time, running again and finally
+stopped. The saved setting and live state matched on every check. This
+exercised the bridge lifecycle without a physical serial peer.
+
+With S140 compressed locally, a one-block, 323-byte unsigned codec 3
+delta arrived over LoRa from the GAT562. After local `ota installhash`
+approval the T096 reported `B8`, body `237D57A8A1D602AF` and
+`resident=s140 loan=off`. USB diagnostics confirmed FWID `0x00B6`,
+672,460 application bytes and CRC32 `8BE8FE12`.
+An unsigned 2,730-byte codec 2 delta in two blocks returned the radio to
+the exact 672,428-byte SD06 receiver, CRC32 `711A6243` and body
+`1DB26671C0C74B55`.
+The first `ota self` query after the diagnostic reset returned
+`Unknown command`. Two subsequent queries matched the expected body,
+with S140 active and RS232 off. Reinstalling Companion returned the
+original CRC, identity, radio settings and all 40 channel slots after
+reboot. The contact list was empty before and after the test.
+
+**Companion records.** Before switching roles, the Linux meshfirmware
+backup tool (`8309d97`) exported the T096, WisMesh Tag, MeshPocket and
+MeshTracker X1 records. All four JSON archives verified against their
+node keys. The tool reports partial backups because the API excludes
+messages and some settings. These are unsuitable for a full wipe.
+Independent binary exports captured every contact and 40 channel slots
+per board. Identity replacement stayed disabled.
+
+The Tag and X1 each had zero contacts and retained all channel slots
+after local compression, restoration, Companion reinstallation and
+restart. On MeshPocket the one contact and channels 2 and 3 disappeared
+again. The Linux restore tool recovered the channels and contact. After
+reboot, only the contact's `lastmod` differed. The client omitted that
+field when adding the contact. Rewriting the full saved binary contact
+record restored the original timestamp. A second reboot confirmed exact
+contact and channel bytes. The browser import UI was not exercised.
+
+At handoff, all six radios in this run used the corrected candidate with their
+original applications, identities and radio settings. Both repeaters
+had temporary tuning off. A final read of all four Companion radios
+matched every saved contact and channel byte.
+
+**Interruption simulations.** Temporary host fixtures used the actual 23
+receiver images to test 880 interrupted removal writes and 857 return
+page boundaries. The loader enabled BLE only with a complete verified
+stack. In the receiver store, interrupting each of the 13 prefix writes
+after 0, 4, 2,048 or 4,092 bytes and retrying passed for both unsigned
+and signed archives on all 23 boards (2,392 cases). These cases include
+both the X1 and T1000-E. With the actual X1 and T1000-E receiver images,
+the host loader also applied unsigned codec 3 fixtures of 351,568 and
+351,903 bytes respectively and verified direct restart without S140.
+
+### T1000-E, S140 7.3.0 over USB and LoRa
+
+**Storage used in the test.** The loader included both `MCT1OTA1`
+and `MOTASD06`. In the earlier application update test, the ordinary
+LoRa receiver reported `QSPI LittleFS` and `QSPI store:1024K`. Its
+application updates used [external flash](meshtracker-x1-qualification.md).
+The SD06 receiver tested here used internal flash and RAM. MeshCore's
+[staging selection](https://github.com/mikecarper/MeshCore/blob/aacd1c225/src/helpers/ota/OtaFlashLayout_nrf52.h#L14-L24)
+excludes the external tracker path when `MESH_GP37_STANDARD_PACK` is set.
+The original Companion stored contacts and channels in internal ExtraFS.
+
+The follow-up on December 29 UTC used the sealed T1000-E without SWD.
+The corrected bootloader-only USB update preserved the original Companion,
+CRC32 `96E611F8`, identity and 40 channel slots. The contact list was
+empty. On SD06 receiver `D5AD48C2481F86A4`, local compression freed
+49,152 bytes of flash and 20,480 bytes of RAM. Local restoration returned
+`resident=s140 loan=off`. The GAT562 delivered a one-block test file
+over LoRa. We cancelled it before installation.
+
+Explicit removal reported `resident=absent`, 155,648 bytes of flash and
+20,480 bytes of low RAM. The update estimate increased from 256 to
+428 KiB. USB DFU reported FWID `0x0000` and the original SD06 receiver
+CRC32 `F1557B89`. The first `ota resident` query after exiting diagnostics
+returned `Unknown command`. A retry four seconds later confirmed the
+receiver was running without S140.
+
+The GAT562 sent a 351,903-byte unsigned codec 3 fixture in 172 blocks.
+The receiver reported a 394-second download. After local
+`ota installhash` approval the loader returned `B8`. The radio booted
+body `5F3DD1FF2B0B053A` without S140. USB DFU confirmed FWID `0x0000`,
+628,712 application bytes and CRC32 `A98E9471`. The same application
+and stack state were present after another restart.
+
+With no source, the request timed out waiting for the manifest. The
+T1000-E rejected the X1 return file and a T1000-E file signed with an
+unenrolled key before receiving any payload blocks. Both files contained
+the same pinned Nordic bytes and had MID `9913D410`.
+
+We stopped the correct unsigned source with 7 of 152 blocks received.
+The first serial reboot request produced no observed USB disconnect.
+Entering and exiting USB DFU confirmed a restart. The updated receiver
+returned with the same application CRC, no active download and S140
+still absent. This interrupted the transfer before the flash write.
+
+The retry downloaded all 152 blocks of the unsigned T1000-E archive
+over LoRa in 174 seconds. Its payload matched the pinned 7.3.0 SHA-256
+`52102c1f530069395431dab626cf618310dd54ce579b8bf25aba1908526afd0b`.
+The receiver and loader verified the return on device. USB diagnostics
+reported FWID `0x0123` and the same application CRC32 `A98E9471`. The
+receiver reported `resident=s140 loan=off` after another reboot. This
+run did not independently read back the flash through SWD.
+
+**Companion recovery.** Software-requested Legacy BLE DFU restored the
+509,836-byte original Companion. USB diagnostics confirmed CRC32
+`96E611F8` and FWID `0x0123`. Channel slot 1 had been populated after
+the loader update and was empty when Companion returned. The 7.3.0
+packed reserve (`0xD3000..0xECFFF`) includes all 25 pages of internal
+ExtraFS. This run did not isolate which operation first erased the
+channel. The Linux restore tool recovered it from the verified export.
+After another reboot, all 40 channel slots matched byte for byte and
+the contact list was still empty. The T1000-E and GAT562 finished with
+their original applications, identities and radio settings.
+
 ### Repeating the artifact comparison
 
-To repeat the artifact comparison, pass directories with one subdirectory
-per board and the two archived mOTA bundles to the matrix test. Run the
-receiver check from the matching MeshCore checkout with the archive and PlatformIO
-dependencies installed.
+Use absolute paths for the loader build directories, the two archived
+mOTA bundles and a fresh receiver output directory. Install the archive
+and PlatformIO dependencies in the matching MeshCore checkout. Run the
+following commands from the bootloader checkout.
 
 ```sh
-python3 test/sd06_matrix_test.py --cmake "$CMAKE_ROOT" --make "$MAKE_ROOT" \
-  --previous "$ARCHIVE_23" --previous "$ARCHIVE_24"
-python3 test/sd06_removal_test.py --cmake "$CMAKE_ROOT" --meshcore ../MeshCore
-python3 test/upkr_delta_test.py
 export OTAFIX_ROOT="$PWD"
 cd ../MeshCore
 python3 test/test_sd06.py
 python3 test/test_sd06_receivers.py
 python3 tools/mota/build_sd06_receivers.py --output "$RECEIVER_ROOT"
 OTAFIX_SD06_BUILDS="$CMAKE_ROOT" python3 test/test_ota_store_flash_nrf52_hybrid.py -k sd06
+cd "$OTAFIX_ROOT"
+python3 test/sd06_matrix_test.py --cmake "$CMAKE_ROOT" --make "$MAKE_ROOT" \
+  --previous "$ARCHIVE_23" --previous "$ARCHIVE_24" \
+  --meshcore ../MeshCore --receivers "$RECEIVER_ROOT"
+python3 test/sd06_removal_test.py --cmake "$CMAKE_ROOT" --meshcore ../MeshCore
+python3 test/upkr_delta_test.py
 ```
 
 ## Earlier candidate build and host tests
@@ -366,18 +582,18 @@ introduced after 2.4.22.
 
 ## Release work remaining
 
-- Bench-test the PCA10056 receiver with the Semtech SX1262MB2DAS shield.
-  Complete physical tests for the other untested boards.
-- With independent wired recovery, check interrupted recovery, explicit
-  removal, direct boot with BLE disabled, a large application delta and
-  reinstall over LoRa. Verify BLE DFU returns and check the stack hash.
-  Test unavailable files, wrong-board files and untrusted signatures.
+- Verify external staging with the selected receivers. Check the reported
+  medium before transferring a full application and a delta. On the
+  T1000-E and X1, verify LittleFS contents and saved slots after reboot.
+  Bench-test the PCA10056 with the Semtech SX1262MB2DAS shield. Complete
+  physical tests for the other untested boards.
+- The [T1000-E test](#t1000-e-s140-730-over-usb-and-lora) interrupted a
+  download. For 7.3.0 coverage of a reset during the final flash write
+  and independent readback, use an unsealed board with wired recovery.
 - Repeat manual T096 USER + RESET entry on the expanded candidate.
-  Check stored data and recovery for the supported role transitions.
-  Test the documented Companion backup and restore procedure on every
-  supported transition.
-- Check CI on the updated branches and repeat the T096 test on the final
-  receiver, including RS232 shutdown and restart.
+- Test Companion backup and restore on the remaining supported role
+  transitions, including the browser workflow and populated contact
+  lists. Check contact timestamps after reboot.
 - Build from the clean tag `v0.11.0-OTAFIX2.4.25`. The manual
   [Build workflow](../.github/workflows/githubci.yml) with
   `release_build` enabled produces production artifacts, the signed

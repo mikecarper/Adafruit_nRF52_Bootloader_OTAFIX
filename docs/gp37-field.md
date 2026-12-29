@@ -9,12 +9,17 @@ board's bootloader-only `-bl.zip` for subsequent Nordic DFU upgrades.
 The combined HEX is for wired provisioning. An ordinary app keeps its
 usual update path while S140 is present.
 
-A [paired MeshCore receiver](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
-needs the matching target ID, body hash and internal hybrid layout.
-The application size below includes the layout and EndF. The
-[receiver builder](https://github.com/mikecarper/MeshCore/blob/keymindCascade/tools/mota/build_sd06_receivers.py)
-covers all 23 boards. The [Nordic PCA10056 profile](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md#nordic-pca10056)
-requires the Semtech SX1262MB2DAS shield.
+**Leave S140 installed when external storage is available.** For LoRa
+applications the [receiver builder](https://github.com/mikecarper/MeshCore/blob/keymindCascade/tools/mota/build_sd06_receivers.py)
+uses [LittleFS on T1000-E and X1](meshtracker-x1-qualification.md),
+dedicated raw QSPI on eight boards and automatic media selection on
+both RAK Auto boards and MeshTower V2 SD. The other ten boards use
+internal staging. On a RAK Auto or MeshTower without optional storage,
+use `--no-media` only for an explicit internal SD06 test.
+
+The capacities below apply to a [paired internal receiver](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
+with the matching target ID, body hash and hybrid layout. Application
+sizes include the layout and EndF.
 
 **An internal SD06 repeater reuses the flash that a Companion may use
 for ExtraFS.** On a 6.1.1 board the entire 100 KiB range

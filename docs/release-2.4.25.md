@@ -36,11 +36,19 @@ after S140 is restored. [USB tests on both boards](qualification-2.4.25.md#usb-s
 preserved the original applications once the fix was installed.
 
 **Switching from Companion to an SD06 repeater can erase contacts and
-channels.** The two applications use the same flash for different purposes.
+channels.** On boards with internal ExtraFS, local S140 compression
+erases all 100 KiB used for those records, even with a nearly empty
+contact list. Restoring S140 does not restore Companion data.
 Follow the [Companion backup and recovery steps](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md#saving-and-recovering-companion-records)
 before switching. On MeshPocket, the bootloader upgrade
 preserved all records. After the repeater test the original Companion
 needed its custom channels and contact restored from the export.
+The Linux restore tool recovered the contact and both channels, but the
+contact's last-modified timestamp changed. The [automated retest](qualification-2.4.25.md#automated-retest-with-the-usb-staging-fix)
+needed a separate binary copy of the contact to recover that timestamp.
+On the [T1000-E](qualification-2.4.25.md#t1000-e-s140-730-over-usb-and-lora),
+channel slot 1 also needed restoring after the repeater test. All 40
+channel slots matched the backup after reboot.
 
 For application updates, keep using the [file for your updater](../README.md#updating-an-application).
 Standard builds accept unsigned Legacy and Secure ZIPs. Manual Bluetooth
@@ -52,6 +60,18 @@ ZIP and the mounted USB drive takes a UF2.
 
 The 23 standard nRF52840 profiles keep the 40 KiB bootloader allocation.
 
+- **External storage.** Leave S140 installed for LoRa application updates
+  on boards with external flash. T1000-E and MeshTracker X1 use a file
+  on [external LittleFS](meshtracker-x1-qualification.md). Check for
+  `QSPI LittleFS` in `ota qspi` and `QSPI store:1024K` in `ota self`.
+  The package must fit the free space and the 1 MiB file limit.
+  Tracker bootloader updates still use internal staging. Companion
+  contacts and channels can also be stored internally.
+- **Dedicated flash and optional media.** T-Echo, T-Echo Lite, ThinkNode
+  M1 and M6, SenseCAP Solar P1, Wio Tracker L1, XIAO nRF52840 BLE and
+  PCA10056 use raw QSPI. The RAK Auto boards and MeshTower V2 SD select
+  compatible media at runtime. Check the selected store before starting
+  a transfer. The remaining ten boards use internal staging.
 - **Smaller deltas.** [Upkr](upkr-deltas.md) compresses in-place application
   patches on supported storage. Use codec 3 only with a compatible sender,
   receiver and loader. An older MeshCore application can report the loader's
@@ -72,12 +92,11 @@ The 23 standard nRF52840 profiles keep the 40 KiB bootloader allocation.
   Prepare and verify the return archive and wired recovery access first.
   Only use the enhanced receiver after the loader has been upgraded.
   The limit including EndF is 696 KiB for S140 6.1.1 and 688 KiB for 7.3.0.
-- **MeshTracker X1 and T1000-E.** Matching receivers can stage full
-  applications and deltas in [external LittleFS](meshtracker-x1-qualification.md).
-  The package must fit both the available space and the 1 MiB limit.
-  Bootloader updates still use internal staging.
 
-The current MeshCore receiver builder covers all 23 radio profiles.
+The [MeshCore receiver builder](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md#receiver-builds)
+selects the storage profile for each board. Use a paired SD06 application
+only on internal storage. Earlier SD06 bench images for fixed-flash
+boards bypassed the external store.
 On GAT562, use a receiver built with the GPS UART shutdown fix.
 Earlier SD06 builds could stop responding after GPS discovery.
 The Nordic PCA10056 DK profile requires a Semtech SX1262MB2DAS shield.
