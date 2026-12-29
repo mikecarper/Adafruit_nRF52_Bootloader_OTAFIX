@@ -20,8 +20,8 @@ over Secure Bluetooth on compatible boards. The optional
 personal key for Nordic application updates.
 
 **Preparing OTAFIX 2.4.25.** The [candidate release notes](docs/release-2.4.25.md)
-cover Upkr application deltas, tracker storage and the bootloader-only ZIP
-for RAK3401 Auto and Heltec T096. See the [qualification record](docs/qualification-2.4.25.md)
+cover Upkr application deltas, tracker storage, S140 recovery and the
+bootloader-only ZIP for each of the 23 standard boards. See the [qualification record](docs/qualification-2.4.25.md)
 for test results and outstanding checks. The stable download remains 2.4.22.
 
 ## Reversible wired DFU lock

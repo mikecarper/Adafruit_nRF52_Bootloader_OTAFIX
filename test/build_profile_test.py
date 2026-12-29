@@ -509,6 +509,18 @@ class BuildProfileTest(unittest.TestCase):
                 exception, end, after = guarded.partition("endif")
                 self.assertTrue(end)
                 self.assertIn("-fno-ipa-modref", exception)
+                contents = before + after
+                sd06_guard = (
+                    "ifneq ($(strip $(call mota_feature_flag,MOTA_QSPI_FLASH) $(call mota_feature_flag,MOTA_SD_CARD) "
+                    "$(filter t1000_e meshtracker_x1,$(BOARD))),)"
+                    if build_file == MAKEFILE else
+                    'if (MOTA_QSPI_FLASH OR MOTA_SD_CARD OR BOARD MATCHES "^(t1000_e|meshtracker_x1)$")'
+                )
+                before, guard, guarded = contents.partition(sd06_guard)
+                self.assertTrue(guard)
+                exception, end, after = guarded.partition("endif")
+                self.assertTrue(end)
+                self.assertIn("-fno-ipa-modref", exception)
                 self.assertNotIn("-fno-ipa-modref", before + after)
 
 

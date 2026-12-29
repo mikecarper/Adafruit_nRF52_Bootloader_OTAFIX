@@ -96,9 +96,16 @@ elseif (SIGNED_FW OR NOT SIGNED_FW_QX STREQUAL "" OR NOT SIGNED_FW_QY STREQUAL "
   set(DFU_VERIFY_SIGNATURES ON)
 endif ()
 
-# Internal-only, RAK adaptive, and combined Tower nRF52840 bootloaders use the
-# fixed top-of-SRAM mOTA arena. Other QSPI/SD profiles retain full RAM.
-if (MOTA_INTERNAL_BOOTLOADER_UPDATE OR MOTA_RAK_AUTO_STORE)
+# Use the same board-bound SD06 application targets as Make. Keep the
+# deployed storage lineage even on QSPI boards with a new hybrid arena.
+set(sd06_table "${CMAKE_CURRENT_LIST_DIR}/tools/sd06_boards.mk")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${sd06_table}")
+file(STRINGS "${sd06_table}" sd06_record REGEX "^SD06_${BOARD} := 0x[0-9A-F]+$")
+if (sd06_record AND OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND NOT DFU_VERIFY_SIGNATURES
+    AND NOT SECURE_DFU_TEST AND NOT DFU_COMPACT_UI)
+  string(REGEX REPLACE "^.* := " "" sd06_target "${sd06_record}")
+endif ()
+if (MOTA_INTERNAL_BOOTLOADER_UPDATE OR MOTA_RAK_AUTO_STORE OR sd06_target)
   set(MOTA_RAM_ARENA_SIZE_DEFAULT 65536)
 else ()
   set(MOTA_RAM_ARENA_SIZE_DEFAULT 0)
@@ -110,8 +117,8 @@ if (NOT MOTA_RAM_ARENA_SIZE MATCHES "^(0|65536|0[xX]10000)$")
 endif ()
 math(EXPR MOTA_RAM_ARENA_SIZE_BYTES "${MOTA_RAM_ARENA_SIZE}")
 if (MOTA_RAM_ARENA_SIZE_BYTES GREATER 0 AND
-    (NOT (MOTA_INTERNAL_BOOTLOADER_UPDATE OR MOTA_RAK_AUTO_STORE) OR
-     (MOTA_QSPI_FLASH AND NOT MOTA_RAK_AUTO_STORE) OR
+    (NOT (MOTA_INTERNAL_BOOTLOADER_UPDATE OR MOTA_RAK_AUTO_STORE OR (sd06_target AND MOTA_QSPI_BOOTLOADER_UPDATE)) OR
+     (MOTA_QSPI_FLASH AND NOT MOTA_RAK_AUTO_STORE AND NOT sd06_target) OR
      (MOTA_SD_CARD AND NOT (MOTA_SD_DUAL_STORE OR MOTA_RAK_SD_STORE)) OR
      NOT MCU_VARIANT STREQUAL "nrf52840"))
   message(FATAL_ERROR
@@ -622,20 +629,20 @@ endif ()
 
 # Keep the standard identity and both DFU services. A GP37 loan is only
 # available to an internal repeater with matching SD06 metadata.
-if (OTAFIX_PACKED_CODE AND OTAFIX_DUAL_BLE AND SD_NAME STREQUAL "s140" AND SD_VERSION STREQUAL "6.1.1"
-    AND NOT DFU_VERIFY_SIGNATURES AND NOT SECURE_DFU_TEST AND NOT DFU_COMPACT_UI
-    AND MOTA_RAM_ARENA_SIZE_BYTES EQUAL 65536 AND BOARD MATCHES "^(heltec_t096|wiscore_rak3401_auto)$")
-  if (BOARD STREQUAL "wiscore_rak3401_auto")
-    set(pack_board 0x5A340110)
-    set(pack_options -flto-partition=1to1 -fno-tree-dse -fno-optimize-strlen -fno-caller-saves
+if (sd06_target AND SD_NAME STREQUAL "s140" AND SD_VERSION MATCHES "^(6[.]1[.]1|7[.]3[.]0)$"
+    AND MOTA_RAM_ARENA_SIZE_BYTES EQUAL 65536)
+  # The hybrid handoff must coexist with the external drivers and
+  # snapshot decoders inside the same 40 KiB bootloader.
+  if (MOTA_QSPI_FLASH OR MOTA_SD_CARD OR BOARD MATCHES "^(t1000_e|meshtracker_x1)$")
+    set(pack_options ${MOTA_COMPACT_SIZE_OPTIONS} -mslow-flash-data -fno-shrink-wrap
+        -fno-reorder-blocks -fno-if-conversion2 -fno-ipa-modref -fno-builtin-memcmp
+        -fno-cse-follow-jumps -flto-partition=1to1 -fno-tree-dse -fno-optimize-strlen -fno-caller-saves
         -fno-builtin-memcpy -fno-tree-pre -fno-tree-switch-conversion)
     target_compile_definitions(bootloader PRIVATE OTAFIX_SHARED_DELAY=1)
     target_compile_options(bootloader PRIVATE ${pack_options})
     target_link_options(bootloader PRIVATE ${pack_options})
-  else ()
-    set(pack_board 0x5A009610)
   endif ()
-  target_compile_definitions(bootloader PRIVATE MOTA_RESIDENT_BUILD_BOARD=${pack_board})
+  target_compile_definitions(bootloader PRIVATE MOTA_PACK_TARGET=${sd06_target})
   target_compile_options(bootloader PRIVATE "-include${CMAKE_CURRENT_LIST_DIR}/src/ota_standard_pack.h")
   set_property(SOURCE "${TINYUSB_DIR}/portable/nordic/nrf5x/dcd_nrf5x.c"
                APPEND PROPERTY COMPILE_OPTIONS "-USOFTDEVICE_PRESENT")

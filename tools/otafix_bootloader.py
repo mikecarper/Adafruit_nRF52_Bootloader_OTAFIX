@@ -81,8 +81,8 @@ def get_standard(tag, board):
         raise ValueError(f"unknown exact board profile {board!r}; use --list")
     profile = matches[0]
     version = tuple(map(int, source["tag_name"].split("OTAFIX")[1].split(".")))
-    preserve = (version >= (2, 4, 23)
-                and board in {"heltec_t096", "wiscore_rak3401_auto"})
+    preserve = version >= (2, 4, 25) or (
+        version >= (2, 4, 23) and board in {"heltec_t096", "wiscore_rak3401_auto"})
     file = profile["files"].get("bootloaderZip" if preserve else "zip")
     prefix = f"{board}_bootloader-{source['tag_name']}"
     if preserve:

@@ -5,7 +5,7 @@
   #error "Resident pins must match this board"
 #endif
 #if defined(MOTA_GP37)
-  #if MOTA_RESIDENT_BOARD != 0x5A340110 && MOTA_RESIDENT_BOARD != 0x5A009610 && \
+  #if !defined(MOTA_STANDARD_PACK) && MOTA_RESIDENT_BOARD != 0x5A340110 && MOTA_RESIDENT_BOARD != 0x5A009610 && \
       !(defined(MOTA_GP37_FIELD) && (MOTA_RESIDENT_BOARD == 0x5A056210 || MOTA_RESIDENT_BOARD == 0x5A000210))
     #error "GP37 resident pins require a supported board"
   #endif
@@ -24,7 +24,11 @@
 #define RESIDENT_Z_SIZE (RESIDENT_SD_TAIL - RESIDENT_START)
 #define RESIDENT_SD_SIZE (MOTA_PREAPP_END - RESIDENT_START)
 #define RESIDENT_STAGE 0xDF000u
-#define RESIDENT_APP_LIMIT (0xD4000u - APP_BASE)
+#if defined(MOTA_STANDARD_PACK)
+  #define RESIDENT_APP_LIMIT (MOTA_NRF52_APP_END - (MOTA_PREAPP_PAGES - GP37_PACK_FREE_PAGES) * PAGE - APP_BASE)
+#else
+  #define RESIDENT_APP_LIMIT (0xD4000u - APP_BASE)
+#endif
 #define RESIDENT_HEADER(size) (sizeof(mota_fixed_header_t) + ((size) / 1024u) * 4u)
 #define RESIDENT_TOTAL(size) (RESIDENT_HEADER(size) + (size) + sizeof(TRAILER))
 #define RESIDENT_PAYLOAD(size) (RESIDENT_STAGE + RESIDENT_HEADER(size))
@@ -44,7 +48,9 @@ _Static_assert(sizeof((uint8_t[])MOTA_RESIDENT_S140_SHA) == 32 &&
   #define RESIDENT_SUCCESS 0xB8u
 #endif
 
-_Static_assert(APP_BASE == MOTA_PREAPP_END && RESIDENT_APP_LIMIT == 696u * 1024u &&
+_Static_assert(APP_BASE == MOTA_PREAPP_END, "S140 and app layout disagree");
+#if !defined(MOTA_STANDARD_PACK)
+_Static_assert(RESIDENT_APP_LIMIT == 696u * 1024u &&
                APP_BASE + RESIDENT_APP_LIMIT + 100u * 1024u == MOTA_NRF52_APP_END &&
                APP_BASE + RESIDENT_APP_LIMIT <= RESIDENT_STAGE,
                "Resident app must reserve 100 KiB of internal flash");
@@ -54,7 +60,6 @@ _Static_assert(RESIDENT_Z_SIZE == 53248u && RESIDENT_HEADER(RESIDENT_Z_SIZE) == 
                RESIDENT_TRAILER(RESIDENT_SD_SIZE) == 0xEC31Du &&
                RESIDENT_TRAILER(RESIDENT_SD_SIZE) + sizeof(TRAILER) <= MOTA_NRF52_APP_END,
                "Unexpected resident staging geometry");
-#if !defined(MOTA_STANDARD_PACK)
 _Static_assert(MOTA_RESIDENT_APP_SIZE > ENDF_LEN && MOTA_RESIDENT_APP_SIZE <= RESIDENT_APP_LIMIT,
                "Resident application exceeds the 696 KiB limit");
 
@@ -157,13 +162,21 @@ static const resident_pin_t *resident_identity(void) {
 #if defined(MOTA_STANDARD_PACK)
 // SD06 apps include a hybrid layout immediately before EndF and a dedicated
 // target distinct from stock firmware and the SD03-05 experiments.
+static bool resident_full_capable;
+
 static bool resident_layout_valid(uint32_t size) {
   static const uint32_t layout[] = {
     0x41544f6du, 0x3179614cu, 0x00181001u, APP_BASE, MOTA_NRF52_APP_END, MOTA_NRF52_APP_END
   }; // mOTALay1, ABI 1, hybrid RAM, length 24
   uint8_t tail[sizeof(layout) + 24u];
-  if (size <= sizeof(layout) + ENDF_LEN || size > RESIDENT_APP_LIMIT) return false;
-  fl_read(APP_BASE + size - ENDF_LEN - sizeof(layout), tail, sizeof(tail));
+  uint8_t marker[8];
+  if (size < sizeof(layout) + sizeof(marker) + ENDF_LEN || size > RESIDENT_APP_LIMIT) return false;
+  // The marker is covered by the live body hash. Old SD06 receivers
+  // cannot reinstall a missing stack and must never take a full loan.
+  uint32_t addr = APP_BASE + size - ENDF_LEN - sizeof(layout);
+  fl_read(addr, tail, sizeof(tail));
+  fl_read(addr - sizeof(marker), marker, sizeof(marker));
+  resident_full_capable = !memcmp(marker, "MCRFRM01", sizeof(marker));
   const uint8_t *endf = tail + sizeof(layout);
   return !memcmp(tail, layout, sizeof(layout)) && !memcmp(endf, ENDF, 4) &&
          rd_u32(endf + 4) == size - ENDF_LEN && rd_u32(endf + 20) == MOTA_PACK_TARGET;

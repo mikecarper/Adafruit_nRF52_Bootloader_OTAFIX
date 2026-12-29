@@ -5,7 +5,46 @@ See the [upgrade notes](release-2.4.25.md) and the
 These results cover local builds and test equipment. Production packaging,
 signing and publication are separate.
 
-## Build and host tests
+## Expanded S140 candidate
+
+**Release blocked pending requalification.** This section covers the
+working tree based on OTAFIX `1ad2e8a`, MeshCore `a98369b0d`, motatool
+`e917cad` and meshfirmware `6c1c312`. Earlier radio results below predate
+this expansion. The test builds used Arm GNU 15.3.Rel1 and the packed
+test version `0x02041901`. No expanded test image was flashed.
+
+| Check | Result |
+| --- | --- |
+| Standard builds | 23/23 CMake and 23/23 Make. T-Echo Lite was tightest at 89 and 111 executable bytes free respectively. |
+| Startup emulation | 180 passed across the 23 CMake binaries, 50 inapplicable. |
+| Loader records | All 46 binaries matched the target, SoftDevice, layout, original and packed hashes, RAM and removal capability. Comparison with the archived 2.4.23 and 2.4.24 bundles found no loss of storage flags or codecs. |
+| Receiver firmware | RAK3401 Auto, RAK4631 Auto, T-Echo Lite, Heltec T096, T114 and T1000-E built in PlatformIO with SD06 and passed their RAM checks. |
+| Local pack and restore | Simulated cuts at 85 compression and 124 restoration points on 6.1.1, and 88 and 128 on 7.3.0. The separate receiver encoder produced the same pinned 6.1.1 stream. |
+| Full removal | The host loader refused unmarked older receivers. RAK3401 Auto, T096 and T1000-E fixtures applied signed and unsigned codec 3 deltas of approximately 343 KiB without S140. The paired receiver restarted with BLE disabled. |
+| Signed reinstall | Generated and verified return archives for all 23 targets using disposable keys. The host receiver store checked each compiled CMake loader, rejected unsigned and wrong-target manifests, staged the signed file and retried an interrupted prefix write. All 23 restored the exact stack bytes. |
+| Tools | MeshCore LoRa CLI tests passed with 2 skips. All 55 browser test scripts passed. The meshfirmware web suite passed 2,107 tests with 1 skip. The Python updater passed 15 tests. |
+
+The host store test uses simulated flash and the real staged-file layout.
+It does not exercise radio transport, live signer enrollment or physical
+NVMC writes. The startup tests cover loader startup, separate from the
+host loader state-machine and receiver checks.
+
+To repeat the artifact comparison, pass directories with one subdirectory
+per board and the two archived mOTA bundles to the matrix test. Run the
+receiver check from the matching MeshCore checkout with the signed archive
+dependencies installed.
+
+```sh
+python3 test/sd06_matrix_test.py --cmake "$CMAKE_ROOT" --make "$MAKE_ROOT" \
+  --previous "$ARCHIVE_23" --previous "$ARCHIVE_24"
+python3 test/upkr_delta_test.py
+export OTAFIX_ROOT="$PWD"
+cd ../MeshCore
+python3 test/test_sd06.py
+OTAFIX_SD06_BUILDS="$CMAKE_ROOT" python3 test/test_ota_store_flash_nrf52_hybrid.py -k sd06
+```
+
+## Earlier candidate build and host tests
 
 Source revision `37aef4f` includes the single-page fix from `b35eff4`.
 The [development CI run](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/52393992376)
@@ -186,13 +225,24 @@ introduced after 2.4.22.
 
 ## Release work remaining
 
-- Run CI with the local changes to OTAFIX, MeshCore and meshfirmware.
+- Build and qualify matching internal SD06 receiver firmware for the
+  remaining boards. Confirm hardware IDs, layouts and RAM budgets on each.
+- Bench-test each standard profile with wired recovery available. Check
+  local pack, a normal reboot, interrupted recovery, explicit removal,
+  direct boot with BLE disabled, a large application delta and signed
+  reinstall over LoRa. Verify BLE DFU returns and the stack hash matches.
+  Test missing, wrong-board and untrusted return files before deployment.
+- Repeat the direct 2.4.22, 2.4.23 and 2.4.24 upgrade checks and the
+  application, settings, storage, USB and dual BLE regressions on the new
+  images. The earlier T096 evidence below the expansion results covers
+  the previous candidate only.
+- Run CI with the changes to OTAFIX, MeshCore, motatool and meshfirmware.
 - Build from the clean tag `v0.11.0-OTAFIX2.4.25`. The manual
   [Build workflow](../.github/workflows/githubci.yml) with
   `release_build` enabled produces production artifacts, the signed
   bootloader mOTA bundle and recovery files without publishing.
 - Verify the release images against the tested versions and check
-  package hashes, signatures, board identities and the two
+  package hashes, signatures, board identities and all 23
   bootloader-only ZIPs. Check the published manifest and update offers
   before marking the release Latest.
 - Qualify the optional signed-only edition separately with its configured

@@ -904,15 +904,24 @@ endif
 endif
 # The standard loader must retain dual DFU, the board identity and ordinary
 # artifact names. Lab pairs continue to use MOTA_RESIDENT_CONFIG above.
-ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(SD_NAME):$(SD_VERSION),1:1:s140:6.1.1)
+include tools/sd06_boards.mk
+ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(SD_NAME),1:1:s140)
+ifneq ($(filter 6.1.1 7.3.0,$(SD_VERSION)),)
 ifeq ($(strip $(MOTA_PREAPP_PAGES) $(DFU_VERIFY_SIGNATURES) $(filter 1,$(SECURE_DFU_TEST) $(DFU_COMPACT_UI))),)
+ifneq ($(SD06_$(BOARD)),)
+ifneq ($(call mota_feature_flag,MOTA_QSPI_BOOTLOADER_UPDATE),)
+MOTA_RAM_ARENA_SIZE := 65536
+CFLAGS += -DMOTA_RAM_ARENA_SIZE=$(MOTA_RAM_ARENA_SIZE)
+endif
 ifneq ($(filter 65536 0x10000 0X10000,$(MOTA_RAM_ARENA_SIZE)),)
-ifneq ($(filter heltec_t096 wiscore_rak3401_auto,$(BOARD)),)
 STANDARD_PACK := 1
-CFLAGS += -DMOTA_RESIDENT_BUILD_BOARD=$(GP37_ID_$(BOARD)) -includesrc/ota_standard_pack.h
-ifeq ($(BOARD),wiscore_rak3401_auto)
-CFLAGS += -flto-partition=1to1 -fno-tree-dse -fno-optimize-strlen -fno-caller-saves \
+CFLAGS += -DMOTA_PACK_TARGET=$(SD06_$(BOARD)) -includesrc/ota_standard_pack.h
+ifneq ($(strip $(call mota_feature_flag,MOTA_QSPI_FLASH) $(call mota_feature_flag,MOTA_SD_CARD) $(filter t1000_e meshtracker_x1,$(BOARD))),)
+CFLAGS += $(MOTA_COMPACT_SIZE_OPTIONS) -mslow-flash-data -fno-shrink-wrap \
+          -fno-reorder-blocks -fno-if-conversion2 -fno-ipa-modref -fno-builtin-memcmp \
+          -fno-cse-follow-jumps -flto-partition=1to1 -fno-tree-dse -fno-optimize-strlen -fno-caller-saves \
           -fno-builtin-memcpy -DOTAFIX_SHARED_DELAY=1 -fno-tree-pre -fno-tree-switch-conversion
+endif
 endif
 endif
 endif

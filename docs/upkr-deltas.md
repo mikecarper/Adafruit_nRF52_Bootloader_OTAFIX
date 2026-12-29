@@ -9,7 +9,7 @@ Install a compatible MeshCore receiver using an ordinary update first.
 Check for bit 3 in the `ota self` codec mask (normally `0xd`). An older
 app can display its loader's mask even if the app cannot handle codec 3.
 Use codec 2 with older receivers or OTAFIX 2.4.23. The SD06 S140 storage
-extension is still specific to RAK3401 Auto and Heltec T096. It requires
+extension covers all standard boards in the 2.4.25 candidate. It requires
 a paired receiver reporting `MCRFPK06` in `ota resident`.
 
 On these SD06 boards, a complete Upkr `.mota` of at most 4096 bytes fits
@@ -23,8 +23,8 @@ on the packaging host. With the corresponding motatool build, select
 `--patch-type in-place-upkr` and supply the same base and target as for
 `in-place`. If signing, use the same trusted key. Both images must carry
 nRF52 layout records and matching hardware and target IDs. Size against
-live staging estimates. The usual SD06
-maximum application size of 696 KiB including EndF still applies. Compression
+live staging estimates. SD06 limits including EndF are 696 KiB
+for S140 6.1.1 and 688 KiB for 7.3.0. Compression
 depends on the two images. Check the full file size for staging. To minimize
 radio packets, compare the number of DATA fragments, requests, proofs and
 manifest packets for each candidate. The 2 KiB transport encoder can send

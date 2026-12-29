@@ -160,9 +160,9 @@ __attribute__((used, aligned(4))) const mota_bl_info_t g_mota_bl_info = {
 };
 
 #if defined(MOTA_RAM_ARENA_SIZE) && MOTA_RAM_ARENA_SIZE > 0
-  #if (!defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) && !defined(MOTA_RAK_AUTO_STORE)) || \
+  #if !defined(MOTA_STANDARD_PACK) && ((!defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) && !defined(MOTA_RAK_AUTO_STORE)) || \
       (defined(MOTA_SD_CARD) && !defined(MOTA_SD_DUAL_STORE) && !defined(MOTA_RAK_SD_STORE)) || \
-      (defined(MOTA_QSPI_FLASH) && !defined(MOTA_RAK_AUTO_STORE))
+      (defined(MOTA_QSPI_FLASH) && !defined(MOTA_RAK_AUTO_STORE)))
     #error "The retained mOTA RAM arena requires an internal or RAK adaptive nRF52840 profile"
   #endif
 // A separate marker preserves the old mota_bl_info_t ABI, whose reserved bytes
@@ -221,6 +221,7 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
   #endif
 #if defined(MOTA_STANDARD_PACK)
   .recovery_board = MOTA_PACK_TARGET,
+  .removal = {'M', 'O', 'T', 'A', 'R', 'M', '0', '1'},
 #else
   .app_sha = MOTA_RESIDENT_APP_SHA,
 #if defined(MOTA_RESIDENT_APP2_SHA)
@@ -2261,7 +2262,11 @@ static bool ota_apply_requested(void) {
       ? MOTA_NRF52_STAGE_CEILING_EXPANDED
       : MOTA_NRF52_STAGE_CEILING_LEGACY;
 #if defined(MOTA_QSPI_BOOTLOADER_UPDATE)
-  if (stage_ceiling > APP_APPLY_END) {
+  if (stage_ceiling > APP_APPLY_END
+#if defined(MOTA_STANDARD_PACK)
+      && !ota_resident_paired()
+#endif
+  ) {
     stage_ceiling = APP_APPLY_END;
   }
 #endif

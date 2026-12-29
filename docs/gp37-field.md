@@ -2,21 +2,38 @@
 
 ## Standard bootloaders
 
-The normal dual BLE builds for `wiscore_rak3401_auto` and `heltec_t096`
-include local compression (`MOTASD06`) with S140 6.1.1. Make and CMake
-select it automatically. The image still fits the 40 KiB bootloader area.
-Use the **bootloader-only** `-bl.zip` for subsequent Nordic DFU upgrades.
-These loaders preserve the installed S140 and reject packages containing
-a SoftDevice. Keep the combined HEX for initial provisioning.
+Make and CMake enable SD06 on all 23 [standard targets](../tools/sd06_boards.mk)
+for the 2.4.25 candidate. The standard image keeps both BLE DFU services,
+the existing storage drivers and the fixed 40 KiB allocation. Use the
+board's bootloader-only `-bl.zip` for subsequent Nordic DFU upgrades.
+The combined HEX is for wired provisioning. An ordinary app keeps its
+usual update path while S140 is present.
 
-Ordinary apps keep their usual update path. A compatible
-[MeshCore repeater](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
-can request 48 KiB of flash and 20 KiB of RAM during an update. The
-loader checks the board-specific application target, hybrid layout,
-body hash and 696 KiB size limit. MeshCore verifies the delta, checks the
-signer when present and requires approval before handoff. The loader checks the
-handoff digest and verifies both the packed and restored stack. Firmware
-revisions can share a board loader. No external A/B slot is required.
+A [paired MeshCore receiver](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
+needs the matching target ID, body hash and internal hybrid layout.
+The application size below includes the layout and EndF.
+
+| S140 | Application base | Maximum app | Verified packed reserve | Extra local space | Extra after full removal |
+| --- | --- | ---: | --- | ---: | ---: |
+| 6.1.1 | 0x26000 | 696 KiB | 0xD4000 to 0xECFFF | 68 KiB | 168 KiB |
+| 7.3.0 | 0x27000 | 688 KiB | 0xD3000 to 0xECFFF | 68 KiB | 172 KiB |
+
+The last two columns include 20 KiB of retained RAM. S140 7.3.0 is used on
+MeshTracker X1, Minewsemi MX25LE01, SenseCAP Solar P1, T1000-E, Wio Tracker L1
+and XIAO nRF52840 BLE. Other standard targets use 6.1.1.
+
+For a local loan the nRF52 encodes S140 in blocks. The paired receiver
+performs that step on RAK4631 Auto and T-Echo Lite. The other 21 loaders
+encode it themselves. Every loader verifies the packed SHA-256 before
+reusing flash. It can restore the pinned original after a cold reset.
+
+Full removal requires `MOTARM01` in the loader and `MCRFRM01` immediately
+before the hashed application layout. Only a paired software request can
+erase a valid S140. The MBR stays installed. When neither stack copy is
+usable, only a verified recovery-capable receiver can start without S140.
+The receiver must authenticate the exact board's return archive and write
+the vectors last. The loader checks the entire restored image before BLE.
+Keep wired recovery available in case the receiver itself is interrupted.
 
 See the [2.4.25 candidate checks](qualification-2.4.25.md) and the
 [earlier 2.4.23 results](qualification-2.4.23.md) for bench coverage.

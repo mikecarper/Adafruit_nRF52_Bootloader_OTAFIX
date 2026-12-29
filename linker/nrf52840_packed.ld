@@ -3,7 +3,9 @@
  * and their callees must therefore remain executable directly from flash.
  */
 INCLUDE nrf52840_layout.ld
-MEMORY { RAM_CODE (rx) : ORIGIN = 0x20018000, LENGTH = 0x10000 }
+/* Hybrid staging adds two working pages on QSPI profiles. Keep the
+ * expanded code above BSS and below the stack on all profiles. */
+MEMORY { RAM_CODE (rx) : ORIGIN = 0x20019000, LENGTH = 0x10000 }
 
 SECTIONS {
   .flash_entry ORIGIN(FLASH) : {

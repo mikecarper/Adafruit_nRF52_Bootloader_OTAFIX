@@ -64,6 +64,21 @@ class DownloadManifestTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bootloaderZip"):
             build_manifest(self.release, self.mapping)
 
+    def test_all_profiles_preserve_both_s140_versions_from_2425(self):
+        release = json.loads(json.dumps(self.release).replace("2.4.10", "2.4.25"))
+        for asset in list(release["assets"]):
+            if asset["name"].endswith(".zip"):
+                suffix = asset["name"][asset["name"].index("_s140_"):]
+                release["assets"].append(json.loads(json.dumps(asset).replace(suffix, "-bl.zip")))
+        profiles = build_manifest(release, self.mapping)["profiles"]
+        self.assertEqual(len(profiles), 23)
+        for p in profiles:
+            self.assertEqual(p["files"]["bootloaderZip"]["name"],
+                             f"{p['id']}_bootloader-{release['tag_name']}-bl.zip")
+        release["assets"].pop()
+        with self.assertRaisesRegex(ValueError, "bootloaderZip"):
+            build_manifest(release, self.mapping)
+
     def test_cli_does_not_fall_back_to_combined_or_cross_board_zip(self):
         board = "heltec_t096"
         release = json.loads(json.dumps(self.release).replace("2.4.10", "2.4.23"))

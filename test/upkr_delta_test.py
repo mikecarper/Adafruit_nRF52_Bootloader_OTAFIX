@@ -60,24 +60,26 @@ def number(value, first=6):
     return bytes(out)
 
 
-def application(target, hw, version, size=712704):
-    layout = struct.pack("<8sBBHIII", b"mOTALay1", 1, 16, 24, 0x26000, 0xED000, 0xED000)
+def application(target, hw, version, size=712704, app_base=0x26000, removable=False):
+    layout = struct.pack("<8sBBHIII", b"mOTALay1", 1, 16, 24, app_base, 0xED000, 0xED000)
     body = (b"MCRFSD37 MCRFPK06" + bytes([version]) * size)[:size - 80] + layout
+    if removable:
+        body = body[:-32] + b"MCRFRM01" + layout
     return body + struct.pack("<4sI8sII32s", b"EndF", len(body), sha256(body).digest()[:8], version, target, hw)
 
 
-def package(base, image, *, signed=True, compact=False, bad_last=False):
+def package(base, image, *, signed=True, compact=False, bad_last=False, removed=False):
     assert len(image) % 4096 == 0 and len(base) == len(image)
     geometry = b"\x12" + b"".join(map(number, (len(base) + 8192, 4096, 8192, len(base), len(image))))
     segments = b"".join(b"\0\0" + number(4096) + image[i:i+4096] + b"\0" for i in range(0, len(image), 4096))
     body = b"\0" + number(len(segments), 7) + segments
     payload = bytearray(geometry + struct.pack("<I", len(body)))
     # Use verbatim frames through the retained and loaned regions. Switch
-    # to Upkr near the end, leaving the whole package below 244 KiB.
+    # to Upkr near the end. The larger case crosses all borrowed S140 pages.
     cache = {}
     for i in range(0, len(body), 4096):
         chunk = body[i:i+4096]
-        if compact or i >= 56 * 4096:
+        if compact or i >= (85 if removed else 56) * 4096:
             if chunk not in cache:
                 cache[chunk] = subprocess.check_output([encoder(), "--nrf52", "-4"], input=chunk,
                                                        stderr=subprocess.DEVNULL)
@@ -101,6 +103,8 @@ def package(base, image, *, signed=True, compact=False, bad_last=False):
     assert len(body) > len(image)
     if compact:
         assert len(rest) + 8 <= 4096
+    elif removed:
+        assert 336 * 1024 < len(rest) + 8 < 344 * 1024
     else:
         assert 224 * 1024 < len(rest) + 8 < 244 * 1024
     container = b"mOTA" + struct.pack("<I", len(rest) + 8) + rest
@@ -174,20 +178,24 @@ def main():
         (path / "app1.bin").write_bytes(base)
         (path / "app2.bin").write_bytes(image)
         external(path, base, image, compiler)
-        for board, hw in (("rak3401", b"RAK_3401"), ("t096", b"Heltec_t096")):
-            base, image = (application(BOARDS[board].target + 16, hw, v) for v in (1, 2))
-            (path / "app1.bin").write_bytes(base)
-            (path / "app2.bin").write_bytes(image)
-            deltas = []
-            for signed in SIGNING_CASES:
-                for compact in (True, False):
-                    delta = path / f"sd06-{signed}-{compact}.mota"
-                    delta.write_bytes(package(base, image, signed=signed, compact=compact))
-                    deltas.extend(["--delta", delta])
-            print(f"Checking S140 on {board}", flush=True)
-            subprocess.run([sys.executable, str(Path(__file__).with_name("s140_pack_test.py")),
-                            "--standard", "--board", board, "--pack", path, *deltas],
-                           env={**os.environ, "CC": compiler}, check=True)
+        for board, hw in (("rak3401", b"RAK_3401"), ("t096", b"Heltec_t096"), ("t1000", b"t1000e")):
+            v7 = board == "t1000"
+            target = 0x5A100020 if v7 else BOARDS[board].target + 16
+            size, app_base = (688 * 1024, 0x27000) if v7 else (696 * 1024, 0x26000)
+            for removed in (False, True):
+                base, image = (application(target, hw, v, size, app_base, removed) for v in (1, 2))
+                (path / "app1.bin").write_bytes(base)
+                (path / "app2.bin").write_bytes(image)
+                deltas = []
+                for signed in SIGNING_CASES:
+                    for compact in ((False,) if removed else (True, False)):
+                        delta = path / f"sd06-{signed}-{compact}.mota"
+                        delta.write_bytes(package(base, image, signed=signed, compact=compact, removed=removed))
+                        deltas.extend(["--delta", delta])
+                print(f"Checking S140 on {board}, removed={removed}", flush=True)
+                subprocess.run([sys.executable, str(Path(__file__).with_name("s140_pack_test.py")),
+                                "--standard", "--board", board, "--pack", path, *deltas],
+                               env={**os.environ, "CC": compiler}, check=True)
 
 
 if __name__ == "__main__":

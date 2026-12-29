@@ -101,7 +101,11 @@ int otah_installed_boot_info(bootloader_image_info_t *info) {
   return 0;
 }
 uint16_t otah_runtime_softdevice_fwid(void) {
+#ifdef MOTA_STANDARD_PACK
+  return MOTA_SOFTDEVICE_FWID;
+#else
   return 0xb6;
+#endif
 }
 const uint8_t *otah_flash_pointer(uint32_t addr, uint32_t len) {
   return NULL;
@@ -168,8 +172,10 @@ static void all_cuts(const uint8_t *before, unsigned trigger, unsigned count) {
 }
 enum {
   low       = GP37_LOW_RAM_PAGES * PAGE,
-  base_size = 212 * 1024 + low
+  packed_size = SDPACK_SIZE + MOTA_HYBRID_ARENA_SIZE + GP37_PACK_FREE_PAGES * PAGE + low,
+  removed_size = SDPACK_SIZE + MOTA_HYBRID_ARENA_SIZE + RESIDENT_SD_SIZE + low
 };
+static unsigned base_size = packed_size;
 static unsigned stage(uint8_t *input, unsigned total, bool packed) {
   app_size = MOTA_RESIDENT_APP_SIZE;
   if (total <= PAGE) {
@@ -188,8 +194,8 @@ static unsigned stage(uint8_t *input, unsigned total, bool packed) {
   unsigned prefix = PAGE;
   if (total > sizeof retained + PAGE) {
     prefix = (total - sizeof retained + PAGE - 1) & ~(PAGE - 1);
-    if (prefix > 23 * PAGE) {
-      prefix = 23 * PAGE;
+    if (prefix > SDPACK_SIZE - 2 * PAGE) {
+      prefix = SDPACK_SIZE - 2 * PAGE;
     }
   }
   const unsigned start = MOTA_NRF52_APP_END - prefix;
@@ -204,11 +210,12 @@ static unsigned stage(uint8_t *input, unsigned total, bool packed) {
     memcpy(flash + SDPACK_UPPER, input + work, 2 * PAGE);
     if (total > work + 2 * PAGE) {
       pages = (total - work - 2 * PAGE + PAGE - 1) / PAGE;
-      if (pages > GP37_PACK_SPILL_PAGES) {
-        pages = GP37_PACK_SPILL_PAGES;
+      unsigned available = base_size == packed_size ? GP37_PACK_SPILL_PAGES : MOTA_PREAPP_PAGES + GP37_LOW_RAM_PAGES;
+      if (pages > available) {
+        pages = available;
       }
       memcpy(sdpack_block, input + work + 2 * PAGE, low);
-      memcpy(flash + RESIDENT_START, input + work + 2 * PAGE + low, GP37_PACK_FREE_PAGES * PAGE);
+      memcpy(flash + RESIDENT_START, input + work + 2 * PAGE + low, (available - GP37_LOW_RAM_PAGES) * PAGE);
     }
   }
   unsigned fs = total > base_size ? total - base_size : 0;
@@ -279,6 +286,16 @@ static void apply_staged(uint8_t *input, unsigned total, const uint8_t *expected
   patching = true;
   assert(ota_delta_check_and_apply() && valid && !request && result == 0xB8);
   patching = false;
+#ifdef MOTA_STANDARD_PACK
+  if (base_size == removed_size) {
+    assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_FULL_ACTIVE);
+    assert(!ota_resident_ble_allowed(true) && !memcmp(flash + APP_BASE, expected, new_size));
+    assert(fs && !memcmp(flash + MOTA_NRF52_APP_END + PAGE, input + base_size, fs));
+    printf("Applied %s codec %u delta (%u bytes, S140 removed), verified app and direct restart\n",
+           header->flags & MFLAG_SIGNED ? "signed" : "unsigned", header->codec_id, total);
+    return;
+  }
+#endif
   if (packed) {
     assert(boot(0) == OTA_RESIDENT_RESET);
   }
@@ -290,7 +307,7 @@ static void apply_staged(uint8_t *input, unsigned total, const uint8_t *expected
 }
 
 static void apply(const char *delta, const char *next) {
-  static uint8_t input[base_size + 6 * PAGE], expected[RESIDENT_APP_LIMIT];
+  static uint8_t input[removed_size + 6 * PAGE], expected[RESIDENT_APP_LIMIT];
   FILE          *f = fopen(delta, "rb");
   assert(f);
   unsigned total = fread(input, 1, sizeof input, f);
@@ -333,6 +350,36 @@ static void apply(const char *delta, const char *next) {
 #endif
 }
 
+#ifdef MOTA_STANDARD_PACK
+static void check_full_loan(void) {
+  // Older receivers do not implement reinstall and cannot grant a full loan.
+  assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && !writes && ota_resident_has_s140());
+  uint8_t *body = flash + APP_BASE;
+  unsigned n = RESIDENT_APP_LIMIT - ENDF_LEN;
+  memcpy(body + n - 32, "MCRFRM01", 8);
+  uint8_t digest[32];
+  sha256_region(APP_BASE, n, digest);
+  memcpy(body + n + 8, digest, 8);
+  request = GP37_FULL_REQUEST;
+  reason  = 0;
+  assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes && ota_resident_has_s140());
+  assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && !request);
+  assert(ota_resident_dispatch() == GP37_FULL_ACTIVE && !ota_resident_ble_allowed(true));
+  for (unsigned i = RESIDENT_START; i < APP_BASE; ++i) assert(flash[i] == 0xff);
+  assert(!memcmp(flash, original, RESIDENT_START));
+  assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_FULL_ACTIVE);
+  // Reinstall tail first, vectors last. Every incomplete image must
+  // continue through the MBR, even if the identification words are valid.
+  for (unsigned i = APP_BASE; i > RESIDENT_START; i -= PAGE) {
+    memcpy(flash + i - PAGE, original + i - PAGE, PAGE);
+    assert(boot(0) == OTA_RESIDENT_READY);
+    assert(ota_resident_ble_allowed(true) == (i == RESIDENT_START + PAGE));
+  }
+  assert(ota_resident_dispatch() == GP37_SD_ACTIVE);
+  memcpy(flash, original, sizeof flash);
+}
+#endif
+
 int main(int argc, char **argv) {
   assert(argc == 5);
   memset(flash, 0xff, sizeof flash);
@@ -341,6 +388,14 @@ int main(int argc, char **argv) {
   memcpy(original, flash, sizeof flash);
   assert(boot(0) == OTA_RESIDENT_READY && !writes && ota_resident_dispatch() == GP37_SD_ACTIVE);
 #ifdef MOTA_STANDARD_PACK
+  if (resident_full_capable) {
+    base_size = removed_size;
+    assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_FULL_ACTIVE);
+    memcpy(loaned, flash, sizeof flash);
+    apply(argv[3], argv[4]);
+    return 0;
+  }
+  check_full_loan();
   // A different board or an older GP37 pair must stay on the normal SD path.
   flash[APP_BASE + RESIDENT_APP_LIMIT - ENDF_LEN + 20u] ^= 0x30;
   assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());

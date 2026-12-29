@@ -119,7 +119,11 @@ static inline bool is_sd_existed(void) {
 // Ordinary applications still need forwarding through the SoftDevice.
 static inline bool bootloader_app_uses_sd(void) {
 #if defined(MOTA_GP37_RECOVERY)
-  return is_sd_existed() && ota_resident_dispatch() != GP37_LOAN_ACTIVE;
+  return is_sd_existed() && ota_resident_dispatch() != GP37_LOAN_ACTIVE
+#if defined(MOTA_RECEIVER_ENCODER)
+      && ota_resident_dispatch() != GP37_ENCODE_ACTIVE
+#endif
+      ;
 #elif defined(MOTA_GP37_FIELD)
   return is_sd_existed() && !ota_resident_paired();
 #else

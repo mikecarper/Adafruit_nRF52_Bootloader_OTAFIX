@@ -560,7 +560,7 @@ int main(void) {
   }
 #if defined(MOTA_GP37_LOCAL_PACK)
   // A rejected or torn delta must return through the resident verifier too.
-  if (!ota_resident_has_s140() && ota_resident_dispatch() != GP37_LOAN_ACTIVE) reboot_after_dfu(0);
+  if (!ota_resident_has_s140() && !ota_resident_dispatch()) reboot_after_dfu(0);
 #endif
   board_watchdog_teardown();
 

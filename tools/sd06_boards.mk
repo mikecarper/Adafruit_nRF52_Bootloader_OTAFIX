@@ -1,0 +1,24 @@
+# Stable SD06 application targets. Keep released IDs independent of board order and shared USB IDs.
+SD06_gat562 := 0x5A056220
+SD06_heltec_mesh_pocket := 0x5A100120
+SD06_heltec_mesh_tower_v2_sdcard := 0x5A000220
+SD06_heltec_t096 := 0x5A009620
+SD06_heltec_t1 := 0x5A000120
+SD06_heltec_t114 := 0x5A011420
+SD06_keepteen_lt1 := 0x5A100220
+SD06_lilygo_techo := 0x5A100320
+SD06_lilygo_techo_lite := 0x5A100420
+SD06_meshtracker_x1 := 0x5A100520
+SD06_minewsemi_mx25le01 := 0x5A100620
+SD06_pca10056 := 0x5A100720
+SD06_promicro_nrf52840 := 0x5A100820
+SD06_sensecap_solar_p1 := 0x5A100920
+SD06_t1000_e := 0x5A100020
+SD06_thinknode_m1 := 0x5A101120
+SD06_thinknode_m3 := 0x5A101320
+SD06_thinknode_m6 := 0x5A101620
+SD06_wio_tracker_l1 := 0x5A101720
+SD06_wiscore_rak3401_auto := 0x5A340120
+SD06_wiscore_rak4631_auto := 0x5A463120
+SD06_wismesh_tag := 0x5A101820
+SD06_xiao_nrf52840_ble := 0x5A101920

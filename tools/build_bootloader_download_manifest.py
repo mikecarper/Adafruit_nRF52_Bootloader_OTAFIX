@@ -59,7 +59,7 @@ def build_manifest(release, mapping):
         exact = {"uf2": f"update-{prefix}_mbr.uf2"}
         # MOTASD06 keeps the resident S140. Retain the combined archive for
         # stack extraction, never for this upgrade.
-        if packed >= 0x020417FF and board in {"heltec_t096", "wiscore_rak3401_auto"}:
+        if packed >= 0x02041900 or (packed >= 0x020417FF and board in {"heltec_t096", "wiscore_rak3401_auto"}):
             exact["bootloaderZip"] = f"{prefix}-bl.zip"
         for kind in (*exact, "zip", "hex"):
             pattern = prefix + "_s140_"
