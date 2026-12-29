@@ -3,6 +3,10 @@
 **Withdrawn.** These notes describe the 2.4.24 build. For current downloads
 and installation instructions, see the [stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
+**Already running 2.4.24?** On RAK3401 Auto and Heltec T096, leave S140
+intact for Upkr packages up to 4,096 bytes. See the
+[2.4.25 candidate notes](release-2.4.25.md) for the fix and direct upgrade.
+
 All 23 standard nRF52840 bootloaders can apply [signed Upkr application
 deltas](upkr-deltas.md) from the storage their boards support. The bootloader
 expands the patch a frame at a time during installation. MeshCore can still

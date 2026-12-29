@@ -13,13 +13,13 @@ Ordinary apps keep their usual update path. A compatible
 [MeshCore repeater](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
 can request 48 KiB of flash and 20 KiB of RAM during an update. The
 loader checks the board-specific application target, hybrid layout,
-body hash and 696 KiB size limit. MeshCore verifies the signed delta
-against its trusted signers before handing it off. The loader checks the
+body hash and 696 KiB size limit. MeshCore verifies the delta, checks the
+signer when present and requires approval before handoff. The loader checks the
 handoff digest and verifies both the packed and restored stack. Firmware
 revisions can share a board loader. No external A/B slot is required.
 
-See the [2.4.23 qualification results](qualification-2.4.23.md) for
-bench coverage of packed updates, USB and Bluetooth.
+See the [2.4.25 candidate checks](qualification-2.4.25.md) and the
+[earlier 2.4.23 results](qualification-2.4.23.md) for bench coverage.
 
 ## Experimental GP37 field installation
 

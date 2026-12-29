@@ -3,6 +3,9 @@
 **Withdrawn.** These notes describe the 2.4.23 build. For current downloads
 and installation instructions, see the [stable release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
+**Already running 2.4.23?** Keep using ordinary codec 2 application deltas.
+See [upgrading directly to 2.4.25](release-2.4.25.md) for the planned update.
+
 - **RAK3401 Auto and Heltec T096** can temporarily use 48 KiB more flash and 20 KiB more RAM for compatible MeshCore LoRa updates. Legacy and Secure Bluetooth DFU remain available.
 - **MeshTracker X1 and T1000-E** can receive full applications and deltas over LoRa using external flash. Both need matching MeshCore firmware.
 

@@ -4,7 +4,7 @@
 
 ## LittleFS application updates in standard source builds
 
-Matching MeshCore LoRa receivers stage signed application updates in
+Matching MeshCore LoRa receivers stage approved application updates in
 `/.meshcore-update.mota` on the 8 MiB GD25Q64. The X1 loader advertises
 `MCX1OTA1` and reads the whole-chip LittleFS v1 volume. The T1000-E loader
 advertises `MCT1OTA1` and reads the existing Reader volume starting at
@@ -13,9 +13,10 @@ layout. Both loaders read the file without writing to external flash.
 
 Check `ota qspi` and `ota self` on the receiver. The 1 MiB limit applies
 to the container. Actual capacity depends on free space in the filesystem.
-The app checks the signer and board before a one-time software-reset
-handoff. The loader validates the file chain and digest before applying
-a full image or an exact-base delta. Older loaders keep internal staging.
+The app checks the board and package, including the signer for signed
+updates, before a one-time software-reset handoff. The loader validates
+the file chain and digest before applying a full image or an exact-base
+delta. Older loaders keep internal staging.
 Bootloader updates retain the original internal identity on both boards.
 
 Host tests cover fragmented files, bad metadata and invalid reset reasons.

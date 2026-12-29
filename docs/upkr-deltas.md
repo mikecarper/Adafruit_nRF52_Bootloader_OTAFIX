@@ -20,9 +20,10 @@ On loaders without the single-page fix, leave S140 intact for small deltas.
 
 Use the nRF52 Upkr revision in [requirements-packed.txt](../tools/requirements-packed.txt)
 on the packaging host. With the corresponding motatool build, select
-`--patch-type in-place-upkr` and supply the same base, target and signing key
-as for `in-place`. Both images must carry nRF52 layout records and matching
-hardware and target IDs. Size against live staging estimates. The usual SD06
+`--patch-type in-place-upkr` and supply the same base and target as for
+`in-place`. If signing, use the same trusted key. Both images must carry
+nRF52 layout records and matching hardware and target IDs. Size against
+live staging estimates. The usual SD06
 maximum application size of 696 KiB including EndF still applies. Compression
 depends on the two images. Check the full file size for staging. To minimize
 radio packets, compare the number of DATA fragments, requests, proofs and
@@ -40,7 +41,7 @@ header (0x12 and its five sizes) stays readable. The rest is framed as follows.
    length equal to the decoded length means raw bytes. A shorter nonzero
    length means one complete Upkr `--nrf52` stream without Thumb filtering.
 3. The last frame ends exactly at the payload boundary. The payload size,
-   block leaves, Merkle root and signed manifest describe the stored bytes.
+   block leaves, Merkle root and manifest describe the stored bytes.
    The target hash still describes the reconstructed firmware. Radio
    DEFLATE remains independent of this format.
 

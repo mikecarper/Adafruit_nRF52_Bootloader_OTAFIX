@@ -1,9 +1,9 @@
 # Bootloader update policy and flash retries
 
-The bootloader policy is paired with a narrow MeshCore change allowing the two
-compatible XIAO identities for bootloader updates. MeshCore signing requirements,
-motatool, existing release packages and the optional `SIGNED_FW`
-application/Legacy DFU policy are unchanged.
+Compatible MeshCore receivers can approve signed or unsigned LoRa packages.
+Official bootloader bundles remain signed for older receivers. The optional
+`SIGNED_FW` policy for Nordic application DFU is separate. The two compatible
+XIAO identities described below apply only to bootloader replacement.
 
 ## Bootloader replacement
 

@@ -19,6 +19,11 @@ over Secure Bluetooth on compatible boards. The optional
 [2.4.18 signed-only edition](docs/release-2.4.18-signed-only.md) requires a
 personal key for Nordic application updates.
 
+**Preparing OTAFIX 2.4.25.** The [candidate release notes](docs/release-2.4.25.md)
+cover Upkr application deltas, tracker storage and the bootloader-only ZIP
+for RAK3401 Auto and Heltec T096. See the [qualification record](docs/qualification-2.4.25.md)
+for test results and outstanding checks. The stable download remains 2.4.22.
+
 ## Reversible wired DFU lock
 
 MeshCore admins can send `set usb.lock on` over LoRa and then `reboot`.
@@ -106,8 +111,8 @@ when both services are present. For dual-service mode on standard OTAFIX
 or [convert an unsigned Legacy application ZIP](https://mikecarper.github.io/meshfirmware/convert.html)
 for your exact board. USB serial and Legacy Bluetooth clients use the original ZIP.
 
-With OTAFIX 2.4.21 or 2.4.22 and a valid application, manual Bluetooth
-entry defaults to **Legacy only**. The behavior of `start ota` depends
+On OTAFIX 2.4.21, 2.4.22 and the 2.4.25 candidate, manual Bluetooth entry
+with a valid application defaults to **Legacy only**. The behavior of `start ota` depends
 on the installed MeshCore build. Use the Legacy
 ZIP in the Nordic app. On GAT562 carriers with a joystick, hold it down
 by itself, tap RESET and release it to request Legacy explicitly.
@@ -541,7 +546,7 @@ candidates are not release artifacts.
 
   Internal bootloader updates require nRF52840 Make/CMake definitions proving the fixed layout and exact staging backend. [The supported target inventory](supported_boards.md#internal-app-preserving-bootloader-update-identities) includes MeshTracker X1's dedicated S140 7.3.0 internal-staging profile included in 2.4.13. The X1 uses external flash for compatible saved application slots. Full application mOTA remains unsupported on its internal staging profile. `tools/check_internal_bootloader_targets.py` validates canonical identities and derived-target collision freedom. Populated flash alone does not authorize another board's QSPI mapping or an external-staging application handoff: use an exact matching profile and storage contract. The non-watch GAT562 carriers use internal staging; Watch13 needs its dedicated QSPI profile. Other pending ports remain excluded from normal releases as recorded in the [coverage audit](docs/meshcore-hardware-coverage.md).
 
-  The withdrawn 2.4.23 build added [external LittleFS staging](docs/meshtracker-x1-qualification.md) for full application images and deltas on compatible X1 and T1000-E receivers. Bootloader self-updates retain their internal staging identity.
+  The 2.4.25 candidate supports [external LittleFS staging](docs/meshtracker-x1-qualification.md) for full application images and deltas on compatible X1 and T1000-E receivers. Bootloader self-updates retain their internal staging identity.
 
 - **MeshTower V2 microSD bootloader self-update**
   The exact `heltec_mesh_tower_v2_sdcard` target can accept signed format-3 bootloader packages from the contiguous raw-sector SD run named by the retained-RAM authorization above. Its identity is board ID `0x239A0071`, device name `TOWER_V2_OTA`, hardware ID `NRF_BL_239A0071_TOWER_V2_OTA`, and package target `0x1150F50E`. The installed and candidate `MOTABLDR` capability profile is exactly `0x09` (`SD|BOOT_UPDATE`), and bootloader apply uses the distinct `GPREGRET2=0x53` source marker. The LoRa packet type remains `0x0C`.
@@ -991,8 +996,9 @@ the loader refuses cancellation.
 The Docker image includes the [nRF52 fork of Upkr](https://github.com/mikecarper/upkr).
 For a native build, install it with `cargo install --git https://github.com/mikecarper/upkr --rev 89e489c18e47cda1d95c9c3e7394646c61a17cfa --locked --force upkr`
 and keep the Cargo bin directory on PATH. Upkr packs the bootloader's RAM code.
-The 2.4.24 development build also supports compressed signed in-place mOTA
-deltas. Application ZIP, UF2 and tracker snapshot formats stay unchanged.
+The 2.4.25 candidate also supports signed or unsigned
+[Upkr in-place application deltas](docs/upkr-deltas.md). Application ZIP,
+UF2 and tracker snapshot formats stay unchanged.
 
 The Docker environment installs Arm GNU Toolchains **14.2.Rel1 and 15.3.Rel1**,
 with pinned archive checksums for Linux x86_64 and AArch64. It includes Make and
@@ -1386,8 +1392,9 @@ all other boards and verify file checksums before installation.
 
 If you installed the wrong bootloader, follow the
 [board recovery instructions](docs/recovery-allow-all.md). If your RAK3401 Auto
-or T096 already runs 2.4.23 or 2.4.24, its loader rejects DFU packages
-containing a SoftDevice.
+or T096 already runs 2.4.23, 2.4.24 or the 2.4.25 candidate, its loader
+rejects DFU packages containing a SoftDevice. Use the exact board's
+bootloader-only `-bl.zip` for Nordic bootloader DFU and keep S140 6.1.1.
 
 ---
 
