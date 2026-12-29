@@ -11,7 +11,15 @@ usual update path while S140 is present.
 
 A [paired MeshCore receiver](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md)
 needs the matching target ID, body hash and internal hybrid layout.
-The application size below includes the layout and EndF.
+The application size below includes the layout and EndF. The
+[receiver builder](https://github.com/mikecarper/MeshCore/blob/keymindCascade/tools/mota/build_sd06_receivers.py)
+currently covers 22 boards. The PCA10056 DK needs a LoRa radio definition.
+
+**An internal SD06 repeater reuses the flash that a Companion may use
+for ExtraFS.** On a 6.1.1 board the entire 100 KiB range
+`0xD4000..0xECFFF` can be erased when packing. On 7.3.0 the reserve
+starts one page earlier. Export contacts and channels before changing
+roles. Reinstalling a Companion cannot bring erased records back.
 
 | S140 | Application base | Maximum app | Verified packed reserve | Extra local space | Extra after full removal |
 | --- | --- | ---: | --- | ---: | ---: |
@@ -31,7 +39,8 @@ Full removal requires `MOTARM01` in the loader and `MCRFRM01` immediately
 before the hashed application layout. Only a paired software request can
 erase a valid S140. The MBR stays installed. When neither stack copy is
 usable, only a verified recovery-capable receiver can start without S140.
-The receiver must authenticate the exact board's return archive and write
+The receiver checks the return archive's target and the pinned S140
+SHA-256. Signed files also require an enrolled signer. The receiver writes
 the vectors last. The loader checks the entire restored image before BLE.
 Keep wired recovery available in case the receiver itself is interrupted.
 

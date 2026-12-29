@@ -6,6 +6,14 @@
 #include <string.h>
 #include "../src/ota_delta.c"
 
+#ifdef MOTA_RECEIVER_ENCODER
+// The two receiver-encoded boards have no loader encoder scratch array.
+// Back the test's retained low RAM with host memory for full removal.
+  #undef sdpack_block
+static uint32_t sdpack_scratch[0x6f00 / 4];
+  #define sdpack_block ((uint8_t *)sdpack_scratch)
+#endif
+
 static uint8_t               flash[0x100000], original[sizeof flash], loaned[sizeof flash];
 static jmp_buf               outage;
 static bool                  patching, valid = true;
@@ -146,7 +154,9 @@ static int boot(unsigned trigger) {
   request = trigger;
   writes  = 0;
   reason  = trigger ? MOTA_RESETREAS_SOFTWARE : 0;
+#ifndef MOTA_RECEIVER_ENCODER
   memset(&sdpack_storage, 0x55, sizeof sdpack_storage);
+#endif
   unsigned keep = trigger == GPREGRET_OTA_APPLY ? GP37_LOW_RAM_PAGES * PAGE : 0;
   memset(sdpack_block + keep, 0xa5, sizeof sdpack_scratch - keep);
   return ota_resident_boot();
@@ -388,6 +398,10 @@ int main(int argc, char **argv) {
   memcpy(original, flash, sizeof flash);
   assert(boot(0) == OTA_RESIDENT_READY && !writes && ota_resident_dispatch() == GP37_SD_ACTIVE);
 #ifdef MOTA_STANDARD_PACK
+  #ifdef MOTA_RECEIVER_ENCODER
+  // Only full removal can run here without a receiver-generated upper copy.
+  assert(resident_full_capable);
+  #endif
   if (resident_full_capable) {
     base_size = removed_size;
     assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_FULL_ACTIVE);

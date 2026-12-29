@@ -23,6 +23,8 @@ personal key for Nordic application updates.
 cover Upkr application deltas, tracker storage, S140 recovery and the
 bootloader-only ZIP for each of the 23 standard boards. See the [qualification record](docs/qualification-2.4.25.md)
 for test results and outstanding checks. The stable download remains 2.4.22.
+Before switching a Companion to an SD06 repeater, export contacts and
+channels. [The SD06 flash reserve overlaps internal ExtraFS](docs/gp37-field.md#standard-bootloaders).
 
 ## Reversible wired DFU lock
 
