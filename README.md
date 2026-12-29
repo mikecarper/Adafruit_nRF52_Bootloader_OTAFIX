@@ -2,9 +2,13 @@
 
 ## Smaller MeshCore updates over LoRa with Upkr
 
-Upkr cut the size of a simulated RAK4631 repeater update by **70% to 76%**
-across three builds. The sender compresses the delta. OTAFIX unpacks it on
-the nRF52 and updates the application in place.
+**OTAFIX decompresses the delta as it applies the update in place.**
+The sender compresses the patch with Upkr, and the receiver stores it
+compressed. The nRF52 unpacks one frame at a time, so the whole patch
+never needs to fit in memory uncompressed.
+
+Even with LoRa transport compression off, Upkr saves staging space on the
+device. In this simulated RAK4631 update, the three builds saved **70% to 76%**.
 
 | RAK4631 repeater | Plain delta | Upkr delta | Ratio | Saved |
 | --- | ---: | ---: | ---: | ---: |

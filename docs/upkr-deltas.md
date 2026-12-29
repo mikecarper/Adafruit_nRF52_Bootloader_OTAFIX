@@ -38,10 +38,15 @@ target includes a LoRa updater. These are size comparisons only. We did
 not boot these pairs on hardware or transmit them over LoRa. Older
 receivers predate Upkr, and some packages exceed internal storage.
 
-All sizes include the `.mota` header, block hashes and trailer. The ratio
-is the size of the ordinary in-place delta (codec 2) divided by the size
-of the Upkr delta (codec 3). Savings are relative to codec 2. Airtime also
-depends on transport compression, packet overhead and retries.
+**The tables measure the size of the package stored on the receiver.**
+The delta stays compressed in the `.mota` file. OTAFIX checks every frame
+before changing the application, then decodes one frame at a time as it
+applies the delta in place. The nRF52 uses two 4 KiB buffers for this step.
+
+Sizes include the `.mota` header, block hashes and trailer. The ratio is
+the ordinary in-place delta size (codec 2) divided by the Upkr delta size
+(codec 3). LoRa transport compression works separately on radio blocks.
+It can reduce airtime without changing these stored sizes.
 
 ### Recent builds
 
