@@ -71,14 +71,12 @@ class ReplyTests(unittest.TestCase):
             "heltec_mesh_tower_v2_sdcard",
         )
 
-    def test_binary_contract_rejects_wrong_target(self) -> None:
-        target_id = 0x1150F50E
+    def _package(self, target_id: int, hardware_id: str):
         fw_version = 0x020403FF
         merkle_root = bytes.fromhex("298D0152")
         image_hash = bytes.fromhex(
             "4f7b79397db006c1" + "00" * 24
         )
-        hardware_id = "NRF_BL_239A0071_TOWER_V2_OTA"
         blob = bytearray(updater.MOTA_SIZE)
         blob[:4] = b"mOTA"
         struct.pack_into("<I", blob, 4, len(blob))
@@ -93,19 +91,48 @@ class ReplyTests(unittest.TestCase):
         manifest[89:97] = bytes(8)
         manifest[97:129] = bytes.fromhex(updater.OFFICIAL_PUBLIC_KEY)
         package = {
-            "target_id": "0x1150F50E",
+            "target_id": f"0x{target_id:08X}",
             "firmware_version": "0x020403FF",
             "hardware_id": hardware_id,
             "merkle_root": merkle_root.hex().upper(),
             "image_sha256": image_hash.hex(),
         }
-        identity = updater.NodeIdentity(
-            "239A0071", "1150F50E", "TOWER_V2_OTA", "00000000", 3, 0x0A
-        )
         release = updater.Release(
             "0.11.0-OTAFIX2.4.3",
             updater.parse_version("OTAFIX2.4.3"),
             "", "", "", "", "", "",
+        )
+        return blob, package, release
+
+    def test_xiao_and_solar_use_distinct_package_identities(self) -> None:
+        cases = (
+            ("28860044", "XIAO_DFU", "28860044", "XIAO_BL_28860044", True),
+            ("28860045", "XIAO_DFU", "28860045", "XIAO_BL_28860045", True),
+            ("28860044", "SCAP_DFU", "D677B472", "NRF_BL_28860044_SCAP_DFU", True),
+            ("28860044", "SCAP_DFU", "28860044", "XIAO_BL_28860044", False),
+            ("28860044", "XIAO_DFU", "28860045", "XIAO_BL_28860044", False),
+            ("28860044", "XIAO_DFU", "28860044", "XIAO_BL_28860045", False),
+            ("28860044", "XIAO_DFU", "28860044", "NRF_BL_28860044_XIAO_DFU", False),
+            ("28860057", "XIAO_DFU", "28860057", "XIAO_BL_28860057", False),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "update.mota"
+            for board, name, target, hardware, valid in cases:
+                with self.subTest(board=board, name=name, target=target, hardware=hardware):
+                    identity = updater.NodeIdentity(board, target, name, "00000000", 3, 0x0A)
+                    blob, package, release = self._package(int(target, 16), hardware)
+                    path.write_bytes(blob)
+                    if valid:
+                        updater.validate_package_contract(path, package, identity, release)
+                    else:
+                        with self.assertRaises(updater.UpdateError):
+                            updater.validate_package_contract(path, package, identity, release)
+
+    def test_binary_contract_rejects_wrong_target(self) -> None:
+        blob, package, release = self._package(0x1150F50E, "NRF_BL_239A0071_TOWER_V2_OTA")
+        manifest = memoryview(blob)[updater.MOTA_HEADER_SIZE:]
+        identity = updater.NodeIdentity(
+            "239A0071", "1150F50E", "TOWER_V2_OTA", "00000000", 3, 0x0A
         )
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "update.mota"

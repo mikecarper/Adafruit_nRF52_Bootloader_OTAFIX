@@ -205,13 +205,13 @@ manifest. Success requires the new version, unchanged target identity,
 
 ## Create a key for a custom OTAFIX variant
 
-Build the standalone `motatool`, then create an Ed25519 keypair with a private
-file mode:
+Use the same commit from `mikecarper/motatool` main as MeshCore and the
+OTAFIX release workflow. Build the tool and create a private Ed25519 keypair.
 
 ```bash
 git clone https://github.com/mikecarper/motatool.git
 cd motatool
-git checkout 65032857fc428269d81b461557d821672682f656
+git checkout 52cb756d42dd62627e86f5ec37328915f3ca6f9d
 cargo build --release --locked
 umask 077
 ./target/release/motatool keygen --out custom-otafix.key

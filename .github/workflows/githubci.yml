@@ -263,11 +263,11 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v7
 
-      - name: Checkout pinned motatool
+      - name: Checkout the shared motatool revision from main
         uses: actions/checkout@v7
         with:
           repository: mikecarper/motatool
-          ref: 65032857fc428269d81b461557d821672682f656
+          ref: 52cb756d42dd62627e86f5ec37328915f3ca6f9d
           path: _motatool
 
       - name: Set up Python

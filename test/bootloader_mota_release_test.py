@@ -91,11 +91,15 @@ class QualifiedReleaseInventoryTest(unittest.TestCase):
         result = labels.asset_labels(assets, tag)
         self.assertEqual(len(result), 3)
         self.assertTrue(all("(4631_DFU)" in label for label in result.values()))
-        for board in ("heltec_t096", "wiscore_rak3401_auto"):
+        for board, version in (("heltec_t096", "6.1.1"), ("wiscore_rak3401_auto", "6.1.1"),
+                               ("wiscore_rak4631_auto", "6.1.1"), ("t1000_e", "7.3.0")):
             prefix = f"{board}_bootloader-{tag}"
-            upgrade, combined = prefix + "-bl.zip", prefix + "_s140_6.1.1.zip"
-            result = labels.asset_labels(assets + [{"name": upgrade}, {"name": combined}], tag)
-            self.assertIn("DFU upgrade", result[upgrade])
+            upgrade, combined = prefix + "-bl.zip", f"{prefix}_s140_{version}.zip"
+            pair = [{"name": upgrade}]
+            if board != "wiscore_rak4631_auto":
+                pair.append({"name": combined})
+            result = labels.asset_labels(assets + pair, tag)
+            self.assertIn(f"DFU upgrade, keeps S140 {version}", result[upgrade])
             self.assertIn("use -bl.zip", result[combined])
 
     def test_unconfigured_new_board_blocks_release(self) -> None:

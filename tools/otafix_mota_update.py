@@ -548,7 +548,14 @@ def validate_package_contract(path: Path, package: dict[str, Any],
         | (release.version.patch << 8)
         | release.version.channel
     )
-    live_hardware_id = f"NRF_BL_{identity.board_id}_{identity.name}"
+    # XIAO uses the raw board ID as its target. Solar P1 shares the base
+    # USB ID, so the exact device name is part of this check.
+    if identity.name == "XIAO_DFU" and identity.board_id in ("28860044", "28860045"):
+        if identity.target_id != identity.board_id:
+            raise UpdateError("XIAO target does not match the live board ID")
+        live_hardware_id = f"XIAO_BL_{identity.board_id}"
+    else:
+        live_hardware_id = f"NRF_BL_{identity.board_id}_{identity.name}"
     expected = (
         manifest[0] == 3
         and manifest[1] == 0x07
