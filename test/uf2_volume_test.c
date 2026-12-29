@@ -36,6 +36,12 @@ static unsigned progress_calls, progress_written, progress_total;
 #if defined(MOTA_GP37_FIELD)
 static bool s140_verified;
 bool ota_resident_has_s140(void) { return s140_verified; }
+#if defined(MOTA_STANDARD_PACK)
+static bool packed_duplicate;
+bool ota_resident_pack_disposable(uint32_t size) {
+  return packed_duplicate && size && size <= 696u * 1024u;
+}
+#endif
 #endif
 
 #include "dfu_status.h"
@@ -566,6 +572,31 @@ static void test_alternate_bootloader_staging(void) {
   app_settings.bank_0_size = ALTERNATE_BOOTLOADER_STAGE - DFU_BANK_0_REGION_START + 4;
   assert(!bootloader_staging_begin(false));
   app_settings.bank_0_size = BOOTLOADER_ADDR_NEW_RECEIVED - DFU_BANK_0_REGION_START + 4;
+#if defined(MOTA_STANDARD_PACK)
+  // Legacy START on GAT562. The application crosses the default slot and
+  // no run of ten blank pages remains after local compression and restore.
+  memset(flash_image + MOTA_NRF52_EXTRAFS_START, 0x53, MOTA_NRF52_APP_END - MOTA_NRF52_EXTRAFS_START);
+  app_settings.bank_0_size = 674004u;
+  assert(!bootloader_staging_begin(false));
+  packed_duplicate = true;
+  s140_verified = false;
+  assert(!bootloader_staging_begin(false));
+  s140_verified = true;
+  app_settings.format_version = 0xffff;
+  assert(!bootloader_staging_begin(false));
+  app_settings.format_version = BOOTLOADER_SETTINGS_FORMAT_VERSION;
+  app_settings.bank_0_size = 696u * 1024u + 4;
+  assert(!bootloader_staging_begin(false));
+  app_settings.bank_0_size = 674004u;
+  unsigned const saved = invalidations;
+  assert(bootloader_staging_begin(false));
+  assert(bootloader_staging_address() == ALTERNATE_BOOTLOADER_STAGE);
+  send_bootloader_block(&first, &state);
+  assert(invalidations == saved);
+  bootloader_staging_reset();
+  packed_duplicate = false;
+  state = (WriteState){0};
+#endif
 #endif
   // The shared E2000 slot can contain an authenticated mOTA transfer.
   // Never erase even one occupied byte.

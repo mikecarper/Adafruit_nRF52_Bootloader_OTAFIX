@@ -27,9 +27,13 @@ matching application and check its settings.
 For **all 23 standard boards**, use the exact board's **bootloader-only
 `-bl.zip`** for Nordic bootloader DFU. Keep the matching S140 version
 installed. Reserve the combined HEX for initial wired programming.
-Restore a removed stack before upgrading the bootloader. On the bench,
-MeshTracker X1 and GAT562 returned to DFU after a bootloader-only ZIP.
-Reinstalling their saved applications restored normal operation.
+Restore a removed stack before upgrading the bootloader. The installed
+loader chooses the staging location. Earlier builds on MeshTracker X1
+and GAT562 used application flash when no separate 40 KiB slot was
+available. Reinstalling the saved applications restored normal operation.
+The updated candidate can reuse part of a verified duplicate SD06 copy
+after S140 is restored. [USB tests on both boards](qualification-2.4.25.md#usb-staging-on-meshtracker-x1-and-gat562)
+preserved the original applications once the fix was installed.
 
 **Switching from Companion to an SD06 repeater can erase contacts and
 channels.** The two applications use the same flash for different purposes.
@@ -73,10 +77,10 @@ The 23 standard nRF52840 profiles keep the 40 KiB bootloader allocation.
   The package must fit both the available space and the 1 MiB limit.
   Bootloader updates still use internal staging.
 
-The current MeshCore receiver builder covers 22 radio profiles.
+The current MeshCore receiver builder covers all 23 radio profiles.
 On GAT562, use a receiver built with the GPS UART shutdown fix.
 Earlier SD06 builds could stop responding after GPS discovery.
-The Nordic PCA10056 DK lacks a matching LoRa module and pin definition.
+The Nordic PCA10056 DK profile requires a Semtech SX1262MB2DAS shield.
 The [qualification record](qualification-2.4.25.md) distinguishes
 receiver builds from hardware results.
 

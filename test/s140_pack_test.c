@@ -420,6 +420,10 @@ int main(int argc, char **argv) {
   memcpy(flash, original, sizeof flash);
   assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !request);
   assert(ota_resident_dispatch() == GP37_LOAN_ACTIVE && sdpack_valid(SDPACK_LOWER));
+#ifdef MOTA_STANDARD_PACK
+  // Even a complete upper copy is needed for recovery while S140 is on loan.
+  assert(sdpack_valid(SDPACK_UPPER) && !ota_resident_pack_disposable(RESIDENT_APP_LIMIT));
+#endif
   unsigned pack = writes;
   memset(flash + SDPACK_UPPER, 0x5a, SDPACK_SIZE);
   memset(flash + RESIDENT_START, 0x55, SDPACK_LOWER - RESIDENT_START);
@@ -430,6 +434,19 @@ int main(int argc, char **argv) {
   unsigned restore = writes;
   assert(!memcmp(flash, original, SDPACK_UPPER));
   assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
+#ifdef MOTA_STANDARD_PACK
+  assert(ota_resident_pack_disposable(RESIDENT_APP_LIMIT));
+  assert(!ota_resident_pack_disposable(0));
+  assert(!ota_resident_pack_disposable(RESIDENT_APP_LIMIT + 1));
+  // Checking only the ten pages to be borrowed would miss these mutations.
+  flash[SDPACK_UPPER] ^= 1;
+  assert(!ota_resident_pack_disposable(RESIDENT_APP_LIMIT));
+  flash[SDPACK_UPPER] ^= 1;
+  flash[MOTA_NRF52_APP_END - 1] ^= 1;
+  assert(!ota_resident_pack_disposable(RESIDENT_APP_LIMIT));
+  flash[MOTA_NRF52_APP_END - 1] ^= 1;
+  assert(!writes);
+#endif
   memcpy(flash, loaned, sizeof flash);
   flash[APP_BASE] ^= 1;
   assert(boot(0) == OTA_RESIDENT_RESET && request == DFU_MAGIC_OTA_RESET);

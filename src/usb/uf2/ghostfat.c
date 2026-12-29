@@ -526,14 +526,17 @@ static __attribute__((cold)) uint32_t bootloader_staging_candidate(bool allow_en
 #if defined(MOTA_GP37_FIELD)
   // A successful MeshCore LoRa install can leave an exact copy of this
   // loader in its fixed internal slot. A large application may cover the
-  // default slot. Only the complete mirror is disposable, never an active
-  // package, a CRC-bound tail or a partially written page.
+  // default slot. Never reclaim an active package or a partial copy.
   uint32_t const mirror = MOTA_NRF52_INTERNAL_BL_SLOT_START;
   if (settings->bank_0 == BANK_VALID_APP &&
       settings->format_version == BOOTLOADER_SETTINGS_FORMAT_VERSION &&
-      recorded - 1u < mirror - base && ota_resident_has_s140() &&
-      memcmp((const void *)(uintptr_t)mirror, (const void *)BOOTLOADER_ADDR_START,
-             DFU_BL_IMAGE_MAX_SIZE) == 0) return mirror;
+      recorded - 1u < mirror - base && ota_resident_has_s140()) {
+    if (memcmp((const void *)(uintptr_t)mirror, (const void *)BOOTLOADER_ADDR_START,
+               DFU_BL_IMAGE_MAX_SIZE) == 0) return mirror;
+  #if defined(MOTA_STANDARD_PACK)
+    if (ota_resident_pack_disposable(recorded)) return mirror;
+  #endif
+  }
 #endif
   // The app can prepare a free span before DFU. Check every word in ten
   // consecutive pages, excluding the ExtraFS superblock and InternalFS.

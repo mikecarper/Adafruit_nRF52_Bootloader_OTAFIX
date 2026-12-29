@@ -7,7 +7,7 @@ signing and publication are separate.
 
 ## Expanded S140 candidate
 
-**Hold the release.** These December 29, 2026 UTC results cover OTAFIX
+**Hold the release.** The initial December 29, 2026 UTC run covered OTAFIX
 `5cb6ba8`, the receiver code in [MeshCore `06081dbfe`](https://github.com/mikecarper/MeshCore/commit/06081dbfea190f03637bfc1bdd223704e68ae9c3)
 and motatool
 `94da395` for application updates. Arm GNU 15.3.Rel1 built the loaders
@@ -17,15 +17,23 @@ production signatures. [OTAFIX CI](https://github.com/mikecarper/Adafruit_nRF52_
 and [MeshCore CI](https://github.com/mikecarper/MeshCore/actions/runs/52456557982)
 passed on the earlier revisions. Check CI again on the updated branches.
 
+The follow-up used the local USB staging fix on OTAFIX `099baa1` and
+the new PCA10056 profile on MeshCore `4eabc4cd2`. It rebuilt both sets of
+loaders, repeated startup, package, removal and reinstall simulations,
+and checked all 22 existing receiver builds plus the new DK build.
+Only the [X1 and GAT562 USB tests](#usb-staging-on-meshtracker-x1-and-gat562)
+ran on hardware with this later loader. The other bench results and
+application tool tests below are from the initial run.
+
 ### Builds and simulations
 
 | Check | Result |
 | --- | --- |
-| Standard builds | 23/23 CMake and 23/23 Make. T-Echo Lite had the least executable flash free, 88 and 92 bytes respectively. |
+| Standard builds | 23/23 CMake and 23/23 Make. T-Echo Lite had the least executable flash free, 76 and 71 bytes respectively. |
 | Startup emulation | 180 passed across the 23 CMake binaries, 50 inapplicable. |
 | Loader records | All 46 binaries matched their board, S140 version, recovery hashes, layout and SD06 capabilities. Storage and codec support were preserved against the archived 2.4.23 and 2.4.24 bundles. All 23 Make bootloader-only ZIPs contained the expected 40 KiB image. |
 | Bootloader mOTA | The release workflow's motatool `65032857` produced 46 verified test packages using an ephemeral key. The 2.4.22, 2.4.23 and 2.4.24 staging simulations accepted both T096 images, checked the exact MBR source and rejected mismatched images. |
-| Receiver firmware | 22/23 PlatformIO builds passed RAM, compiled BLE handoff, EndF identity, page count, pack and removal markers, layout and size checks. Application HEX and DFU ZIP bytes matched on all 22. The Nordic PCA10056 DK lacks a MeshCore radio definition. Its loader and host checks passed. |
+| Receiver firmware | 23/23 PlatformIO builds passed RAM, compiled BLE handoff, EndF identity, page count, pack and removal markers, layout and size checks. Application HEX and DFU ZIP bytes matched on all 23. The PCA10056 DK build assumes the Semtech SX1262MB2DAS shield. Its 614,344-byte application leaves 98,360 flash bytes and an estimated 14,884 RAM bytes free. Radio operation on that hardware remains untested. |
 | Local pack and restore | Simulated cuts at 85 compression and 124 restoration points on 6.1.1, and 88 and 128 on 7.3.0. The separate receiver encoder reproduced the pinned 6.1.1 stream. |
 | Full removal | The host loader refused unmarked receivers. For every one of the 23 board identities, signed and unsigned codec 3 deltas of approximately 343 KiB applied without S140 and the simulated receiver restarted directly. These 46 tests use synthetic applications at each layout's size limit. |
 | Reinstall | The host store exercised real signed and unsigned return files for all 23 CMake loaders. It checked board binding, rejected mismatched targets, retried an interrupted prefix write and restored the pinned Nordic bytes. |
@@ -84,10 +92,9 @@ original application directly. MeshTracker X1 and GAT562 were still in
 DFU at the ten-second check, so the test harness reinstalled their
 saved application ZIPs. All six matched the original
 application CRC after these checks. Pro Micro ran a USB test application.
-Legacy bootloader DFU can reuse application flash if it cannot find a
-separate 40 KiB slot. The run did not record the staging address or
-check application validity before reinstalling, so the reason for the
-two DFU returns remains open.
+The initial run did not capture the staging pages or check application
+validity before reinstalling. A [USB replay](#usb-staging-on-meshtracker-x1-and-gat562)
+reproduced both returns and captured the DFU state before recovery.
 
 WisMesh Tag, MeshTower V2 and MeshPocket on S140 6.1.1 and MeshTracker X1
 on 7.3.0 ran the matching SD06 repeater. Each compressed S140 locally,
@@ -123,6 +130,42 @@ The host store test uses simulated flash and the real staged-file layout.
 It does not exercise radio transport, live signer enrollment or physical
 NVMC writes. The startup tests cover loader startup, separate from the
 host loader state-machine and receiver checks.
+
+### USB staging on MeshTracker X1 and GAT562
+
+With the original applications back on both boards after the SD06 tests,
+we repeated the Legacy USB bootloader-only update between `09809e5` and
+`5cb6ba8` in both directions. Both boards started with a valid application.
+After each transfer the new loader reported USB transport, `DFU_SAVED`,
+entry bit `0x40` (invalid application) and zero recorded size and CRC.
+Both stayed in DFU through a second check after 20 seconds. The installed
+loader had fallen back to single-bank staging in application flash.
+
+The GAT562 application ended at `0xCA8D4`, overlapping the default slot
+at `0xCA000` by 2,260 bytes. The X1 application fit below the slot, but
+all ten pages contained data and the slot did not match the installed
+loader. Neither board had ten consecutive blank alternate pages. On both,
+the entire upper compressed copy matched the pinned S140 file after
+restoration. Those measurements describe the replay. The exact contents
+of the original run's staging pages are unknown.
+
+The corrected loader can borrow `0xE2000..0xEC000` (end exclusive) from
+that duplicate after validating the application, its recorded bounds,
+the live S140 and the full compressed copy. An active loan or incomplete
+copy does not qualify. The loader already on the device chooses the slot.
+Installing the fix through an older loader still required reinstalling
+the saved application on both boards. Keep an application backup for
+older loaders and for layouts with no usable slot.
+
+Once the fix was installed, both boards passed consecutive CMake-to-Make
+and Make-to-CMake USB bootloader updates. Both applications were running
+at ten seconds each time. Diagnostics showed `DFU_LOADER_INSTALLED` and
+the original CRC32 values, `243D2614` on X1 and `DD05813E` on GAT562.
+Identities, settings and the X1's 40 channel records matched. These
+updates kept the same applications throughout. Switching application
+roles still carries the ExtraFS risk described above.
+
+### Repeating the artifact comparison
 
 To repeat the artifact comparison, pass directories with one subdirectory
 per board and the two archived mOTA bundles to the matrix test. Run the
@@ -323,16 +366,16 @@ introduced after 2.4.22.
 
 ## Release work remaining
 
-- Confirm the LoRa module and wiring for PCA10056. Build and qualify
-  that receiver. Complete physical tests for the untested boards.
+- Bench-test the PCA10056 receiver with the Semtech SX1262MB2DAS shield.
+  Complete physical tests for the other untested boards.
 - With independent wired recovery, check interrupted recovery, explicit
   removal, direct boot with BLE disabled, a large application delta and
   reinstall over LoRa. Verify BLE DFU returns and check the stack hash.
   Test unavailable files, wrong-board files and untrusted signatures.
 - Repeat manual T096 USER + RESET entry on the expanded candidate.
   Check stored data and recovery for the supported role transitions.
-  Investigate the X1 and GAT562 return to DFU and test the documented
-  Companion backup and restore procedure on every supported transition.
+  Test the documented Companion backup and restore procedure on every
+  supported transition.
 - Check CI on the updated branches and repeat the T096 test on the final
   receiver, including RS232 shutdown and restart.
 - Build from the clean tag `v0.11.0-OTAFIX2.4.25`. The manual

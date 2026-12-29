@@ -33,6 +33,15 @@ static bool sdpack_valid(uint32_t address) {
   return region_hash_valid(address, SDPACK_SIZE, g_mota_ram_capabilities.zephyr_file_sha, false, UINT32_MAX);
 }
 
+#ifdef MOTA_STANDARD_PACK
+// After a verified restore the upper copy can occupy every alternate DFU
+// page. Only the complete pinned duplicate is disposable. Never borrow a
+// live recovery image, a CRC-bound application tail or a partial match.
+bool ota_resident_pack_disposable(uint32_t recorded_size) {
+  return resident_is_sd && recorded_size - 1u < RESIDENT_APP_LIMIT && sdpack_valid(SDPACK_UPPER);
+}
+#endif
+
 static bool sdpack_page(uint32_t addr, const uint8_t *src) {
   return !dfu_power_low() && flash_page_change_verified(addr, (const uint32_t *)src);
 }

@@ -788,6 +788,12 @@ erased pages below the primary filesystem. After a successful copy it verifies
 the new loader and erases the borrowed ExtraFS pages. Keep power connected
 until restart. An interruption can leave a partial image in those pages.
 
+The 2.4.25 candidate can also use ten pages of a redundant SD06 compressed
+copy after restoring S140. The installed loader must verify the live S140
+and the entire compressed copy against their pinned hashes. The sealed
+application must end before the copy. A partial match or an active loan
+does not qualify. See the [X1 and GAT562 USB tests](docs/qualification-2.4.25.md#usb-staging-on-meshtracker-x1-and-gat562).
+
 **If no slot fits, Nordic DFU uses application flash.** Reinstall MeshCore
 afterward if the board stays in DFU. A Legacy ZIP containing the same
 SoftDevice can reuse it after byte comparison. A mismatch during a staged

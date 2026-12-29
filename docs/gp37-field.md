@@ -13,7 +13,8 @@ A [paired MeshCore receiver](https://github.com/mikecarper/MeshCore/blob/keymind
 needs the matching target ID, body hash and internal hybrid layout.
 The application size below includes the layout and EndF. The
 [receiver builder](https://github.com/mikecarper/MeshCore/blob/keymindCascade/tools/mota/build_sd06_receivers.py)
-currently covers 22 boards. The PCA10056 DK needs a LoRa radio definition.
+covers all 23 boards. The [Nordic PCA10056 profile](https://github.com/mikecarper/MeshCore/blob/keymindCascade/examples/zephyr_rak3401/S140_PACK.md#nordic-pca10056)
+requires the Semtech SX1262MB2DAS shield.
 
 **An internal SD06 repeater reuses the flash that a Companion may use
 for ExtraFS.** On a 6.1.1 board the entire 100 KiB range

@@ -10,8 +10,8 @@ from gp37_boards import BOARDS
 
 
 HERE = Path(__file__).resolve().parent
+HOST = ["-std=c11", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter"]
 COMMON = [
-    "-std=c11", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-DNRF52840_XXAA", "-DMOTA_GP37_FIELD=1", "-DMOTA_PREAPP_PAGES=37",
     "-DMOTA_RESIDENT_ZEPHYR_SHA=1", "-DMOTA_RESIDENT_ZEPHYR_FILE_SHA=1",
     "-DMOTA_RESIDENT_BRIDGE=1", "-DMOTA_APP_BASE=0x26000",
@@ -38,7 +38,7 @@ UF2 = [
 
 
 def main():
-    cc = shlex.split(os.environ.get("CC", "cc"))
+    cc = shlex.split(os.environ.get("CC", "cc")) + HOST
     with tempfile.TemporaryDirectory() as directory:
         binary = Path(directory) / "test"
         for profile in BOARDS.values():
@@ -47,6 +47,15 @@ def main():
             for flags in (legacy, UF2):
                 subprocess.run([*cc, *COMMON, *extra, *flags, "-o", binary], cwd=HERE, check=True)
                 subprocess.run([binary], cwd=HERE, check=True)
+        # Run the same staging code with the standard SD06 flash layout.
+        sd06 = [
+            "-DNRF52840_XXAA", "-DMOTA_APP_BASE=0x26000", "-DMOTA_SOFTDEVICE_FAMILY=140",
+            "-DMOTA_SOFTDEVICE_FWID=0x00B6", "-DMOTA_PACK_TARGET=0x5A340120",
+            "-DMOTA_RAM_ARENA_SIZE=65536", "-DMOTA_INTERNAL_BOOTLOADER_UPDATE",
+            "-DMOTA_RAK_AUTO_STORE", "-include", "ota_standard_pack.h",
+        ]
+        subprocess.run([*cc, *sd06, *UF2, "-o", binary], cwd=HERE, check=True)
+        subprocess.run([binary], cwd=HERE, check=True)
 
 
 if __name__ == "__main__":

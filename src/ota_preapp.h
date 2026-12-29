@@ -94,6 +94,7 @@ bool ota_resident_paired(void);
     #if defined(MOTA_GP37_RECOVERY)
       // GPREGRET. Never interpret a retained dispatch marker as a request.
       #ifdef MOTA_STANDARD_PACK
+bool ota_resident_pack_disposable(uint32_t recorded_size);
         #define GP37_FULL_ACTIVE     0x62u
         #define GP37_FULL_REQUEST    0x63u
       #endif
