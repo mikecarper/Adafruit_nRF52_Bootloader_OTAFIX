@@ -194,11 +194,16 @@ static void test_volume(void) {
   uint16_t const first_cluster = 2;
   assert(le16(sector + 32 + 26) == 0 && le32(sector + 32 + 28) == 0);
 #else
+#if defined(UF2_ID_ONLY)
+  unsigned const current_entry = 2;
+  uint16_t const first_cluster = 3;
+#else
   unsigned const current_entry = 3;
   uint16_t const first_cluster = 4;
   assert(memcmp(sector + 64, "INDEX   HTM", 11) == 0);
+#endif
   uint32_t info_sizes[2];
-  for (unsigned entry = 1; entry <= 2; entry++) {
+  for (unsigned entry = 1; entry < current_entry; entry++) {
     assert(le16(sector + 32u * entry + 26) == entry + 1);
     info_sizes[entry - 1] = le32(sector + 32u * entry + 28);
     assert(info_sizes[entry - 1] > 32 && info_sizes[entry - 1] < 512);
@@ -212,8 +217,12 @@ static void test_volume(void) {
   read_block(first_data, sector);
   assert(strlen((const char *)sector) == info_sizes[0]);
   assert(strstr((const char *)sector, "UF2 Bootloader v0.11.0-OTAFIX2.4.10\r\n"));
-  assert(strstr((const char *)sector, "Model: " UF2_PRODUCT_NAME "\r\n"));
   assert(strstr((const char *)sector, "Board-ID: " UF2_BOARD_ID "\r\n"));
+#if defined(UF2_ID_ONLY)
+  assert(!strstr((const char *)sector, "<script>"));
+  ++first_data;
+#else
+  assert(strstr((const char *)sector, "Model: " UF2_PRODUCT_NAME "\r\n"));
 #if defined(MOTA_GP37_FIELD)
   assert(strstr((const char *)sector, "(MOTAGP37)\r\n"));
 #else
@@ -224,6 +233,7 @@ static void test_volume(void) {
   assert(strstr((const char *)sector, UF2_INDEX_URL));
   assert(strstr((const char *)sector, "</script>"));
   first_data += 2;
+#endif
 #endif
 
   // Verify both FAT copies, including the backup's cross-sector cluster chain.
