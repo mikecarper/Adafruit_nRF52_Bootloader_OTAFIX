@@ -2518,7 +2518,7 @@ __attribute__((used, aligned(4))) static const char rollback_capability[] =
 #endif
 
 #ifdef MOTA_DUAL_BOOT_ENABLED
-__attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY MOTA_SLOT_TRIAL_CAPABILITY
+__attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY MOTA_SLOT_TRIAL_CAPABILITY "MC2MTS01"
 #ifdef MOTA_EXTERNAL_SLOT_DEFLATE
     "MC2EXTZ1"
 #ifdef MOTA_EXTERNAL_LFS_SLOTS
@@ -2654,14 +2654,23 @@ uint8_t ota_slot_select(uint8_t slot, bool valid_app) {
     .phase = valid_app ? MOTA_SLOT_ARMED : MOTA_SLOT_RECOVER_ARMED };
   memcpy(record.previous_hash, c.slots[slot].sha256, sizeof(record.previous_hash));
   if (valid_app) memcpy(record.next_hash, c.slots[other].sha256, sizeof(record.next_hash));
+  if (c.magic == 0x3353424du) {
+    if (!valid_app) return OTA_SLOT_REJECTED;
+    record.magic = MOTA_SETTINGS_SWAP_MAGIC;
+  }
   record.crc32 = mota_rollback_crc(&record);
   const mota_rollback_record_t *old = rollback_record_at(page);
   const uint32_t *words = (const uint32_t *)rollback_pointer(page, PAGE);
   const uint32_t *desired = (const uint32_t *)&record;
   const unsigned count = sizeof(record)/4;
   unsigned first = 1;
-  for (unsigned i = sizeof(record)/4; i < PAGE/4; ++i)
+  for (unsigned i = sizeof(record)/4; i < PAGE/4; ++i) {
+#ifdef MOTA_DUAL_BOOT_ENABLED
+    if (old->magic == MOTA_SETTINGS_SWAP_MAGIC && old->phase == MOTA_ROLLBACK_DONE &&
+        i < count + MOTA_SETTINGS_SWAP_STEPS && !words[i]) continue;
+#endif
     if (words[i] != UINT32_MAX) return OTA_SLOT_REJECTED;
+  }
   if (old->magic == UINT32_MAX) {
     // The body is written in order. Resume an exact prefix without an erase.
     while (first < count && words[first] == desired[first]) ++first;
@@ -2810,6 +2819,35 @@ static bool slot_vectors(uint32_t source, uint32_t size) {
 }
 #endif
 
+#ifdef MOTA_DUAL_BOOT_ENABLED
+// The active project's 28 KiB InternalFS lives at ED000. Exchange it with
+// the saved project one page at a time, leaving EA000..ECFFF for app storage.
+// A power cut can repeat any one step. The verified source is retained
+// until its progress word is durable. Never write the external slot medium.
+static bool slot_swap_settings(uint32_t page) {
+  const uint32_t journal = page + sizeof(mota_rollback_record_t);
+  const volatile uint32_t *steps = (const volatile uint32_t *)
+      rollback_pointer(journal, MOTA_SETTINGS_SWAP_STEPS * 4);
+  unsigned step = 0;
+  while (step < MOTA_SETTINGS_SWAP_STEPS && steps[step] == 0) ++step;
+  for (unsigned i = step + 1; i < MOTA_SETTINGS_SWAP_STEPS; ++i)
+    if (steps[i] != UINT32_MAX) return false;
+  for (; step < MOTA_SETTINGS_SWAP_STEPS; ++step) {
+    const uint32_t offset = step / 3 * PAGE;
+    const uint32_t addresses[] = {0xe2000u, 0xed000u + offset, 0xe3000u + offset, 0xe2000u};
+    // live -> scratch, saved -> live, scratch -> saved
+    unsigned index = step % 3u;
+    uint32_t from = addresses[index + 1], to = addresses[index];
+    fl_read(from, g_cache, PAGE);
+    if (!flash_page_write_verified(to, (const uint32_t *)g_cache)) return false;
+    const uint32_t finished = 0;
+    fl_write_words(journal + 4 * step, &finished, 1);
+    if (steps[step]) return false;
+  }
+  return flash_page_matches(0xe2000u, NULL) || flash_page_erase_verified(0xe2000u);
+}
+#endif
+
 static bool rollback_restore(uint32_t page) {
   const mota_rollback_record_t *record = rollback_record_at(page);
   uint32_t size = record->previous_size;
@@ -2888,6 +2926,9 @@ static bool rollback_restore(uint32_t page) {
     goto recovery;
   }
   if (!otah_settings_commit(BANK_INVALID_APP_V, 0, 0)) goto recovery;
+#ifdef MOTA_DUAL_BOOT_ENABLED
+  if (record->magic == MOTA_SETTINGS_SWAP_MAGIC && !slot_swap_settings(page)) goto recovery;
+#endif
   bool restored = copy_external_app(source, size, hash);
 #ifdef MOTA_DUAL_BOOT_ENABLED
   if (!restored && guarded) {

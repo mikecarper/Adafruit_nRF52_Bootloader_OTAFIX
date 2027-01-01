@@ -35,6 +35,11 @@ const uint8_t *otah_flash_pointer(uint32_t address, uint32_t n) {
 void otah_read(uint32_t a, void *out, uint32_t n) { memcpy(out, otah_flash_pointer(a, n), n); }
 void otah_erase(uint32_t a) {
   if (a == page) { ++journal_erases; memset(flash + a, 0xff, 4096); return; }
+  if (a >= 0xe2000 && a < 0xf4000) {
+    assert(bank == 0xff && !(a % 4096) && (a < 0xea000 || a >= 0xed000));
+    memset(flash + a, 0xff, 4096);
+    return;
+  }
   assert(a >= MOTA_NRF52_APP_BASE && a < page && !((a - MOTA_NRF52_APP_BASE) % 4096));
   assert(bank == 0xff);
   memset(flash + a, 0xff, 4096);
@@ -203,6 +208,43 @@ static ota_slot_catalog_t *setup_named_slots(void) {
   memcpy(disk + 6*128, &c, sizeof(c));
   memset(flash + page, 0xff, PAGE);
   return (ota_slot_catalog_t *)(disk + 6*128);
+}
+
+static void check_separate_settings(void) {
+  static uint8_t saved[0x7000], active[0x7000];
+  for (unsigned cut = 0; cut <= MOTA_SETTINGS_SWAP_STEPS; ++cut) {
+    ota_slot_catalog_t *old = setup_named_slots();
+    memcpy(flash + 0xe3000, flash + 0xed000, sizeof(saved));
+    for (unsigned i = 0; i < sizeof(active); ++i) flash[0xed000 + i] = (i + i / PAGE) & 255;
+    memset(flash + 0xea000, 0xa5, 3 * PAGE);
+    ota_slot_catalog_t *c = (ota_slot_catalog_t *)((uint8_t *)old - 0xa000);
+    assert(!ota_slot_available(1)); // An ordinary copy cannot stand in for MBS3.
+    c->magic = 0x3353424d;
+    c->ceiling = 0xed000;
+    put_crc(c, sizeof(*c) - 4);
+    assert(!ota_slot_available(1));
+    c->ceiling = 0xd4000;
+    put_crc(c, sizeof(*c) - 4);
+    memcpy(saved, flash + 0xe3000, sizeof(saved));
+    memcpy(active, flash + 0xed000, sizeof(active));
+    assert(ota_slot_select(1, false) == OTA_SLOT_REJECTED);
+    assert(ota_slot_select(1, true) == OTA_SLOT_ARMED);
+    assert(record()->magic == MOTA_SETTINGS_SWAP_MAGIC);
+    if (cut < MOTA_SETTINGS_SWAP_STEPS) {
+      interrupt_at = page + sizeof(*record()) + 4 * cut;
+      ota_delta_check_and_apply();
+      assert(bank == 0xff && record()->phase == MOTA_SLOT_COPYING && !erased);
+      gpreg = interrupt_at = 0;
+    }
+    assert(ota_delta_check_and_apply() && !memcmp(flash + APP_BASE, image, sizeof(image)));
+    assert(!memcmp(saved, flash + 0xed000, sizeof(saved)));
+    assert(!memcmp(active, flash + 0xe3000, sizeof(active)));
+    for (unsigned i = 0xea000; i < 0xed000; ++i) assert(flash[i] == 0xa5);
+    for (unsigned i = 0xe2000; i < 0xe3000; ++i) assert(flash[i] == 0xff);
+    assert(ota_slot_available(1));
+    old->crc ^= 1;
+    assert(!ota_slot_available(1));
+  }
 }
 
 static void check_named_slots(void) {
@@ -394,6 +436,7 @@ int main(void) {
   check_tracker_stage();
   check_automatic_trial();
   check_named_slots();
+  check_separate_settings();
   prepare();
   assert(ota_rollback_pending() && ota_delta_check_and_apply());
   assert(record()->phase == MOTA_ROLLBACK_DONE && bank == 1 && erased == 5);

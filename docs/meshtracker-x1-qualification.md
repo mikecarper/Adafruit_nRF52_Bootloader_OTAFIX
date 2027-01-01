@@ -2,6 +2,9 @@
 
 [Current release and downloads](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest).
 
+For USB installation in either direction and the limits of saved slots, see
+[switching between MeshCore and Meshtastic](tracker-firmware-switching.md).
+
 ## LittleFS application updates in standard source builds
 
 Matching MeshCore LoRa receivers stage approved application updates in

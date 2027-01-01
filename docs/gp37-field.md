@@ -2,7 +2,7 @@
 
 ## Role-aware receivers
 
-The development loader appends `MOTARL01` after `MOTARM01`. It keeps
+OTAFIX 2.4.26 appends `MOTARL01` after `MOTARM01`. It keeps
 the 2.4.25 dedicated SD06 target for each board and accepts role-specific
 targets when the hashed application body ends with two little-endian
 32-bit words (recovery board ID, application target ID), then `MCRFRM01`
@@ -13,6 +13,7 @@ A recovery archive still uses the fixed board-specific return target.
 The loader will not pair an old ordinary image without this record.
 The receiver must finish migration before requesting a loan.
 
+The five additional profiles below are excluded from the 2.4.26 release.
 The development matrix adds Heltec Mesh Solar (`0x5A102120`), MeshPocket V2
 (`0x5A102020`) and RC52 (`0x5A102220`) to the 23 original profiles.
 The two RC52 display variants use the same recovery ID and distinct
@@ -86,7 +87,8 @@ SHA-256. Signed files also require an enrolled signer. The receiver writes
 the vectors last. The loader checks the entire restored image before BLE.
 Keep wired recovery available in case the receiver itself is interrupted.
 
-See the [2.4.25 candidate checks](qualification-2.4.25.md) and the
+See the [2.4.26 tests](qualification-2.4.26.md),
+[2.4.25 candidate checks](qualification-2.4.25.md) and the
 [earlier 2.4.23 results](qualification-2.4.23.md) for bench coverage.
 
 ## Experimental GP37 field installation

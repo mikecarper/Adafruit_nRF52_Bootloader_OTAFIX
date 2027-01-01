@@ -152,7 +152,16 @@ STATIC_ASSERT(FAT_ENTRIES_PER_SECTOR                       ==       256); // FAT
   #define UF2_BUILD_DATE_LINE "Date: " __DATE__ "\r\n"
 #endif
 
-#if !defined(UF2_EMPTY_RECOVERY_FILES)
+// Preserve the firmware export and a board/version identifier on the
+// tightest dual-storage builds. Drop the website redirect first.
+#if defined(MOTA_DUAL_BOOT_ENABLED) && !defined(UF2_EMPTY_RECOVERY_FILES) && \
+    (defined(MOTA_RAK_AUTO_STORE) || defined(_LILYGO_TECHO_LITE_H))
+#define UF2_ID_ONLY 1
+#endif
+
+#if defined(UF2_ID_ONLY)
+static char const infoUf2File[] = "UF2 Bootloader " UF2_VERSION "\r\nBoard-ID: " UF2_BOARD_ID "\r\n";
+#elif !defined(UF2_EMPTY_RECOVERY_FILES)
 #if defined(MOTA_GP37_ZEPHYR)
   #define UF2_STACK_INFO "Resident support: optional S140 / Zephyr (MOTAGP37)\r\n"
 #elif defined(MOTA_GP37)
@@ -190,6 +199,9 @@ static struct TextFile const info[] = {
 };
 #define NUM_FILES          ARRAY_SIZE(info)
   #define NUM_INFO_SECTORS (NUM_FILES - 1u)
+#elif defined(UF2_ID_ONLY)
+  #define NUM_FILES 2u
+  #define NUM_INFO_SECTORS 1u
 #elif defined(UF2_EMPTY_RECOVERY_FILES)
   #define NUM_FILES 2u
   #define NUM_INFO_SECTORS 0u
@@ -254,6 +266,9 @@ static const DirEntry compactFiles[] = {
   {.name = "CURRENT ", .ext = "UF2"},
 #else
   {.name = "INFO_UF2", .ext = "TXT", .startCluster = 2, .size = sizeof(infoUf2File) - 1},
+#if defined(UF2_ID_ONLY)
+  {.name = "CURRENT ", .ext = "UF2"},
+#else
   {.name = "INDEX   ", .ext = "HTM", .startCluster = 3, .size = sizeof(indexFile) - 1},
   {.name           = "CURRENT ",
    .ext            = "UF2",
@@ -263,6 +278,7 @@ static const DirEntry compactFiles[] = {
    .lastAccessDate = __DOSDATE__,
    .updateTime     = __DOSTIME__,
    .updateDate     = __DOSDATE__},
+#endif
 #endif
 };
 STATIC_ASSERT(ARRAY_SIZE(compactFiles) == NUM_FILES);
@@ -449,6 +465,8 @@ __attribute__((noinline)) void read_block(uint32_t block_no, uint8_t *data) {
         sectionIdx -= FS_START_CLUSTERS_SECTOR;
 #if !defined(UF2_COMPACT_RECOVERY_VOLUME)
         memcpy(data, info[sectionIdx].content, strlen(info[sectionIdx].content));
+#elif defined(UF2_ID_ONLY)
+        memcpy(data, infoUf2File, sizeof(infoUf2File) - 1);
 #else
         if (sectionIdx == 0) {
             memcpy(data, infoUf2File, sizeof(infoUf2File) - 1);

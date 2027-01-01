@@ -12,6 +12,11 @@ static inline bool mesh_usb_locked(const uint8_t *fs) {
   const char *marker = usb_lock_marker;
   // Keep the capability discoverable in the installed binary even under LTO.
   __asm__ ("" : "+r"(marker));
+#if defined(MOTA_TRACKER_SLOT) || defined(MOTA_QSPI_FLASH) || defined(MOTA_SD_CARD)
+  // MeshCore's lock moves with its saved settings while the other app runs.
+  if (fs == (const uint8_t *)0xed000u &&
+      (!memcmp(fs - 0xa000 + 52, marker, 8) || !memcmp(fs - 0xa000 + 180, marker, 8))) return true;
+#endif
   return memcmp(fs + 52, marker, 8) == 0 || memcmp(fs + 128 + 52, marker, 8) == 0;
 }
 #if defined(NRF52840_XXAA)

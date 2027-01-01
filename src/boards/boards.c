@@ -180,8 +180,11 @@ __attribute__((noinline)) void board_init(void) {
   board_watchdog_feed();
 #endif
 
-#ifdef DFU_EPD_COMPACT
-  // The optional-key T-Echo Lite uses its active-low LEDs without PWM.
+#if defined(DFU_EPD_COMPACT) || (defined(_LILYGO_TECHO_LITE_H) && defined(DUAL_BLE_DFU) && !defined(SIGNED_FW) && !defined(RECOVERY_ALLOW_ALL_BOARDS))
+  #define DFU_EPD_GPIO_LEDS 1
+#endif
+#ifdef DFU_EPD_GPIO_LEDS
+  // Drive both active-low LEDs directly. Keep the e-paper display.
   nrf_gpio_pin_set(LED_PRIMARY_PIN);
   nrf_gpio_cfg_output(LED_PRIMARY_PIN);
   nrf_gpio_pin_set(LED_SECONDARY_PIN);
@@ -258,7 +261,7 @@ void board_teardown(void) {
   // Disable systick, turn off LEDs
   SysTick->CTRL = 0;
 
-#ifdef DFU_EPD_COMPACT
+#ifdef DFU_EPD_GPIO_LEDS
   nrf_gpio_cfg_default(LED_PRIMARY_PIN);
   nrf_gpio_cfg_default(LED_SECONDARY_PIN);
 #elif LEDS_NUMBER > 0
@@ -930,7 +933,7 @@ static uint32_t secondary_cycle_length;
 void led_tick(void) {
   uint32_t millis = _systick_count;
 
-#ifdef DFU_EPD_COMPACT
+#ifdef DFU_EPD_GPIO_LEDS
   unsigned const pulse = write_pulse_ticks;
   if (pulse) --write_pulse_ticks;
   nrf_gpio_pin_write(LED_PRIMARY_PIN, pulse <= 60 && ui_state < DFU_UI_RESTART);
@@ -990,7 +993,7 @@ void led_tick(void) {
 }
 
 static uint32_t rgb_color;
-#ifndef DFU_EPD_COMPACT
+#ifndef DFU_EPD_GPIO_LEDS
 static bool temp_color_active = false;
 #endif
 
@@ -1050,7 +1053,7 @@ void led_state(uint32_t state) {
     default:
       break;
   }
-#ifdef DFU_EPD_COMPACT
+#ifdef DFU_EPD_GPIO_LEDS
   (void) new_rgb_color;
   (void) temp_color;
 #else

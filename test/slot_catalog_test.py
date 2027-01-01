@@ -66,11 +66,12 @@ class SlotCatalogTest(unittest.TestCase):
 #include <stdint.h>
 #include <string.h>
 #define APP_BASE 0x27000u
+#define MOTA_DUAL_BOOT_ENABLED 1
 #define MOTA_EXTERNAL_SLOT_DEFLATE 1
 static const uint8_t *disk;
 static const uint8_t *read_flash(uint32_t a, uint32_t n) {
-    assert(a >= 0xed000 && n <= 0xf4000 && a <= 0xf4000 - n);
-    return disk + (a - 0xed000);
+    assert(a >= 0xe3000 && n <= 0xf4000 && a <= 0xf4000 - n);
+    return disk + (a - 0xe3000);
 }
 #define rollback_pointer(a, n) read_flash(a, n)
 static uint32_t rd_u32(const uint8_t *p) { uint32_t n; memcpy(&n, p, 4); return n; }
@@ -92,10 +93,27 @@ int read_slot(const uint8_t *image, ota_slot_catalog_t *out) {
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def read(self, disk):
+    def read(self, disk, saved=b""):
         self.assertEqual(len(disk), COUNT * BLOCK)
         out = ctypes.create_string_buffer(104)
-        return out.raw if self.lib.read_slot(bytes(disk), out) else None
+        image = bytes(saved).ljust(0xa000, b"\xff") + bytes(disk)
+        return out.raw if self.lib.read_slot(image, out) else None
+
+    def test_paired_catalog(self):
+        blank = bytes([255]) * (COUNT * BLOCK)
+        disk = volume()
+        self.assertIsNone(self.read(blank, disk))
+        for medium in (0x51, 0x52, 0x53, 0x54, 0x56, 0x58, (300000 << 8) | 0x52):
+            paired = catalog(magic=0x3353424d, media=medium)
+            write_block(disk, 6, paired)
+            self.assertEqual(self.read(blank, disk), paired)
+            self.assertEqual(self.read(disk), paired)
+        for invalid in (catalog(magic=0x3353424d, ceiling=0xed000),
+                        catalog(magic=0x3353424d, media=0x155),
+                        catalog(magic=0x3353424d, media=(401000 << 8) | 0x52)):
+            write_block(disk, 6, invalid)
+            self.assertIsNone(self.read(blank, disk))
+            self.assertIsNone(self.read(disk))
 
     def test_framed_catalog(self):
         disk = volume()

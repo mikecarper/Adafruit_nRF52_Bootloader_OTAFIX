@@ -34,9 +34,9 @@ It adds Upkr, MeshCore bootloader updates over LoRa and S140 recovery.
 For the Meshtastic Android updater and factory erase files, see
 [Meshtastic's bootloader](https://github.com/meshtastic/nRF52_Bootloader).
 
-## OTAFIX 2.4.25
+## OTAFIX 2.4.26
 
-[Download OTAFIX 2.4.25](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.25) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
+[Download OTAFIX 2.4.26](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.26) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
 Choose the exact board and back up your application and settings first.
 Keep the matching application handy. A [2.4.22 bootloader UF2 update](docs/release-2.4.22.md)
 can use application flash when there is no separate 40 KiB slot.
@@ -54,11 +54,18 @@ over Secure Bluetooth on compatible boards. The optional
 personal key for Nordic application updates.
 
 **Upgrading the bootloader over Nordic DFU?** Use your board's `-bl.zip`
-to keep S140 installed. You can upgrade directly from 2.4.22, 2.4.23 or
-2.4.24. See the [release notes](docs/release-2.4.25.md) and
-[qualification record](docs/qualification-2.4.25.md).
-Before switching a Companion to an SD06 repeater, export contacts and
-channels. [The SD06 flash reserve overlaps internal ExtraFS](docs/gp37-field.md#standard-bootloaders).
+to keep the matching S140 installed. See the [release notes](docs/release-2.4.26.md)
+and [qualification record](docs/qualification-2.4.26.md).
+
+Standard repeaters, room servers and sensors with a compatible MeshCore
+[role record](docs/gp37-field.md#role-aware-receivers) can now use S140
+compression and removal during internal staging. External storage keeps
+S140 in place. Export contacts and channels before switching roles because
+[the recovery area overlaps internal ExtraFS](docs/gp37-field.md#standard-bootloaders-in-2425).
+
+**X1 and T1000-E owners** can follow the
+[MeshCore and Meshtastic switching guide](docs/tracker-firmware-switching.md)
+for USB installation, button sequences and saved A/B firmware.
 
 ## Reversible wired DFU lock
 
@@ -147,7 +154,7 @@ when both services are present. For dual-service mode on standard OTAFIX
 or [convert an unsigned Legacy application ZIP](https://mikecarper.github.io/meshfirmware/convert.html)
 for your exact board. USB serial and Legacy Bluetooth clients use the original ZIP.
 
-On OTAFIX 2.4.21, 2.4.22 and 2.4.25, manual Bluetooth entry
+On OTAFIX 2.4.21, 2.4.22, 2.4.25 and 2.4.26, manual Bluetooth entry
 with a valid application defaults to **Legacy only**. The behavior of `start ota` depends
 on the installed MeshCore build. Use the Legacy
 ZIP in the Nordic app. On GAT562 carriers with a joystick, hold it down
@@ -948,6 +955,14 @@ powered until the application returns. The acknowledgement confirms receipt
 of the request. Reconnect to check which firmware started. A missing or
 changed card, an unsaved running image or a failed integrity check can prevent
 a slot change. Bluetooth controls require the OTAFIX Secure DFU service.
+
+### Separate settings for paired applications
+
+OTAFIX 2.4.26 adds the `MC2MTS01` capability on standard A/B loaders.
+The explicit MBS3 catalog binds the two images to a settings swap.
+Save MeshCore in B for the four-tap return from idle DFU. Read the
+[compatibility checklist and setup instructions](docs/tracker-firmware-switching.md)
+before importing a different application.
 
 ### Compressed A/B storage
 
