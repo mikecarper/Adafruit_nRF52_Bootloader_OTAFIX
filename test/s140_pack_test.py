@@ -30,7 +30,7 @@ def main():
     exercise(profile, vid, pages, args.pack.resolve(), args.delta, standard=args.standard)
 
 
-def exercise(profile, vid, pages, pack, deltas, *, standard):
+def exercise(profile, vid, pages, pack, deltas, *, standard, compress=False, applications=()):
     target = profile.target + 16
     if pages == 38:
         version, base, fwid = "7.3.0", 0x27000, 0x123
@@ -62,9 +62,12 @@ def exercise(profile, vid, pages, pack, deltas, *, standard):
             "src/packed_upkr.c", "src/detools/detools.c", "test/s140_pack_test.c", "-o", output,
         ], cwd=ROOT, check=True)
         # Each simulated boot needs fresh loader globals, including the retained handoff state.
+        for app in applications:
+            subprocess.run([output, raw, app, "--application", str(app.stat().st_size)], check=True)
         for delta in deltas:
             subprocess.run([output, raw, pack / ("app1.bin" if standard else "app.bin"),
-                            delta.resolve(), pack / "app2.bin"], check=True)
+                            delta.resolve(), pack / "app2.bin", *(["--compress"] if compress else [])],
+                           check=True)
 
 
 if __name__ == "__main__":

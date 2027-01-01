@@ -21,7 +21,7 @@ class PendingBoardTests(unittest.TestCase):
         expected = {"gat562_mesh_watch13", "lilygo_techo_card", "lilygo_t_impulse_plus",
                     "muzi_base", "meshtiny", "nano_g2_ultra", "thinknode_m8",
                     "heltec_mesh_pocket_v2", "heltec_mesh_solar",
-                    "heltec_rc52", "thinknode_m4"}
+                    "heltec_rc52", "thinknode_m4", "wio_wm1110"}
         self.assertEqual(expected, PENDING_BOARDS)
         self.assertFalse(expected.intersection(QUALIFIED_BOARDS))
         mapping = json.loads((ROOT / "docs/bootloader_profiles.json").read_text())
@@ -34,7 +34,9 @@ class PendingBoardTests(unittest.TestCase):
             directory = ROOT / "src/boards" / board
             cmake = (directory / "board.cmake").read_text()
             make = (directory / "board.mk").read_text()
-            backend = "INTERNAL" if board in {"heltec_mesh_pocket_v2", "heltec_mesh_solar", "heltec_rc52", "thinknode_m4"} else "QSPI"
+            internal = {"heltec_mesh_pocket_v2", "heltec_mesh_solar", "heltec_rc52",
+                        "thinknode_m4", "wio_wm1110"}
+            backend = "INTERNAL" if board in internal else "QSPI"
             self.assertIn(f"set(MOTA_{backend}_BOOTLOADER_UPDATE ON)", cmake)
             self.assertIn(f"-DMOTA_{backend}_BOOTLOADER_UPDATE=1", make)
             # NFC must survive both build systems on the Card.

@@ -21,8 +21,8 @@ class CoverageTests(unittest.TestCase):
 
     def test_all_hardware_is_honestly_classified(self):
         self.assertEqual({"releasedProfiles": 23, "releasedHardware": 41,
-                          "pendingProfiles": 11, "pendingHardware": 15,
-                          "blockedProfiles": 1, "blockedHardware": 1,
+                          "pendingProfiles": 12, "pendingHardware": 16,
+                          "blockedProfiles": 0, "blockedHardware": 0,
                           "retiredProfiles": 1, "retiredHardware": 1},
                          validate_coverage(self.mapping))
         x1 = next(item for item in self.mapping["profiles"] if item["id"] == "meshtracker_x1")
@@ -65,7 +65,7 @@ class CoverageTests(unittest.TestCase):
             validate_coverage(self.mapping)
 
     def test_blocked_profile_cannot_pretend_to_have_source(self):
-        self.candidate("wio_wm1110")["qualification"]["sourceBoard"] = "wio_tracker_l1"
+        self.candidate("wio_wm1110")["qualification"]["status"] = "source-blocked"
         with self.assertRaisesRegex(ValueError, "blocked metadata disagrees"):
             validate_coverage(self.mapping)
 

@@ -1,6 +1,7 @@
 #include "bootloader_image.h"
 
 #include "boards.h"
+#include "otafix_board_id.h"
 #include "dfu_types.h"
 
 #ifndef DEVICE_NAME
@@ -32,7 +33,7 @@ __attribute__((used, section(".bootloaderManifest"))) const bootloader_update_en
       .header_size = sizeof(bootloader_update_manifest_t),
       .image_start = BOOTLOADER_REGION_START,
       .image_size = DFU_BL_IMAGE_MAX_SIZE,
-      .board_id = ((uint32_t)USB_DESC_VID << 16) | USB_DESC_UF2_PID,
+      .board_id = OTAFIX_BOARD_ID,
       .device_name = DEVICE_NAME,
       .crc32 = 0,
     },

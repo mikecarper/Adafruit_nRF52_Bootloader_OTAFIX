@@ -628,7 +628,7 @@ else ()
 endif ()
 
 # Keep the standard identity and both DFU services. A GP37 loan is only
-# available to an internal repeater with matching SD06 metadata.
+# available to an internal receiver with matching SD06 metadata.
 if (sd06_target AND SD_NAME STREQUAL "s140" AND SD_VERSION MATCHES "^(6[.]1[.]1|7[.]3[.]0)$"
     AND MOTA_RAM_ARENA_SIZE_BYTES EQUAL 65536)
   # The hybrid handoff must coexist with the external drivers and

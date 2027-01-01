@@ -222,6 +222,7 @@ __attribute__((used, aligned(4))) const mota_ram_capabilities_t g_mota_ram_capab
 #if defined(MOTA_STANDARD_PACK)
   .recovery_board = MOTA_PACK_TARGET,
   .removal = {'M', 'O', 'T', 'A', 'R', 'M', '0', '1'},
+  .roles = {'M', 'O', 'T', 'A', 'R', 'L', '0', '1'},
 #else
   .app_sha = MOTA_RESIDENT_APP_SHA,
 #if defined(MOTA_RESIDENT_APP2_SHA)
@@ -491,7 +492,8 @@ static bool otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
   #if !defined(OTA_DELTA_HOST_TEST) && !defined(NRF52840_XXAA)
     #error "App-preserving bootloader update requires the nRF52840 1 MiB flash layout"
   #endif
-  #define BOOT_UPDATE_BOARD_ID (((uint32_t)USB_DESC_VID << 16) | USB_DESC_UF2_PID)
+  #include "otafix_board_id.h"
+  #define BOOT_UPDATE_BOARD_ID OTAFIX_BOARD_ID
   #if !defined(MOTA_QSPI_XIAO_IDENTITY)
     #define APP_APPLY_END MOTA_NRF52_APP_END
   #else
@@ -2324,13 +2326,19 @@ static bool ota_apply_requested(void) {
   // Unpaired applications keep their stock OTA policy only while S140
   // is intact. A loan must finish on a known receiver with a return path.
   #if defined(MOTA_GP37_FIELD)
-  bool const restrict_app = ota_resident_paired() || !ota_resident_has_s140();
+  // Standard roles may still receive ordinary firmware with S140 present.
+  // Keep dedicated receivers on their original, recovery-only policy.
+  bool const restrict_app = !ota_resident_has_s140() || (ota_resident_paired()
+    #if defined(MOTA_STANDARD_PACK)
+    && resident_target == MOTA_PACK_TARGET
+    #endif
+  );
   #else
   bool const restrict_app = true;
   #endif
   #if defined(MOTA_STANDARD_PACK)
   // A compatible application may advance using either a delta or full image. Signing is optional.
-  if (restrict_app && (m.target_id != MOTA_PACK_TARGET ||
+  if (restrict_app && (!ota_resident_paired() || m.target_id != resident_target ||
                        m.image_size > RESIDENT_APP_LIMIT)) return fail_apply(0xBD);
   #else
   // A full image needs the same resident compatibility as a delta. The
@@ -2492,7 +2500,7 @@ static bool ota_apply_requested(void) {
   }
 
 #if defined(MOTA_STANDARD_PACK)
-  if (restrict_app && !resident_layout_valid(m.image_size)) return fail_apply(0xBD);
+  if (restrict_app && !resident_layout_valid(m.image_size, m.target_id)) return fail_apply(0xBD);
 #endif
   return finish_apply(finish_app_update(m.image_size, m.image_hash));
 

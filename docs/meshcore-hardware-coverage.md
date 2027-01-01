@@ -22,9 +22,9 @@ This adds bootloader/package support. A matching released internal-staging X1
 application and its LoRa bootloader-update handoff are not enabled by this
 promotion.
 
-The current source inventory has 41 qualification builds, 30 production builds,
-23 normal profiles covering 41 hardware names, 28 recovery profiles, and eleven
-pending source ports covering 15 hardware names.
+The current source inventory has 42 qualification builds, 30 production builds,
+23 normal profiles covering 41 hardware names, 28 recovery profiles, and twelve
+pending source ports covering 16 hardware names.
 
 This audit verifies source compatibility and download identity. It does not
 claim that every carrier was physically tested. Sharing an nRF52840 or a
@@ -96,7 +96,7 @@ that marker only after the checks below pass. They remain excluded from
 | `heltec_mesh_pocket_v2` | [Heltec V2 BSP](https://github.com/HelTecAutomation/Heltec_nRF52/tree/b69d5fb6cc497555047467a36e7a256aa1b6bd56/variants/HT-mesh-pocket-v2) assigns P0.13 to I2C and P0.20 to USB data. | Confirm USB, BLE DFU, power-bank handoff and internal staging on a V2 before promotion. |
 | `heltec_mesh_solar` | Conflicting LED/flash BSP definitions cannot be copied safely; author-confirmed watchdog revision needs servicing throughout DFU. | Internal-staging S140 6.1.1 qualification candidate with no LED/QSPI/rail outputs, confirmed button P1.10 and DONE P0.09/1 ms pulse/60-second feed. Preserve factory HT-n5262 239A:0071 with unique `SOLARINT_DFU`; explicit test-mode/version guards. |
 | `heltec_rc52` | Heltec documents the P1.10 active-low button, native USB UF2 entry by double reset and optional T108 display header. | One preview `RC52_DFU` internal-staging image checks for the NV3001B ID on display SDA. A matching panel shows USB or BLE DFU, and an absent panel leaves the display rail and backlight off. Stock USB identity, panel readback and physical DFU qualification are pending. [Heltec pin map](https://github.com/HelTecAutomation/RadioCore_Library/blob/main/src/boards/heltec_rc52.h) |
-| `thinknode_m4` | The M4 has a bespoke PCB, an active-low P0.04 button, and S140 6.1.1 app layout. Elecrow's published application UF2 starts at `0x26000`. | Compile-only `TNM4_DFU` with internal staging, a zero USB fixture, and no external-flash or rail outputs. External staging needs verified routing for the 2 MB chip. |
+| `thinknode_m4` | The M4 has a bespoke PCB, an active-low P0.04 button, and S140 6.1.1 app layout. Elecrow's published application UF2 starts at `0x26000`. | Compile-only `TNM4_DFU` with internal staging, S140 compression and removal in simulation, a zero USB fixture, and no external-flash or rail outputs. External staging needs verified routing for the 2 MB chip. |
 
 Primary references:
 [Watch13 schematic](https://github.com/gat-iot/GAT562-family/blob/main/GAT562%20Mesh%20Watch13%20V1.0%20SCH.pdf),
@@ -188,13 +188,13 @@ application updates and exact-board bootloader self-update
 with power interruption; confirm motor, LEDs and power rails are safe in DFU
 and after teardown. Cross-board bootloader packages must be rejected.
 
-## Other omissions kept explicit
+## Wio-WM1110 Dev Kit
 
-The WM1110 Dev Kit still needs a UART recovery path on nRF52840.
-
-| Hardware | Remaining evidence needed / observed mismatch |
-| --- | --- | --- |
-| Wio WM1110 | Exact Dev Kit installation is confirmed J-Link/SWD; CH340C UART0 is TX P0.08/RX P0.06. The official blank SES application spans address zero, not an identified Adafruit bootloader layout. Bootloader/SoftDevice identity, UART recovery and NFC configuration remain unresolved; native-USB UF2 reachability is unproven. Tracker 1110/XIAO are not aliases. |
+The development profile uses a combined SWD image for the SDK carrier.
+Its CH340C provides a UART console. Wired recovery uses SWD. BLE DFU
+requires an intact S140 7.3.0 stack. Initial installation, reset and S140
+return still need hardware tests. This profile has no production download.
+See [internal S140 storage](gp37-field.md) for the development identifiers.
 
 ## Normal download mapping for 2.4.17
 

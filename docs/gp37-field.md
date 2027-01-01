@@ -1,9 +1,45 @@
 # Internal S140 storage
 
-## Standard bootloaders
+## Role-aware receivers
 
-Make and CMake enable SD06 on all 23 [standard targets](../tools/sd06_boards.mk)
-for the 2.4.25 candidate. The standard image keeps both BLE DFU services,
+The development loader appends `MOTARL01` after `MOTARM01`. It keeps
+the 2.4.25 dedicated SD06 target for each board and accepts role-specific
+targets when the hashed application body ends with two little-endian
+32-bit words (recovery board ID, application target ID), then `MCRFRM01`
+or `MCTail18`, then the 24-byte hybrid layout. The role ID must match
+EndF. Only flags 16 and 48 identify an internal or adaptive hybrid layout.
+During a loan the incoming application must keep the same target ID.
+A recovery archive still uses the fixed board-specific return target.
+The loader will not pair an old ordinary image without this record.
+The receiver must finish migration before requesting a loan.
+
+The development matrix adds Heltec Mesh Solar (`0x5A102120`), MeshPocket V2
+(`0x5A102020`) and RC52 (`0x5A102220`) to the 23 original profiles.
+The two RC52 display variants use the same recovery ID and distinct
+application IDs. All three boards share USB VID/PID and S140 6.1.1.
+Select the loader by board and serve only that board's return file.
+The return target is the recovery ID plus two.
+
+The Wio-WM1110 Dev Kit SDK carrier adds the fourth development profile.
+It uses SWD, S140 7.3.0 and the private OTAFIX board key `0x574D1110`.
+Its SD06 recovery ID is `0x5A102320`. Serve the S140 return file for
+`0x5A102322`. The board has a serial bridge and uses BLE DFU while S140 is
+intact. Use the combined SWD HEX built by MeshCore's
+`tools/mota/package_wm1110_swd.py` on an erased device. Keep SWD available.
+
+The ThinkNode M4 compile-only profile exercises S140 6.1.1 with internal
+flash and retained RAM. Its recovery ID is `0x5A101420` and its return ID
+is `0x5A101422`. The test loader retains a zero USB identity. Use the host
+simulator only. The factory loader upgrade path is unverified.
+
+The standard MeshTower V2 SD application ID `0x0A9DBBF0` pairs with
+`0x5A000220` on the combined loader. The application enables S140 controls
+when it selects internal staging. A pending recovery stays internal if a
+card is inserted. Privileged bootloader updates still require SD.
+
+## Standard bootloaders in 2.4.25
+
+OTAFIX 2.4.25 enabled SD06 on its original 23 standard targets. The standard image keeps both BLE DFU services,
 the existing storage drivers and the fixed 40 KiB allocation. Use the
 board's bootloader-only `-bl.zip` for subsequent Nordic DFU upgrades.
 The combined HEX is for wired provisioning. An ordinary app keeps its

@@ -909,6 +909,19 @@ static void check_dfu_mode(uint8_t requested_entry) {
   bool const single_button_probe = false;
 #endif
 
+#ifdef OTAFIX_SWD_ONLY
+  // No native USB route. A missing stack needs wired SWD recovery if
+  // the verified receiver cannot run. Never initialize BLE without S140.
+  if (dfu_start || !valid_app) {
+    probe_usb = false;
+    if (!ota_resident_has_s140()) {
+      if (valid_app) return;
+      for (;;) __WFE();
+    }
+    _ota_dfu = true;
+  }
+#endif
+
   // Enter DFU mode accordingly to input
   if (dfu_start || !valid_app) {
 #if defined(MOTA_GP37_LOCAL_PACK)
@@ -976,7 +989,7 @@ static void check_dfu_mode(uint8_t requested_entry) {
       }
 #endif
       led_state(STATE_BLE_DISCONNECTED);
-#ifdef NRF_USBD
+#if defined(NRF_USBD) && !defined(OTAFIX_SWD_ONLY)
       // After manual recovery a later USB cable may claim an idle radio.
       // A phone that requested OTA still gets first chance to connect.
       if (!wired_locked) usb_wait_watch_insert(probe_usb, valid_app && !reset_probe, ble_reconnecting);

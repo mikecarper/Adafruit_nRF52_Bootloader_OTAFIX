@@ -4,6 +4,7 @@
 #include <stddef.h>
 
 #include "board.h"
+#include "otafix_board_id.h"
 #include "nrf_error.h"
 #include "nrf_sdm.h"
 #include "usb/uf2/bootloader_image.h"
@@ -115,7 +116,7 @@ static bool softdevice_info(uint8_t const* image, uint32_t image_size,
 
 static bool bootloader_info(uint8_t const* image, uint32_t image_size,
                             softdevice_image_info_t const* incoming_sd) {
-  uint32_t const expected_board = ((uint32_t)USB_DESC_VID << 16) | USB_DESC_UF2_PID;
+  uint32_t const expected_board = OTAFIX_BOARD_ID;
   bootloader_image_info_t candidate;
   if (!bootloader_image_manual_compatible(image, BOOTLOADER_REGION_START,
                                           image_size, expected_board, &candidate)) {

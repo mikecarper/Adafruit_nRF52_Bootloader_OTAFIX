@@ -66,8 +66,9 @@ typedef struct {
   uint8_t s140_file_sha[32];   // SHA-256 of the exact signed file, APRV normalized to zero.
   uint8_t zephyr_file_sha[32];
 #if defined(MOTA_STANDARD_PACK)
-  uint32_t recovery_board;     // SD06 binds the application target instead of two builds.
+  uint32_t recovery_board;     // SD06 recovery family and legacy application ID.
   uint8_t removal[8];          // MOTARM01 permits the separate full-loan protocol.
+  uint8_t roles[8];            // MOTARL01 accepts role-bound receivers.
 #else
   uint8_t app_sha[32];         // Complete app, including EndF.
   uint8_t app2_sha[32];        // All zero when no second app was enrolled.
@@ -91,7 +92,7 @@ _Static_assert(offsetof(mota_ram_capabilities_t, s140_file_sha) == MOTA_SD03_STO
                offsetof(mota_ram_capabilities_t, zephyr_file_sha) == MOTA_SD03_STORE_BYTES + 72u &&
 #if defined(MOTA_STANDARD_PACK)
                offsetof(mota_ram_capabilities_t, recovery_board) == MOTA_SD03_STORE_BYTES + 104u &&
-               sizeof(mota_ram_capabilities_t) == MOTA_SD03_STORE_BYTES + 116u, "Unexpected MOTASD06 offsets");
+               sizeof(mota_ram_capabilities_t) == MOTA_SD03_STORE_BYTES + 124u, "Unexpected MOTASD06 offsets");
 #else
                offsetof(mota_ram_capabilities_t, app_sha) == MOTA_SD03_STORE_BYTES + 104u &&
                offsetof(mota_ram_capabilities_t, app2_sha) == MOTA_SD03_STORE_BYTES + 136u &&

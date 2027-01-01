@@ -150,14 +150,15 @@ int ota_resident_boot(void) {
   }
   if (resident_is_sd) {
     if (software && resident_is_paired && trigger == GP37_LOAN_REQUEST) {
-#if defined(MOTA_RECEIVER_ENCODER)
-      if (!sdpack_valid(SDPACK_UPPER) && resident_full_capable) {
-        // Dispatch once without S140 services. No flash has changed.
-        sdpack_loan = GP37_ENCODE_ACTIVE;
-        return OTA_RESIDENT_READY;
-      }
-#endif
       if (!sdpack_convert(true)) {
+#if defined(MOTA_RECEIVER_ENCODER)
+        // On these boards convert(true) only verifies the upper copy.
+        // Dispatch once without S140 services. No flash has changed.
+        if (resident_full_capable) {
+          sdpack_loan = GP37_ENCODE_ACTIVE;
+          return OTA_RESIDENT_READY;
+        }
+#endif
         gpregret2_set(RESIDENT_FAIL);
         return OTA_RESIDENT_READY;
       }
@@ -183,7 +184,7 @@ int ota_resident_boot(void) {
     if (stage == GPREGRET2_OTA_STAGE_EXPANDED) {
       struct mota_min m;
       if (parse_mota_at(MOTA_NRF52_APP_END - PAGE, MOTA_NRF52_APP_END, &m) && m.approved && m.format_ver == 2 &&
-          !(m.flags & ~MFLAG_SIGNED) && m.codec_id == CODEC_INPLACE_UPKR && m.target_id == MOTA_PACK_TARGET) {
+          !(m.flags & ~MFLAG_SIGNED) && m.codec_id == CODEC_INPLACE_UPKR && m.target_id == resident_target) {
         return OTA_RESIDENT_READY;
       }
     }

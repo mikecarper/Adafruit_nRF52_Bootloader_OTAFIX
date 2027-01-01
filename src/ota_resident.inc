@@ -160,26 +160,37 @@ static const resident_pin_t *resident_identity(void) {
 #endif
 
 #if defined(MOTA_STANDARD_PACK)
-// SD06 apps include a hybrid layout immediately before EndF and a dedicated
-// target distinct from stock firmware and the SD03-05 experiments.
+// Keep recovery board-specific and bind application updates to the role
+// actually installed. Pre-role SD06 images keep their dedicated target.
 static bool resident_full_capable;
+static uint32_t resident_target;
 
-static bool resident_layout_valid(uint32_t size) {
+static bool resident_layout_valid(uint32_t size, uint32_t expected) {
   static const uint32_t layout[] = {
     0x41544f6du, 0x3179614cu, 0x00181001u, APP_BASE, MOTA_NRF52_APP_END, MOTA_NRF52_APP_END
   }; // mOTALay1, ABI 1, hybrid RAM, length 24
-  uint8_t tail[sizeof(layout) + 24u];
-  uint8_t marker[8];
-  if (size < sizeof(layout) + sizeof(marker) + ENDF_LEN || size > RESIDENT_APP_LIMIT) return false;
+  uint8_t marker[16 + sizeof(layout) + 24];
+  uint8_t *const tail = marker + 16;
+  if (size < 16 + sizeof(layout) + ENDF_LEN || size > RESIDENT_APP_LIMIT) return false;
   // The marker is covered by the live body hash. Old SD06 receivers
   // cannot reinstall a missing stack and must never take a full loan.
-  uint32_t addr = APP_BASE + size - ENDF_LEN - sizeof(layout);
-  fl_read(addr, tail, sizeof(tail));
-  fl_read(addr - sizeof(marker), marker, sizeof(marker));
-  resident_full_capable = !memcmp(marker, "MCRFRM01", sizeof(marker));
+  fl_read(APP_BASE + size - ENDF_LEN - sizeof(layout) - 16, marker, sizeof(marker));
   const uint8_t *endf = tail + sizeof(layout);
+  uint32_t const target = rd_u32(endf + 20);
+  if (!target || (expected && target != expected)) return false;
+  resident_full_capable = !memcmp(marker + 8, "MCRFRM01", 8);
+  if (target != MOTA_PACK_TARGET) {
+    // Under the body hash: [recovery board, exact application ID] before
+    // MCRFRM01 or the disposable installer. Old apps have neither pair.
+    if (rd_u32(marker) != MOTA_PACK_TARGET || rd_u32(marker + 4) != target ||
+        (!resident_full_capable && memcmp(marker + 8, "MCTail18", 8))) return false;
+    // Adaptive storage can fall back to the same internal layout.
+    tail[9] &= (uint8_t)~0x20u;
+    resident_full_capable = true;
+  }
+  resident_target = target;
   return !memcmp(tail, layout, sizeof(layout)) && !memcmp(endf, ENDF, 4) &&
-         rd_u32(endf + 4) == size - ENDF_LEN && rd_u32(endf + 20) == MOTA_PACK_TARGET;
+         rd_u32(endf + 4) == size - ENDF_LEN;
 }
 #else
 // The two builds can have identical lengths. Match each complete digest to
@@ -222,7 +233,7 @@ static bool resident_app_valid(void) {
     if (!find_body_len(APP_BASE + limit, &size)) return false;
     size += ENDF_LEN;
   }
-  return resident_layout_valid(size) && live_body_hash_valid(size - ENDF_LEN);
+  return resident_layout_valid(size, 0) && live_body_hash_valid(size - ENDF_LEN);
 #else
   if (resident_app_at_size(MOTA_RESIDENT_APP_SIZE, limit)) return true;
 #if defined(MOTA_RESIDENT_APP2_SIZE) && MOTA_RESIDENT_APP2_SIZE != MOTA_RESIDENT_APP_SIZE

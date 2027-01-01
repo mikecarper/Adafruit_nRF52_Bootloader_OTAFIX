@@ -60,10 +60,14 @@ def number(value, first=6):
     return bytes(out)
 
 
-def application(target, hw, version, size=712704, app_base=0x26000, removable=False):
+def application(target, hw, version, size=712704, app_base=0x26000, removable=False, role=None):
     layout = struct.pack("<8sBBHIII", b"mOTALay1", 1, 16, 24, app_base, 0xED000, 0xED000)
     body = (b"MCRFSD37 MCRFPK06" + bytes([version]) * size)[:size - 80] + layout
-    if removable:
+    if role:
+        recovery, marker, flags = role
+        layout = struct.pack("<8sBBHIII", b"mOTALay1", 1, flags, 24, app_base, 0xED000, 0xED000)
+        body = body[:-40] + struct.pack("<II8s", recovery, target, marker) + layout
+    elif removable:
         body = body[:-32] + b"MCRFRM01" + layout
     return body + struct.pack("<4sI8sII32s", b"EndF", len(body), sha256(body).digest()[:8], version, target, hw)
 

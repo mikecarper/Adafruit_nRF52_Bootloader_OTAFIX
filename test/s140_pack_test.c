@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../src/ota_delta.c"
 
@@ -339,6 +340,7 @@ static void apply(const char *delta, const char *next) {
         assert(pos < end);
       }
     }
+    if (base_size == removed_size) reject(input, total, offsetof(mota_fixed_header_t, target_id), 1, 0xBD);
     reject(input, total, offsetof(mota_fixed_header_t, flags), MFLAG_FULL, 0xB3);
     reject(input, total, offsetof(mota_fixed_header_t, codec_id), 0x80, 0xB3);
     reject(input, total, pos + 3, 0x80, 0xB9); // excessive logical length
@@ -361,15 +363,35 @@ static void apply(const char *delta, const char *next) {
 }
 
 #ifdef MOTA_STANDARD_PACK
-static void check_full_loan(void) {
-  // Older receivers do not implement reinstall and cannot grant a full loan.
-  assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && !writes && ota_resident_has_s140());
+static void check_role(void) {
+  if (resident_target == MOTA_PACK_TARGET) return;
+  const uint32_t id = resident_target;
+  unsigned n = app_size - ENDF_LEN;
   uint8_t *body = flash + APP_BASE;
-  unsigned n = RESIDENT_APP_LIMIT - ENDF_LEN;
-  memcpy(body + n - 32, "MCRFRM01", 8);
-  uint8_t digest[32];
-  sha256_region(APP_BASE, n, digest);
-  memcpy(body + n + 8, digest, 8);
+  const int offsets[] = {-40, -36, -32, -15, 20};
+  for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
+    // Wrong recovery family, target, marker, layout flags or EndF.
+    body[n + offsets[i]] ^= 1;
+    uint8_t digest[32];
+    sha256_region(APP_BASE, n, digest);
+    memcpy(body + n + 8, digest, 8);
+    assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());
+    assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());
+    memcpy(flash, original, sizeof flash);
+  }
+  assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && resident_target == id);
+#ifdef MOTA_RECEIVER_ENCODER
+  assert(ota_resident_dispatch() == GP37_ENCODE_ACTIVE && !writes);
+#else
+  assert(ota_resident_dispatch() == GP37_LOAN_ACTIVE && sdpack_valid(SDPACK_LOWER));
+  assert(boot(0) == OTA_RESIDENT_RESET);
+  assert(!memcmp(flash, original, SDPACK_UPPER));
+#endif
+  memcpy(flash, original, sizeof flash);
+  assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
+}
+
+static void check_removal_and_return(void) {
   request = GP37_FULL_REQUEST;
   reason  = 0;
   assert(ota_resident_boot() == OTA_RESIDENT_READY && !writes && ota_resident_has_s140());
@@ -386,12 +408,44 @@ static void check_full_loan(void) {
     assert(ota_resident_ble_allowed(true) == (i == RESIDENT_START + PAGE));
   }
   assert(ota_resident_dispatch() == GP37_SD_ACTIVE);
+}
+
+static void check_full_loan(void) {
+  // Older receivers do not implement reinstall and cannot grant a full loan.
+  assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && !writes && ota_resident_has_s140());
+  uint8_t *body = flash + APP_BASE;
+  unsigned n = RESIDENT_APP_LIMIT - ENDF_LEN;
+  memcpy(body + n - 32, "MCRFRM01", 8);
+  uint8_t digest[32];
+  sha256_region(APP_BASE, n, digest);
+  memcpy(body + n + 8, digest, 8);
+  check_removal_and_return();
   memcpy(flash, original, sizeof flash);
 }
 #endif
 
 int main(int argc, char **argv) {
-  assert(argc == 5);
+  const bool compress = argc == 6 && !strcmp(argv[5], "--compress");
+#ifdef MOTA_STANDARD_PACK
+  // Verify an actual Full or Reduced receiver, including the installed
+  // length, body hash and role binding, without re-signing or padding it.
+  if (argc == 5 && !strcmp(argv[3], "--application")) {
+    app_size = strtoul(argv[4], NULL, 10);
+    assert(app_size > ENDF_LEN && app_size <= RESIDENT_APP_LIMIT);
+    memset(flash, 0xff, sizeof flash);
+    load(argv[1], RESIDENT_START, RESIDENT_SD_SIZE);
+    load(argv[2], APP_BASE, app_size);
+    memcpy(original, flash, sizeof flash);
+    assert(boot(0) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_SD_ACTIVE);
+    assert(resident_full_capable && resident_target != MOTA_PACK_TARGET);
+    check_role();
+    check_removal_and_return();
+    assert(!memcmp(flash, original, APP_BASE + app_size));
+    printf("Verified role %08X (%u bytes) with S140 compression, removal and return\n", resident_target, app_size);
+    return 0;
+  }
+#endif
+  assert(argc == 5 || compress);
   memset(flash, 0xff, sizeof flash);
   load(argv[1], RESIDENT_START, RESIDENT_SD_SIZE);
   load(argv[2], APP_BASE, MOTA_RESIDENT_APP_SIZE);
@@ -400,16 +454,22 @@ int main(int argc, char **argv) {
 #ifdef MOTA_STANDARD_PACK
   #ifdef MOTA_RECEIVER_ENCODER
   // Only full removal can run here without a receiver-generated upper copy.
-  assert(resident_full_capable);
+  assert(resident_full_capable && !compress);
   #endif
-  if (resident_full_capable) {
+  if (resident_full_capable && !compress) {
+    check_role();
     base_size = removed_size;
     assert(boot(GP37_FULL_REQUEST) == OTA_RESIDENT_READY && ota_resident_dispatch() == GP37_FULL_ACTIVE);
     memcpy(loaned, flash, sizeof flash);
     apply(argv[3], argv[4]);
     return 0;
   }
-  check_full_loan();
+  if (compress) {
+    assert(resident_full_capable);
+    check_role();
+  } else {
+    check_full_loan();
+  }
   // A different board or an older GP37 pair must stay on the normal SD path.
   flash[APP_BASE + RESIDENT_APP_LIMIT - ENDF_LEN + 20u] ^= 0x30;
   assert(boot(GP37_LOAN_REQUEST) == OTA_RESIDENT_READY && !writes && !ota_resident_dispatch());
@@ -471,6 +531,15 @@ int main(int argc, char **argv) {
   assert(!memcmp(flash, original, SDPACK_UPPER));
   memcpy(flash, loaned, sizeof flash);
   flash[SDPACK_LOWER + 64] ^= 1;
+#ifdef MOTA_STANDARD_PACK
+  if (compress) {
+    // Both copies are gone. Only a verified removal-capable receiver can
+    // still accept a return package. It must never start BLE in this state.
+    assert(boot(0) == OTA_RESIDENT_READY && !writes && !ota_resident_ble_allowed(true));
+    assert(ota_resident_dispatch() == GP37_FULL_ACTIVE && !ota_resident_has_s140());
+    flash[APP_BASE + 64] ^= 1;
+  }
+#endif
   assert(boot(0) == OTA_RESIDENT_RECOVER && !writes && !ota_resident_ble_allowed(true));
   all_cuts(original, GP37_LOAN_REQUEST, pack);
   all_cuts(loaned, 0, restore);
