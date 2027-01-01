@@ -258,6 +258,14 @@ class PackedStartup(unittest.TestCase):
         cpu.mem_map(END, 0x100000 - END, UC_PROT_READ)
         cpu.mem_write(0, b"\xff" * FLASH)
         cpu.mem_write(END, b"\xff" * (0x100000 - END))
+        # GP37 fixes the app base at build time. Other profiles derive it
+        # from the installed S140 header. Model the exact SoftDevice in
+        # the BLM2 trailer before trying either slot record.
+        self.assertEqual(self.image[-32:-24], b"BLM2SOFT")
+        family, _, app_base = struct.unpack_from("<HHI", self.image, -16)
+        self.assertEqual(family, 140)
+        self.assertIn(app_base, (0x26000, 0x27000))
+        cpu.mem_write(0x3004, word(0x51B1E5DB) + word(app_base))
         resident = self.symbols.get("resident_is_sd")
         if resident:
             cpu.mem_write(resident, b"\x01")
@@ -277,6 +285,7 @@ class PackedStartup(unittest.TestCase):
             if not available(0):
                 continue
             hits += 1
+            self.assertEqual(base, app_base)
             self.assertEqual(available(1), 1)
             if resident:
                 cpu.mem_write(resident, b"\x00")
