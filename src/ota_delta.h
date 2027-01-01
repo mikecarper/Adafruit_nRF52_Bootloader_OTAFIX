@@ -48,8 +48,22 @@ int ota_resident_boot(void);
 #define MOTA_HAS_RESTORE_RECORD 1
 #if !defined(SIGNED_FW) && !(defined(RECOVERY_ALLOW_ALL_BOARDS) && RECOVERY_ALLOW_ALL_BOARDS)
 #define MOTA_DUAL_BOOT_ENABLED 1
+#if !defined(OTA_DELTA_HOST_TEST) || defined(WB_HOST)
+#define MOTA_WHOLE_BANKS 1
+bool wb_pending(void);
+bool wb_apply(void);
+bool wb_live(void);
+bool wb_rollback_busy(void);
+bool wb_invalidate(void);
+bool wb_reserve(unsigned size, unsigned journal, unsigned limit);
+bool wb_commit_app(unsigned size, const uint8_t *hash);
+bool wb_app_matches(unsigned size, const uint8_t *hash);
+bool wb_recover(void);
+#else
+#define MOTA_CATALOG_SLOTS 1
 #if defined(MOTA_ROLLBACK_ENABLED) && (defined(OTAFIX_PACKED_CODE) || defined(MOTA_EXTERNAL_DEFLATE_HOST_TEST))
 #define MOTA_EXTERNAL_SLOT_DEFLATE 1
+#endif
 #endif
 // 0 = A, 1 = B. Availability is read-only. Select after a hardware reset,
 // with USB and the SoftDevice off, before running the verified copy.

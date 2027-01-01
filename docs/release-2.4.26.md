@@ -1,7 +1,10 @@
 # OTAFIX 2.4.26
 
-[Download 2.4.26](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.26)
-or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
+This rebuild is in draft. The earlier 2.4.26 files used a different
+slot format. Verify the SHA-256 from the new download manifest and check
+for `MC2BANK1` on boards with A/B storage. An older final 2.4.26 cannot
+install this rebuild as a newer LoRa bootloader update.
+
 The [qualification record](qualification-2.4.26.md) separates tests on
 physical radios from build and simulation results.
 
@@ -43,12 +46,21 @@ the SoftDevice in place.
 
 ## Saved firmware
 
-All 13 standard profiles with A/B storage add an explicit paired mode.
-A compatible app can save MeshCore in B and import a second application
-in A. The loader exchanges the two internal settings volumes with a
-restartable journal. Ordinary MeshCore slots continue to share settings.
-See [switching applications](tracker-firmware-switching.md) for storage
-requirements, four-tap return to B, and X1 and T1000-E instructions.
+On all 13 storage-equipped profiles the same loader handles A/B and
+LoRa OTA. A matching Full Companion provisions B and imports an app-only
+UF2 into A. Each switch saves the outgoing application and all its internal
+settings up to the bootloader, compressing one page at a time. This includes
+the entire 128 KiB settings region. The two snapshots reserve 1,664 KiB
+plus storage overhead. The snapshots contain private data in plain form.
+
+A separate recovery record protects the slot map when a LoRa update
+rewrites the Nordic settings page. Repeated updates and rollbacks can
+reuse the journal. Finish any active trial before requesting a switch.
+
+Back up both apps and provision a fresh pair. Earlier catalogs and
+seven-page swaps cannot be imported. Use only compatible apps that
+preserve the storage reservation. Read the [setup and recovery guide](whole-bank-switching.md)
+and [board list and button instructions](tracker-firmware-switching.md).
 
 On RAK3401 Auto, RAK4631 Auto and T-Echo Lite the USB drive retains
 CURRENT.UF2 and a shorter INFO_UF2.TXT with version and board ID.

@@ -597,3 +597,16 @@ check-tracker-slots: tracker_t1000_slot_test tracker_x1_slot_test
 	./tracker_t1000_slot_test
 	./tracker_x1_slot_test
 check: check-tracker-slots
+
+.PHONY: check-whole-banks
+check: check-whole-banks
+check-whole-banks:
+	@set -e; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	for medium in SD_CARD QSPI_FLASH; do \
+	  $(CC) $(CFLAGS) $(INC) -DOTA_DELTA_HOST_TEST -DWB_HOST -DWB_MOTA_TEST \
+	    -DMOTA_ROLLBACK_HOST_TEST -DMOTA_$$medium whole_bank_mota_test.c \
+	    $(SRC)/detools/detools.c $(SRC)/sha256.c $(SRC)/usb/uf2/bootloader_image.c -o "$$tmp/combo"; \
+	  "$$tmp/combo"; \
+	done; \
+	$(CC) $(CFLAGS) $(INC) whole_bank_test.c $(SRC)/sha256.c -o "$$tmp/power"; \
+	"$$tmp/power"

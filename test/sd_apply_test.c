@@ -19,12 +19,17 @@
   #include "ota_sd_auth.h"
 #endif
 
-#if defined(MOTA_GP37_FIELD)
+#if defined(MOTA_GP37_FIELD) || defined(WB_MOTA_TEST)
   #define FLASH_LEN     0x100000u // includes the resident journal in the settings page
 #else
   #define FLASH_LEN     MOTA_NRF52_APP_END
 #endif
-#define SD_CARD_SECTORS 4096u
+#ifdef WB_MOTA_TEST
+  #include "ota_delta.h"
+  #define SD_CARD_SECTORS 8192u
+#else
+  #define SD_CARD_SECTORS 4096u
+#endif
 #define SD_FIRST_SECTOR 2048u
 #define LARGE_IMAGE_LEN 0x0009A000u
 
@@ -35,7 +40,7 @@ static uint8_t SD_CARD[SD_CARD_SECTORS * MOTA_SD_SECTOR_SIZE];
 static mota_sd_auth_t SD_AUTH;
   #define STORE_NAME "SD"
 #elif defined(MOTA_QSPI_FLASH)
-static uint8_t QSPI_FLASH[2u * 1024u * 1024u];
+static uint8_t QSPI_FLASH[SD_CARD_SECTORS * 512u];
   #define STORE_NAME "QSPI"
 #else
   #error "Build this test with MOTA_SD_CARD or MOTA_QSPI_FLASH"
@@ -109,6 +114,15 @@ uint16_t otah_crc16(uint32_t address, uint32_t len) {
 }
 
 bool otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
+#ifdef WB_MOTA_TEST
+  const bool paired = wb_live();
+  if (paired && bank0 == 0xff) {
+    if (!wb_invalidate()) return false;
+  } else {
+    otah_erase(0xff000);
+    if (paired) return false;
+  }
+#endif
   g_bank0 = bank0;
   g_crc   = crc;
   g_size  = size;
@@ -218,7 +232,7 @@ bool ota_qspi_write(uint32_t offset, const void *src, uint32_t len) {
 }
 #endif
 
-#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE)
+#if defined(MOTA_INTERNAL_BOOTLOADER_UPDATE) || defined(WB_MOTA_TEST)
 // Application-only tests must never hand control to the MBR.
 int otah_crc_bound_app_size(uint32_t *size) {
   *size = g_size;
@@ -290,6 +304,10 @@ static uint8_t *make_large_image(uint32_t *len_out) {
     image[i] = (uint8_t)((i * 37u) ^ (i >> 8) ^ 0x5Au);
   }
 
+#ifdef WB_MOTA_TEST
+  wr32(image, 0x20010000);
+  wr32(image + 4, MOTA_NRF52_APP_BASE + 9);
+#endif
   uint8_t *endf = image + body_len;
   uint8_t  body_hash[32];
   memset(endf, 0, ENDF_LEN);

@@ -120,3 +120,17 @@ bool ota_qspi_write(uint32_t offset, const void *src, uint32_t len) {
   return ok && nor_wait_ready(10000u) && ota_qspi_read(offset, verify, sizeof(verify)) &&
          memcmp(verify, expected, sizeof(expected)) == 0;
 }
+
+#ifdef MOTA_WHOLE_BANKS
+bool ota_qspi_write_settings(uint32_t offset, const uint8_t data[4096]) {
+  if ((offset & 4095) || offset >= g_nor_capacity) return false;
+  for (int i = -1; i < 16; ++i) {
+    if (!nor_command(6) || (nor_status() & 3) != 2 || !ota_rak_spi_healthy()) return false;
+    bool ok = i < 0 ? nor_address(0x20, offset) :
+              nor_address(2, offset + 256*i) && ota_rak_spi_transfer(data + 256*i, NULL, 256);
+    ota_rak_spi_select(false);
+    if (!ok || !nor_wait_ready(500000u)) return false;
+  }
+  return true;
+}
+#endif

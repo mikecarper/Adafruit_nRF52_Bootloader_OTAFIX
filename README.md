@@ -36,7 +36,8 @@ For the Meshtastic Android updater and factory erase files, see
 
 ## OTAFIX 2.4.26
 
-[Download OTAFIX 2.4.26](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.26) or use the [web flasher](https://mikecarper.github.io/meshfirmware/).
+The 2.4.26 rebuild is in draft. See the [latest published release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest)
+for public downloads.
 Choose the exact board and back up your application and settings first.
 Keep the matching application handy. A [2.4.22 bootloader UF2 update](docs/release-2.4.22.md)
 can use application flash when there is no separate 40 KiB slot.
@@ -956,21 +957,16 @@ of the request. Reconnect to check which firmware started. A missing or
 changed card, an unsaved running image or a failed integrity check can prevent
 a slot change. Bluetooth controls require the OTAFIX Secure DFU service.
 
-### Separate settings for paired applications
+### App switching and LoRa OTA
 
-OTAFIX 2.4.26 adds the `MC2MTS01` capability on standard A/B loaders.
-The explicit MBS3 catalog binds the two images to a settings swap.
-Save MeshCore in B for the four-tap return from idle DFU. Read the
-[compatibility checklist and setup instructions](docs/tracker-firmware-switching.md)
-before importing a different application.
-
-### Compressed A/B storage
-
-On supported boards, the running firmware allocates external storage and records the location of each saved image. Both slots can use independently compressed 2 KiB blocks. The bootloader checks the selected image against its original SHA-256 before erasing the application. The full application must still fit in internal flash.
-
-- `MC2EXTZ1` indicates support for framed NOR and SD snapshots. The MBS2 catalog stores the compressed byte count above the low media byte. Existing raw slots remain readable.
-- `MC2LFSZ1` indicates support for the LittleFS v1 file layout used by compatible QSPI Companion builds. The firmware checks the mounted volume and allocates files. The bootloader follows the saved block chain without mounting or writing the filesystem.
-- On dedicated raw flash, the application reserves erased space and marks it for reuse. The bootloader never searches for blank sectors to claim on its own.
+The same standard bootloader supports both functions on the
+[external-storage boards](docs/tracker-firmware-switching.md). The
+rebuilt 2.4.26 loader advertises `MC2BANK1`. Set up a fresh pair with a
+matching Full Companion. Each switch compresses the outgoing app and all
+its internal settings one page at a time and verifies both snapshots.
+The running app can use its supported LoRa update path without changing
+bootloaders. See [setup, space limits and recovery](docs/whole-bank-switching.md)
+before installing. Earlier draft slot formats require fresh provisioning.
 
 ### Automatic recovery
 

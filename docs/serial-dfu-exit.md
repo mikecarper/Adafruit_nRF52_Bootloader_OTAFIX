@@ -104,5 +104,5 @@ The slot argument accepts `current`, `A` or `B` and defaults to `current`.
 On boards with a configured user button, press and release it four times within
 two seconds while DFU is idle to request slot B. Three taps still reboot normally.
 An HCI ACK only confirms receipt. USB reappearance confirms application mode.
-Reconnect and read `ota slots` on the radio to verify which saved firmware is
-running.
+Reconnect and check the running app's identity and version. For the
+combined loader, see [whole-bank provisioning](whole-bank-switching.md).

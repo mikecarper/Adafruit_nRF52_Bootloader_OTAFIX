@@ -244,6 +244,48 @@ class PackedStartup(unittest.TestCase):
         self.assertEqual(cpu.reg_read(UC_ARM_REG_PC), WORK)
         return cpu.reg_read(UC_ARM_REG_R0)
 
+    def test_combined_bank_reader_after_reset(self):
+        if b"MC2BANK1" not in self.image:
+            self.skipTest("no external banks on this board")
+        self.assertIn(b"MOTABLDR", self.image)
+        self.assertNotIn(b"MC2SLOT1", self.image)
+        self.assertIn("ota_delta_check_and_apply", self.symbols)
+        cpu = self.machine(self.image)
+        self.assertEqual(self.reset(cpu), ["main"])
+        # Only memory reads are allowed for slot discovery. A valid map
+        # must match this particular loader's application base and CRC.
+        cpu.mem_map(0, FLASH, UC_PROT_READ)
+        cpu.mem_map(END, 0x100000 - END, UC_PROT_READ)
+        cpu.mem_write(0, b"\xff" * FLASH)
+        cpu.mem_write(END, b"\xff" * (0x100000 - END))
+        resident = self.symbols.get("resident_is_sd")
+        if resident:
+            cpu.mem_write(resident, b"\x01")
+
+        def available(slot):
+            return self.call_firmware(cpu, "ota_slot_available", slot)
+
+        self.assertEqual(available(0), 0)
+        hits = 0
+        for base in (0x26000, 0x27000):
+            # wb_map, active slot B, both seals, CRC32 and completed flag.
+            data = struct.pack("<5I", 0x314e4257, base, 0x51, 1, 2)
+            data += b"".join(word(16 + 8 * i) for i in range(416))
+            data += word(1) + bytes(64)
+            record = data + word(zlib.crc32(data)) + word(0)
+            cpu.mem_write(0xff100, record)
+            if not available(0):
+                continue
+            hits += 1
+            self.assertEqual(available(1), 1)
+            if resident:
+                cpu.mem_write(resident, b"\x00")
+                self.assertEqual(available(0), 0)
+                cpu.mem_write(resident, b"\x01")
+            cpu.mem_write(0xff100 + 12, word(42))
+            self.assertEqual(available(1), 0)
+        self.assertEqual(hits, 1)
+
     def test_boot_slot_inflater_after_reset(self):
         if "slot_output" not in self.symbols:
             self.skipTest("no compressed slots on this board")

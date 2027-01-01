@@ -325,6 +325,36 @@ void ota_sd_deinit(void) {
 #endif
 }
 
+#ifdef MOTA_WHOLE_BANKS
+// Write only the eight sectors the application preallocated. The caller
+// reads the complete snapshot back before any internal settings are changed.
+bool ota_sd_write_settings(uint32_t sector, const uint8_t data[4096]) {
+  if (!g_io_ok || sector > (g_block_addressing ? UINT32_MAX : UINT32_MAX / 512u) - 7u) return false;
+  g_sector_lba = UINT32_MAX;
+  for (unsigned i = 0; i < 8; ++i, ++sector) {
+    if (command(24, g_block_addressing ? sector : sector * 512u, 1)) goto failed;
+    spi_byte(0xff);
+    spi_byte(0xfe);
+#if defined(MOTA_RAK_SD_STORE)
+    if (!ota_rak_spi_transfer(data + 512*i, NULL, 512)) goto failed;
+#else
+    for (unsigned j = 0; j < 512; ++j) spi_byte(data[512*i+j]);
+#endif
+    spi_byte(0xff);
+    spi_byte(0xff);
+    if ((spi_byte(0xff) & 31) != 5) goto failed;
+    unsigned left = 500000u;
+    while (spi_byte(0xff) != 0xff) if (!--left || !g_io_ok) goto failed;
+    deselect_card();
+    if (!g_io_ok) return false;
+  }
+  return true;
+failed:
+  deselect_card();
+  return false;
+}
+#endif
+
 bool ota_sd_read_sector(uint32_t sector, uint8_t out[512]) {
   if (!g_io_ok || (!g_block_addressing && sector > UINT32_MAX / 512u)) return false;
   uint32_t arg = g_block_addressing ? sector : sector * 512u;

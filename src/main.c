@@ -378,6 +378,10 @@ int main(void) {
   }
 #endif
 #endif
+#ifdef MOTA_WHOLE_BANKS
+  // A torn settings page cannot be interpreted by DFU or a slot request.
+  if (!wb_recover()) otafix_system_reset();
+#endif
   uint32_t const reset_marker = *dbl_reset_mem;
   uint32_t const reason = NRF_POWER->RESETREAS |
                           (dfu_packed_pin_reset_seen(reset_marker) ? POWER_RESETREAS_RESETPIN_Msk : 0u);
@@ -485,6 +489,12 @@ int main(void) {
   // Check all inputs and enter DFU if needed
   // Return when DFU process is complete (or not entered at all)
 #if defined(MOTA_HAS_RESTORE_RECORD)
+#ifdef MOTA_WHOLE_BANKS
+  if (wb_pending()) {
+    if (wb_apply()) otafix_system_reset();
+    copy_needs_recovery = true;
+  }
+#endif
   if (dfu_power_low() && ota_rollback_pending()) copy_needs_recovery = true;
 #endif
   check_dfu_mode(requested_entry);
@@ -572,6 +582,9 @@ int main(void) {
    * - jump to App reset
    */
   if (!bootloader_must_be_reentered &&
+#ifdef MOTA_WHOLE_BANKS
+       !wb_pending() &&
+#endif
        bootloader_app_is_valid() &&
       !bootloader_dfu_sd_in_progress()) {
     PRINTF("App is valid\r\n");

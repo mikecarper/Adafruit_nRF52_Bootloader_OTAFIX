@@ -86,9 +86,16 @@ sensors, RTC, haptic driver, buzzer, radio reset and charge/status inputs remain
 undriven at reset. This limits speculative electrical behavior; it does not
 prove that the product power controller will remain awake throughout DFU.
 
-## Saved application slots in standard source builds
+## Switching and LoRa updates
 
-New standard X1 builds expose `MC2SX1L1` alongside `MC2SLOT1`. A saved-slot
+The combined loader uses [whole-bank switching](whole-bank-switching.md)
+and retains the X1 and T1000-E LittleFS LoRa staging readers. The loader
+writes only to verified, preallocated bank blocks when saving a snapshot.
+Qualify on battery and USB with existing data and an interrupted switch.
+
+## Earlier experimental slot readers
+
+Earlier X1 test builds exposed `MC2SX1L1` alongside `MC2SLOT1`. A saved-slot
 request or an external update handoff powers the GD25Q64 rail on P0.15.
 The bootloader checks JEDEC
 ID C8 40 17 and follows the saved LittleFS v1 file's 4 KiB block chain. It checks
@@ -103,7 +110,7 @@ the otherwise erased first 8 KiB and the slot starts at 5, 6 and 7 MiB. The
 application preserves both published slots while saving a new generation.
 [T1000-E flash pin map](https://github.com/lyusupov/SoftRF/blob/e25313547f49654e4c23336ac08a6865e78d784b/software/firmware/source/SoftRF/src/platform/iomap/Seeed_T1000E.h#L65)
 
-Standard packed builds also expose `MC2X1DZ1` (X1) or `MC2T1DZ1` (T1000-E).
+Earlier packed builds also exposed `MC2X1DZ1` (X1) or `MC2T1DZ1` (T1000-E).
 The application may store independent 2 KiB DEFLATE blocks, keeping individual
 blocks raw when compression would increase their size. X1 uses an ordinary
 LittleFS file. On a newly provisioned T1000-E, the `MCT1SLOT2GD25Q64` marker

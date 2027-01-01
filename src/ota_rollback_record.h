@@ -58,7 +58,7 @@ static inline int mota_rollback_valid(const mota_rollback_record_t* record,
       base > page - 56u) return 0;
   const uint32_t span = page - base - 56u;
   return (record->magic == MOTA_ROLLBACK_MAGIC
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#if defined(MOTA_DUAL_BOOT_ENABLED) && !defined(MOTA_WHOLE_BANKS)
           || record->magic == MOTA_SLOT_TRIAL_MAGIC
           || (record->magic == MOTA_SETTINGS_SWAP_MAGIC && page == MOTA_ROLLBACK_LEGACY_PAGE)
 #endif

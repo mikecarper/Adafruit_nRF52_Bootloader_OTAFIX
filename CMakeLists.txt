@@ -161,6 +161,7 @@ add_executable(bootloader
   src/screen.c
   src/images.c
   src/ota_delta.c
+  src/whole_bank.c
   src/sha256.c
   src/usb/uf2/bootloader_image.c
   src/detools/detools.c

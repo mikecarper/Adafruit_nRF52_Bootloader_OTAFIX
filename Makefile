@@ -452,6 +452,7 @@ C_SRC += \
   src/main.c \
   src/screen.c \
   src/images.c \
+  src/whole_bank.c \
   src/ota_delta.c \
   src/ota_qspi.c \
   src/ota_sd_spi.c \

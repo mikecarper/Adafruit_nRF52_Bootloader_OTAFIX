@@ -445,7 +445,7 @@ static bool read_aligned(uint32_t offset, uint8_t *dst, uint32_t len) {
   return wait_ready();
 }
 
-#if !defined(MOTA_TRACKER_SLOT)
+#if !defined(MOTA_TRACKER_SLOT) || defined(MOTA_WHOLE_BANKS)
 static bool write_aligned(uint32_t offset, const uint8_t *src, uint32_t len) {
   if ((offset & (OTA_QSPI_DMA_ALIGNMENT - 1u)) != 0 ||
       ((uintptr_t)src & (OTA_QSPI_DMA_ALIGNMENT - 1u)) != 0 ||
@@ -478,6 +478,19 @@ bool ota_qspi_read(uint32_t offset, void *dst, uint32_t len) {
   }
   return true;
 }
+
+#ifdef MOTA_WHOLE_BANKS
+bool ota_qspi_write_settings(uint32_t offset, const uint8_t data[4096]) {
+  if (!g_capacity || (offset & 4095) || offset >= g_capacity) return false;
+  nrf_qspi_erase_ptr_set(NRF_QSPI, offset, NRF_QSPI_ERASE_LEN_4KB);
+  nrf_qspi_event_clear(NRF_QSPI, NRF_QSPI_EVENT_READY);
+  nrf_qspi_task_trigger(NRF_QSPI, NRF_QSPI_TASK_ERASESTART);
+  if (!wait_ready() || !wait_memory_ready(QSPI_RECOVERY_WAIT_STEPS)) return false;
+  for (unsigned p = 0; p < 4096; p += 256)
+    if (!write_aligned(offset + p, data + p, 256)) return false;
+  return true;
+}
+#endif
 
 #if !defined(MOTA_TRACKER_SLOT)
 bool ota_qspi_write(uint32_t offset, const void *src, uint32_t len) {

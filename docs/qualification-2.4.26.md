@@ -1,15 +1,33 @@
 # OTAFIX 2.4.26 qualification
 
-The [initial candidate workflow](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/53099981125)
-built the pre-pairing candidate at [ebef12c](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/commit/ebef12c).
-The packed version is `0x02041AFF`. The previous stable release used
-for comparison was [2.4.25](qualification-2.4.25.md).
+## Combined A/B and LoRa OTA rebuild
 
-The hardware tests below used that candidate unless otherwise noted.
-The paired reader was added before publication. See the release page
-for the final production run and commit.
+The rebuilt loader uses `MC2BANK1` on all 13 profiles with external
+storage. See the [test log and limitations](whole-bank-switching.md#bench-results-for-the-2426-development-loader)
+for the local test versions, package IDs and checksums.
 
-## Physical radios
+- A MeshTower V2 on microSD recovered from an injected CPU reset after
+  the Nordic settings page erase and rolled back an unconfirmed update.
+  The next install exposed stale journal entries. After the fix, an
+  uninstrumented loader applied two successive LoRa updates from a
+  GAT562. Switching between the updated repeater and the Full Companion
+  preserved both identities, the repeater settings and 40 channels.
+- SD and QSPI tests exercised 112 interruption points during LoRa commits
+  and recovery. The switch tests exercised 224 simulated interruptions.
+  A host round trip used the Companion receiver, Python uploader and
+  bootloader with real UF2 files.
+- The bench used USB DFU requests and continuous power. Physical power
+  cuts, four taps, other boards and third-party firmware were not tested
+  on the rebuilt loader. Previous X1 tests used the older slot format.
+  See the draft for the exact production commit and build checks.
+
+## Earlier 2.4.26 candidates
+
+The results below are historical. The [initial workflow](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/53099981125)
+built [ebef12c](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/commit/ebef12c).
+The [first production build](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/actions/runs/53108759586)
+used [0ccd37c](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/commit/0ccd37c).
+The previous stable release used for comparison was [2.4.25](qualification-2.4.25.md).
 
 ### Application updates on Heltec T096
 
@@ -80,7 +98,7 @@ Host tests exercise the button policy and inject interruptions at all
 21 settings journal steps on both tracker layouts. There was no physical
 four-tap or T1000-E radio test.
 
-## Build and host checks
+### Earlier build and host checks
 
 - All 23 production bootloader-only ZIPs contained the same 40960 bytes
   as independent local Make builds of the tag. UF2, HEX and Nordic ZIP

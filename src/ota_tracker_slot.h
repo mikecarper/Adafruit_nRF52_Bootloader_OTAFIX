@@ -10,6 +10,14 @@
 #define TRACKER_NOR_BYTES (8u * 1024u * 1024u)
 #define TRACKER_BLOCK 4096u
 static uint32_t tracker_slot_size;
+#ifdef MOTA_WHOLE_BANKS
+#include "ota_slot_ctz.h"
+#if MOTA_TRACKER_SLOT == 0x55
+#define TRACKER_STAGE_CAPABILITY "MCT1OTA1"
+#else
+#define TRACKER_STAGE_CAPABILITY "MCX1OTA1"
+#endif
+#else
 #if defined(OTAFIX_PACKED_CODE) || defined(MOTA_TRACKER_DEFLATE_HOST_TEST)
   #if MOTA_TRACKER_SLOT == 0x55
     #define TRACKER_SLOT_DEFLATE 0x57u
@@ -118,6 +126,7 @@ static bool tracker_slot_open(uint32_t media, uint32_t source, uint32_t size) {
   return true;
 }
 
+#endif
 static void tracker_slot_close(void) {
   if (tracker_slot_size) {
     ota_qspi_deinit();

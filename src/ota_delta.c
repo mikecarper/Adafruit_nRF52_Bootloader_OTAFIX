@@ -9,6 +9,9 @@ volatile dfu_result_t dfu_result;
 #endif
 #include "dfu_entry.h"
 #include "ota_layout.h"
+#ifdef MOTA_WHOLE_BANKS
+#include "ota_workspace.h"
+#endif
 #include "ota_bl_info.h"
 #include "ota_ram_info.h"
 #if defined(MOTA_HAS_RESTORE_RECORD)
@@ -451,6 +454,9 @@ static bool otah_settings_commit(uint16_t bank0, uint16_t crc, uint32_t size) {
   bootloader_settings_seal(&s);
 
   const uint32_t *words = (const uint32_t *)&s;
+#ifdef MOTA_WHOLE_BANKS
+  if (wb_live()) return bank0 == BANK_INVALID_APP && wb_invalidate();
+#endif
   nrfx_nvmc_page_erase(BOOTLOADER_SETTINGS_ADDRESS);
   nrfx_nvmc_words_write(BOOTLOADER_SETTINGS_ADDRESS + 2u * sizeof(uint32_t),
                         &words[2], sizeof(s) / sizeof(uint32_t) - 2u);
@@ -563,7 +569,11 @@ static uint16_t rd_u16(const uint8_t *p) {
 static mota_hybrid_handoff_t g_hybrid;
 // These two pages are above the live application but within the patch
 // workspace. Save their contents before verification or any detools writes.
+#ifdef MOTA_WHOLE_BANKS
+#define g_hybrid_work ota_work.hybrid
+#else
 static uint8_t g_hybrid_work[2 * PAGE];
+#endif
 
 // Copy and erase the complete retained handoff before checking even its magic.
 // GPREGRET is consumed by the caller first, so malformed records, interrupted
@@ -817,7 +827,9 @@ static int staged_read_raw(uint32_t address_or_offset, void *dst, uint32_t len) 
     return address_or_offset <= tracker_slot_size && len <= tracker_slot_size - address_or_offset &&
            slot_ctz_read(address_or_offset, dst, len);
   #endif
+#ifdef MOTA_CATALOG_SLOTS
   if (tracker_slot_size) return tracker_slot_read(address_or_offset, dst, len);
+#endif
 #endif
 #if defined(MOTA_SD_CARD)
   if (g_sd_source) {
@@ -834,6 +846,26 @@ static int staged_read_raw(uint32_t address_or_offset, void *dst, uint32_t len) 
 #endif
 #if defined(MOTA_QSPI_FLASH)
   if (g_qspi_source) {
+#if defined(MOTA_WHOLE_BANKS)
+    // On a small NOR the live slot's obsolete snapshot doubles as the
+    // verified LoRa rollback image. Skip the per-block ownership cookies.
+    if (address_or_offset & WB_ROLLBACK_BASE(0)) {
+      const unsigned slot = (address_or_offset >> 24) & 1;
+      unsigned off = address_or_offset - WB_ROLLBACK_BASE(slot);
+      const unsigned n = sizeof(((wb_block *)0)->data);
+      const unsigned limit = (WB_BLOCKS - 1) * n;
+      if (g_qspi_total_size < WB_RAW_RESERVE || off > limit || len > limit - off) return 0;
+      while (len) {
+        const unsigned start = wb_raw_page(g_qspi_total_size, slot, 1 + off / n);
+        const unsigned part = len < n - off % n ? len : n - off % n;
+        if (!ota_qspi_read(start + sizeof(wb_cookie) + off % n, dst, part)) return 0;
+        dst = (uint8_t *)dst + part;
+        len -= part;
+        off += part;
+      }
+      return 1;
+    }
+#endif
     if (address_or_offset > g_qspi_total_size ||
         len > g_qspi_total_size - address_or_offset) {
       return 0;
@@ -942,7 +974,11 @@ static int flash_page_erase_verified(uint32_t page) {
 }
 
 // ---- coherent single-page write-back cache (in-place reads back shifted data it just wrote) -------
+#ifdef MOTA_WHOLE_BANKS
+#define g_cache ota_cache.cache
+#else
 static uint8_t  g_cache[PAGE] __attribute__((aligned(4)));
+#endif
 static uint32_t g_cache_page; // page-aligned addr; 0 == INVALID (no app page is at 0)
 static bool     g_cache_dirty;
 
@@ -1561,6 +1597,11 @@ __attribute__((noinline, noclone)) static uint32_t copy_staged_full_image(
 }
 #endif
 
+#ifdef MOTA_WHOLE_BANKS
+bool wb_app_matches(unsigned size, const uint8_t *hash) {
+  return region_hash_valid(APP_BASE, size, hash, false, UINT32_MAX);
+}
+#endif
 static bool finish_app_update(uint32_t size, const uint8_t hash[32]) {
   if (!region_hash_valid(APP_BASE, size, hash, false, UINT32_MAX)) {
     gpregret2_set(0xB7);
@@ -1569,7 +1610,11 @@ static bool finish_app_update(uint32_t size, const uint8_t hash[32]) {
   inherited_watchdog_feed();
   uint16_t image_crc = crc16_region(APP_BASE, size);
   inherited_watchdog_feed();
-  if (!otah_settings_commit(BANK_VALID_APP_V, image_crc, size)) {
+  if (!(
+#ifdef MOTA_WHOLE_BANKS
+        wb_live() ? wb_commit_app(size, hash) :
+#endif
+        otah_settings_commit(BANK_VALID_APP_V, image_crc, size))) {
     gpregret2_set(0xBFu);
     return false;
   }
@@ -2145,6 +2190,21 @@ __attribute__((noinline, noclone)) static bool apply_bootloader_update(void) {
 #if defined(MOTA_ROLLBACK_ENABLED)
 static bool rollback_arm(const struct mota_min *m, uint8_t medium);
 static uint32_t rollback_armed_page;
+static bool rollback_phase(uint32_t page, uint32_t phase);
+#ifdef MOTA_WHOLE_BANKS
+// Older apps replace only the 92-byte READY record and preserve the rest of
+// its page, including retired checkpoints. Reclaim that space while both
+// the running app and the primary slot map are still valid. rollback_arm()
+// has verified the new record and the complete external rollback image.
+// Never recycle this page while restoring a pending trial.
+static bool prepare_map_journal(uint32_t page) {
+  const unsigned header = sizeof(mota_rollback_record_t);
+  fl_read(page, g_cache, header);
+  memset(g_cache + header, 0xff, PAGE - header);
+  return flash_page_matches(page, (uint32_t *)g_cache) ||
+         (!dfu_power_low() && flash_page_write_verified(page, (uint32_t *)g_cache));
+}
+#endif
 #endif
 
 static bool finish_apply(bool result) {
@@ -2438,6 +2498,21 @@ static bool ota_apply_requested(void) {
   }
 #endif
 
+#ifdef MOTA_WHOLE_BANKS
+  // The shifted source can extend past the final image until the last patch write.
+  const uint32_t high = geometry.shift + geometry.from;
+  uint32_t journal = 0;
+#if defined(MOTA_ROLLBACK_ENABLED)
+  journal = rollback_armed_page;
+  if (journal && wb_live() && !prepare_map_journal(journal)) return fail_apply(0xBFu);
+#endif
+  if (!wb_reserve(high > m.image_size ? high : m.image_size, journal,
+                  APP_BASE + workspace_span)) return fail_apply(0xBFu);
+#endif
+#if defined(MOTA_ROLLBACK_ENABLED)
+  if (rollback_armed_page && !rollback_phase(rollback_armed_page, MOTA_ROLLBACK_INSTALLING))
+    return finish_apply(false);
+#endif
   // Commit point: make every subsequent reset enter DFU BEFORE the first destructive application write.
   // This is essential for UF2-installed apps, whose zero CRC otherwise makes a partial image bootable.
   inherited_watchdog_feed();
@@ -2511,13 +2586,13 @@ reject:
   return finish_apply(false);
 }
 
-#if defined(MOTA_HAS_RESTORE_RECORD)
+#if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_CATALOG_SLOTS)
 #if defined(MOTA_ROLLBACK_ENABLED)
 __attribute__((used, aligned(4))) static const char rollback_capability[] =
     MOTA_ROLLBACK_CAPABILITY;
 #endif
 
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
 __attribute__((used, aligned(4))) static const char slot_capability[] = MOTA_DUAL_BOOT_CAPABILITY MOTA_SLOT_TRIAL_CAPABILITY "MC2MTS01"
 #ifdef MOTA_EXTERNAL_SLOT_DEFLATE
     "MC2EXTZ1"
@@ -2563,7 +2638,7 @@ static uint32_t rollback_page(bool ready) {
     const uint32_t page = i == 0 ? MOTA_ROLLBACK_EXPANDED_PAGE : MOTA_ROLLBACK_LEGACY_PAGE;
     const mota_rollback_record_t *record = rollback_record_at(page);
     const uint32_t phase = record->phase;
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
     if (record->magic == MOTA_SLOT_TRIAL_MAGIC) {
       if (!ready && (phase == MOTA_ROLLBACK_READY || phase == MOTA_ROLLBACK_TRIAL ||
                      mota_rollback_should_restore(phase)) && mota_rollback_valid(record, APP_BASE, page))
@@ -2583,13 +2658,19 @@ static uint32_t rollback_page(bool ready) {
   return 0;
 }
 
+#if defined(MOTA_WHOLE_BANKS) && defined(MOTA_ROLLBACK_ENABLED)
+bool wb_rollback_busy(void) {
+  return rollback_page(false) || rollback_page(true);
+}
+#endif
+
 static bool rollback_phase(uint32_t page, uint32_t phase) {
   const uint32_t address = page + offsetof(mota_rollback_record_t, phase);
   fl_write_words(address, &phase, 1);
   return *(const volatile uint32_t *)rollback_pointer(address, sizeof(phase)) == phase;
 }
 
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
 #include "ota_slot_catalog.h"
 
 // Only offer sources the installed board's reader can actually open.
@@ -2665,7 +2746,7 @@ uint8_t ota_slot_select(uint8_t slot, bool valid_app) {
   const unsigned count = sizeof(record)/4;
   unsigned first = 1;
   for (unsigned i = sizeof(record)/4; i < PAGE/4; ++i) {
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
     if (old->magic == MOTA_SETTINGS_SWAP_MAGIC && old->phase == MOTA_ROLLBACK_DONE &&
         i < count + MOTA_SETTINGS_SWAP_STEPS && !words[i]) continue;
 #endif
@@ -2733,7 +2814,7 @@ static bool rollback_arm(const struct mota_min *m, uint8_t medium) {
     gpregret2_set(0xAD);
     return false;
   }
-  if (!rollback_phase(page, MOTA_ROLLBACK_INSTALLING)) return false;
+  // The caller moves READY to INSTALLING only after checkpoint preflight.
   rollback_armed_page = page;
   return true;
 }
@@ -2811,7 +2892,7 @@ static bool rollback_source(uint32_t medium, uint32_t offset, uint32_t size,
   return ready && region_hash_valid(*source, size, hash, true, UINT32_MAX);
 }
 
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
 static bool slot_vectors(uint32_t source, uint32_t size) {
   uint8_t vectors[8];
   return size <= APP_APPLY_END - APP_BASE && staged_read(source, vectors, sizeof(vectors)) &&
@@ -2819,7 +2900,7 @@ static bool slot_vectors(uint32_t source, uint32_t size) {
 }
 #endif
 
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
 // The active project's 28 KiB InternalFS lives at ED000. Exchange it with
 // the saved project one page at a time, leaving EA000..ECFFF for app storage.
 // A power cut can repeat any one step. The verified source is retained
@@ -2858,7 +2939,7 @@ static bool rollback_restore(uint32_t page) {
   // Preserve the reason before the journal is advanced in place.
   uint8_t rollback_reason = record->phase == MOTA_ROLLBACK_RUNNING ? 1 :
                             record->phase == MOTA_ROLLBACK_INSTALLING ? 2 : 3;
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
   if (slot_request(record->phase)) {
     rollback_reason = 0;
     source_valid = source_valid && slot_vectors(source, size);
@@ -2925,12 +3006,15 @@ static bool rollback_restore(uint32_t page) {
     }
     goto recovery;
   }
+#ifdef MOTA_WHOLE_BANKS
+  if (!wb_reserve(size, page, APP_APPLY_END)) goto recovery;
+#endif
   if (!otah_settings_commit(BANK_INVALID_APP_V, 0, 0)) goto recovery;
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
   if (record->magic == MOTA_SETTINGS_SWAP_MAGIC && !slot_swap_settings(page)) goto recovery;
 #endif
   bool restored = copy_external_app(source, size, hash);
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
   if (!restored && guarded) {
     // An interrupted B copy returns directly to its sealed A rollback. If
     // restoring A fails, preserve its descriptor and offer DFU recovery.
@@ -2953,10 +3037,16 @@ recovery:
 }
 
 bool ota_rollback_pending(void) {
+#ifdef MOTA_WHOLE_BANKS
+  if (wb_pending()) return true;
+#endif
   return gpregret_get() == 0 && rollback_page(false) != 0;
 }
 
 bool ota_rollback_cancel(void) {
+#ifdef MOTA_WHOLE_BANKS
+  if (wb_pending()) return false;
+#endif
   const uint32_t page = rollback_page(false);
   return !page || rollback_phase(page, rollback_record_at(page)->magic == MOTA_SLOT_TRIAL_MAGIC ?
                                  MOTA_ROLLBACK_FAILED : MOTA_ROLLBACK_DONE);
@@ -2974,7 +3064,7 @@ static bool rollback_trial_capable(uint32_t limit) {
 
 #endif
 
-#if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_DUAL_BOOT_ENABLED)
+#if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_CATALOG_SLOTS)
 static bool start_trial_watchdog(void) {
 #ifdef MOTA_ROLLBACK_HOST_TEST
   return otah_start_trial_watchdog();
@@ -2988,13 +3078,25 @@ static bool start_trial_watchdog(void) {
 #endif
 #endif
 
+#if defined(MOTA_WHOLE_BANKS) && !defined(MOTA_ROLLBACK_ENABLED)
+bool ota_rollback_pending(void) { return wb_pending(); }
+bool ota_rollback_cancel(void) { return !wb_pending(); }
+#endif
+
 bool ota_delta_check_and_apply(void) {
   if (dfu_power_low()) return false;
-#if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_DUAL_BOOT_ENABLED)
+#ifdef MOTA_WHOLE_BANKS
+#if defined(MOTA_TRACKER_SLOT)
+  static const char stage_marker[] __attribute__((used, aligned(4))) = TRACKER_STAGE_CAPABILITY;
+  __asm__ volatile("" :: "r"(stage_marker));
+#endif
+  if (wb_pending()) return wb_apply();
+#endif
+#if defined(MOTA_ROLLBACK_ENABLED) || defined(MOTA_CATALOG_SLOTS)
 #if defined(MOTA_ROLLBACK_ENABLED)
   if (*(const volatile char *)rollback_capability != 'M') return false;
 #endif
-#ifdef MOTA_DUAL_BOOT_ENABLED
+#ifdef MOTA_CATALOG_SLOTS
   if (*(const volatile char *)slot_capability != 'M') return false;
 #endif
   uint32_t page = gpregret_get() == 0 ? rollback_page(false) : 0;
