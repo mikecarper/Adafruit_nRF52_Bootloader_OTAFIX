@@ -108,6 +108,17 @@ def main() -> int:
             raise ValueError(f"{board_dir.name}: DEVICE_NAME is not canonical printable ASCII")
         board_h = board_header(board_dir / "board.h")
         board_id = (define_hex(board_h, "USB_DESC_VID") << 16) | define_hex(board_h, "USB_DESC_UF2_PID")
+        # Match src/otafix_board_id.h. Only the explicit, non-USB WM1110
+        # development profile has a private board identity.
+        if re.search(r"^\s*#define\s+OTAFIX_SWD_ONLY\b", board_h, re.MULTILINE):
+            if (board_dir.name != "wio_wm1110" or name != "WM1110_OTA" or board_id or
+                    define_hex(board_h, "USB_DESC_CDC_ONLY_PID") or
+                    cmake_value(cmake, "OTAFIX_BOARD_QUALIFICATION_PENDING") != "ON" or
+                    "add_compile_definitions(OTAFIX_WM1110_SWD=1)" not in cmake or
+                    "-DOTAFIX_WM1110_SWD=1" not in make or
+                    define_hex(board_h, "OTAFIX_SWD_BOARD_ID") != 0x574D1110):
+                raise ValueError(f"{board_dir.name}: invalid SWD identity or USB descriptors")
+            board_id = define_hex(board_h, "OTAFIX_SWD_BOARD_ID")
         if board_dir.name in COMPILE_ONLY_BOARDS and board_id == 0:
             continue
         if board_id in (0, 0xFFFFFFFF):

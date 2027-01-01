@@ -27,17 +27,35 @@ class InternalBootloaderTargetsTests(unittest.TestCase):
         self.cmake = (source / "board.cmake").read_text(encoding="ascii")
         self.make = (source / "board.mk").read_text(encoding="ascii")
 
-    def inventory(self, name="wiscore_rak4631_auto", cmake=None, make=None):
+    def inventory(self, name="wiscore_rak4631_auto", cmake=None, make=None, header=HEADER):
         with tempfile.TemporaryDirectory(prefix="otafix-target-inventory-") as folder:
             boards = Path(folder)
             board = boards / name
             board.mkdir()
             (board / "board.cmake").write_text(self.cmake if cmake is None else cmake)
             (board / "board.mk").write_text(self.make if make is None else make)
-            (board / "board.h").write_text(HEADER)
+            (board / "board.h").write_text(header)
             with mock.patch.object(checker, "BOARDS", boards), contextlib.redirect_stdout(io.StringIO()) as output:
                 result = checker.main()
                 return result, output.getvalue()
+
+    def test_wm1110_checks_the_private_manifest_identity_and_all_usb_descriptors(self):
+        source = ROOT / "src/boards/wio_wm1110"
+        cmake, make, header = [(source / name).read_text(encoding="ascii")
+                               for name in ("board.cmake", "board.mk", "board.h")]
+        _, output = self.inventory(source.name, cmake, make, header)
+        self.assertIn("NRF_BL_574D1110_WM1110_OTA", output)
+        for wrong in (header.replace("0x574D1110", "0x00000000"),
+                      header.replace("0x574D1110", "0x574D1111"),
+                      header.replace("0x0000", "0x239A", 1),
+                      header.replace("OTAFIX_SWD_ONLY", "DISABLED_SWD_ONLY"),
+                      header.replace("USB_DESC_CDC_ONLY_PID 0x0000", "USB_DESC_CDC_ONLY_PID 0x0011")):
+            with self.assertRaises(ValueError):
+                self.inventory(source.name, cmake, make, wrong)
+        with self.assertRaises(ValueError):
+            self.inventory("other", cmake, make, header)
+        with self.assertRaises(ValueError):
+            self.inventory(source.name, cmake.replace("PENDING ON", "PENDING OFF"), make, header)
 
     def test_exact_combined_rak_keeps_legacy_target_identity(self):
         result, output = self.inventory()
