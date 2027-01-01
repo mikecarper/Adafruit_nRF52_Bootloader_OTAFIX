@@ -909,6 +909,13 @@ include tools/sd06_boards.mk
 ifeq ($(OTAFIX_PACKED_CODE):$(OTAFIX_DUAL_BLE):$(SD_NAME),1:1:s140)
 ifneq ($(filter 6.1.1 7.3.0,$(SD_VERSION)),)
 ifeq ($(strip $(MOTA_PREAPP_PAGES) $(DFU_VERIFY_SIGNATURES) $(filter 1,$(SECURE_DFU_TEST) $(DFU_COMPACT_UI))),)
+# External-only QSPI profiles also need a bootloader-only Legacy ZIP.
+# Packaging must not enable the SD06 memory layout or S140 operations.
+ifneq ($(call mota_feature_flag,MOTA_QSPI_BOOTLOADER_UPDATE),)
+ifeq ($(filter 1,$(RECOVERY_ALLOW_ALL_BOARDS) $(SIGNED_FW)),)
+STANDARD_QSPI_ZIP := 1
+endif
+endif
 ifneq ($(SD06_$(BOARD)),)
 ifneq ($(call mota_feature_flag,MOTA_QSPI_BOOTLOADER_UPDATE),)
 MOTA_RAM_ARENA_SIZE := 65536
@@ -1057,7 +1064,8 @@ else
 all: $(BUILD)/$(OUT_NAME).out $(BUILD)/$(OUT_NAME)_mbr.hex $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(MERGED_FILE).hex $(DEFAULT_DFU_ZIP)
 endif
 
-ifneq ($(filter 1,$(MOTA_GP37_FIELD) $(STANDARD_PACK)),)
+BOOTLOADER_ONLY_ZIP = $(filter 1,$(STANDARD_PACK) $(STANDARD_QSPI_ZIP))
+ifneq ($(strip $(filter 1,$(MOTA_GP37_FIELD)) $(BOOTLOADER_ONLY_ZIP)),)
 # Standard combined files remain available for provisioning. In-place
 # Legacy updates preserve the verified S140 using the same 40 KiB image.
 all: $(BUILD)/$(OUT_NAME)-bl.zip
@@ -1202,14 +1210,14 @@ endif
 $(BIN):
 	@$(MKDIR) "$@"
 
-ifeq ($(STANDARD_PACK),1)
+ifneq ($(BOOTLOADER_ONLY_ZIP),)
 copy-artifact: $(BUILD)/$(OUT_NAME)-bl.zip
 endif
 copy-artifact: $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BUILD)/$(MERGED_FILE).hex $(BUILD)/$(MERGED_FILE).zip | $(BIN)
 	@$(CP) $(BUILD)/update-$(OUT_NAME)_mbr.uf2 $(BIN)
 	@$(CP) $(BUILD)/$(MERGED_FILE).hex $(BIN)
 	@$(PYTHON) tools/package_release_dfu.py "$(BUILD)/$(MERGED_FILE).zip" "$(BIN)/$(MERGED_FILE).zip"
-ifeq ($(STANDARD_PACK),1)
+ifneq ($(BOOTLOADER_ONLY_ZIP),)
 	@$(PYTHON) tools/package_release_dfu.py "$(BUILD)/$(OUT_NAME)-bl.zip" "$(BIN)/$(OUT_NAME)-bl.zip"
 endif
 
@@ -1253,7 +1261,7 @@ flash-uf2: $(BUILD)/update-$(OUT_NAME)_mbr.uf2
 
 # dfu with adafruit-nrfutil using CDC interface
 dfu-flash: flash-dfu
-flash-dfu: $(if $(STANDARD_PACK),$(BUILD)/$(OUT_NAME)-bl.zip,$(BUILD)/$(MERGED_FILE).zip)
+flash-dfu: $(if $(BOOTLOADER_ONLY_ZIP),$(BUILD)/$(OUT_NAME)-bl.zip,$(BUILD)/$(MERGED_FILE).zip)
 	@:$(call check_defined, SERIAL, example: SERIAL=/dev/ttyACM0)
 	$(NRFUTIL) --verbose dfu serial --package $< -p $(SERIAL) -b 115200 --singlebank --touch 1200
 

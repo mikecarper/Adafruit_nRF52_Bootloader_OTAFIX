@@ -28,6 +28,10 @@ MeshCore application per HEX. Use only one image on a backed-up, erased
 board. The CH340C is a UART bridge. Keep an SWD probe for recovery.
 ThinkNode M4 and M8 remain excluded pending board identification.
 
+The exact 2.4.26 tag builds use `SOURCE_DATE_EPOCH=1798802337` for the
+USB volume timestamp to preserve the earlier 2.4.26 binaries. Export this
+value before building locally.
+
 To reproduce the WM1110 bootloader from the exact clean release tag, run
 `cmake -S . -B build-wm1110 -DBOARD=wio_wm1110 -DOTAFIX_SWD_INSTALLER=ON`
 and `cmake --build build-wm1110`. Pass `build-wm1110/bootloader.hex`, the

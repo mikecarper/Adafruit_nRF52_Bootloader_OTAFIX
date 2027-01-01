@@ -33,6 +33,14 @@ class DownloadManifestTests(unittest.TestCase):
                     "digest": "sha256:" + "a" * 64,
                     "browser_download_url": base + "/releases/download/" + tag + "/" + name})
 
+    def test_external_only_bootloader_zip_requires_exact_qspi_layout(self):
+        flags = b"MOTABLDR" + bytes.fromhex("03000d000e000000")
+        self.assertTrue(cli.preserves_stack(flags + b"MC2BANK1"))
+        self.assertTrue(cli.preserves_stack(b"MOTASD06"))
+        for payload in (flags, b"MC2BANK1", flags * 2 + b"MC2BANK1",
+                        b"x" + flags + b"MC2BANK1", flags.replace(b"\x0e", b"\x0a") + b"MC2BANK1"):
+            self.assertFalse(cli.preserves_stack(payload))
+
     def test_all_normal_profiles_and_exact_storage(self):
         manifest = build_manifest(self.release, self.mapping)
         self.assertEqual(32, len(manifest["profiles"]))

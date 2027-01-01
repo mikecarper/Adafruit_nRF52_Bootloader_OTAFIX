@@ -80,7 +80,14 @@ jobs:
         release: ${{ steps.compiler.outputs.release }}
 
     - name: Use firmware source time for reproducible USB volume timestamps
-      run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct -- Makefile CMakeLists.txt cmake lib linker src)" >> "$GITHUB_ENV"
+      run: |
+        # Retain the original 2.4.26 USB volume timestamp when expanding its
+        # catalog so the 23 bench and emulator images stay byte-identical.
+        epoch=$(git log -1 --format=%ct -- Makefile CMakeLists.txt cmake lib linker src)
+        if [[ "$GITHUB_REF" == refs/tags/v0.11.0-OTAFIX2.4.26 ]]; then
+          epoch=1798802337
+        fi
+        echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
 
     - name: Install Tools
       run: |
@@ -136,6 +143,10 @@ jobs:
       run: |
         python3 -c 'import sys; sys.path.insert(0, "tools"); from build_bootloader_mota_release import QUALIFIED_BOARDS, PENDING_BOARDS, SWD_ONLY_BOARDS, RETIRED_NORMAL_PROFILES; print("publish=" + str(sys.argv[1] in QUALIFIED_BOARDS).lower()); print("publish_recovery=" + str(sys.argv[1] not in PENDING_BOARDS | SWD_ONLY_BOARDS | RETIRED_NORMAL_PROFILES).lower())' "${{ matrix.board }}" >> "$GITHUB_OUTPUT"
 
+    - name: Require bootloader-only ZIP for each standard release board
+      if: ${{ env.OTAFIX_RELEASE_BUILD == 'true' && steps.release-profile.outputs.publish == 'true' }}
+      run: test -s "_bin/${{ matrix.board }}/${{ matrix.board }}_bootloader-${GITHUB_REF_NAME}-bl.zip"
+
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: ${{ env.OTAFIX_RELEASE_BUILD != 'true' || steps.release-profile.outputs.publish == 'true' }}
       with:
@@ -183,7 +194,14 @@ jobs:
           release: ${{ steps.compiler.outputs.release }}
 
       - name: Use firmware source time for reproducible USB volume timestamps
-        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct -- Makefile CMakeLists.txt cmake lib linker src)" >> "$GITHUB_ENV"
+        run: |
+          # Retain the original 2.4.26 USB volume timestamp when expanding its
+          # catalog so the 23 bench and emulator images stay byte-identical.
+          epoch=$(git log -1 --format=%ct -- Makefile CMakeLists.txt cmake lib linker src)
+          if [[ "$GITHUB_REF" == refs/tags/v0.11.0-OTAFIX2.4.26 ]]; then
+            epoch=1798802337
+          fi
+          echo "SOURCE_DATE_EPOCH=$epoch" >> "$GITHUB_ENV"
 
       - name: Install Tools
         run: |

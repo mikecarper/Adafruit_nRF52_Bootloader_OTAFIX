@@ -110,6 +110,14 @@ def bootloader_name(image):
     return image[MANIFEST + 24:CRC].rstrip(b"\0").decode("ascii")
 
 
+def preserves_stack(payload):
+    # External-only QSPI loaders never borrow S140 pages. Their exact v3
+    # storage flags and whole-bank marker replace the resident stack marker.
+    qspi = b"MOTABLDR" + struct.pack("<HHI", 3, 13, 0x0E)
+    return b"MOTASD06" in payload or (
+        b"MC2BANK1" in payload and payload.count(qspi) == 1 and payload.index(qspi) % 4 == 0)
+
+
 def personalize(template, standard, public_key, expected_name):
     with ZipFile(io.BytesIO(standard)) as archive:
         entries = archive.infolist()
@@ -127,7 +135,7 @@ def personalize(template, standard, public_key, expected_name):
         init = bytearray(archive.read(item["dat_file"]))
     sd_size = 0 if standalone else item["sd_size"]
     if (dfu["dfu_version"] != 0.5
-            or (standalone and ("sd_size" in item or "bl_size" in item or b"MOTASD06" not in payload))
+            or (standalone and ("sd_size" in item or "bl_size" in item or not preserves_stack(payload)))
             or (not standalone and (sd_size <= 0 or item["bl_size"] != IMAGE_SIZE))
             or len(payload) != sd_size + IMAGE_SIZE or len(init) < 12):
         raise ValueError("expected matching standard bootloader ZIP")
