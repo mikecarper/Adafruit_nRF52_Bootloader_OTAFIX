@@ -34,11 +34,34 @@ It adds Upkr, MeshCore bootloader updates over LoRa and S140 recovery.
 For the Meshtastic Android updater and factory erase files, see
 [Meshtastic's bootloader](https://github.com/meshtastic/nRF52_Bootloader).
 
+## A/B firmware switching
+
+**Keep MeshCore in slot B and run a second app in slot A.** For example,
+you can switch between MeshCore and Meshtastic on a MeshTracker X1.
+The same bootloader handles LoRa OTA. When you switch, OTAFIX saves the
+outgoing app and its entire 128 KiB internal settings area, compressing one
+page at a time. It verifies both snapshots before restoring the other app
+with its own settings.
+
+1. **Check compatibility.** Both apps must match your board and installed
+   S140 version. Look for `MC2BANK1` and allow 1,664 KiB plus overhead on
+   supported onboard flash, add-on flash or microSD.
+2. **Set up the pair.** Back up your data, install the matching MeshCore
+   Full Companion in B, then [import an app-only UF2 into A over USB](docs/whole-bank-switching.md#installation).
+3. **Switch apps.** Enter USB DFU and select A or B in the flasher.
+   On boards with a configured DFU button, **four taps within two seconds**
+   while USB DFU is idle always request B. Keep power connected until restart.
+
+External files are shared. Both apps must leave the reserved storage intact.
+Snapshots can contain unencrypted keys, so keep removable media secure.
+
+See the [board and storage guide for X1, T1000-E and other radios](docs/tracker-firmware-switching.md)
+and [how LoRa updates work with a pair](docs/whole-bank-switching.md#updating-a-paired-radio).
+
 ## OTAFIX 2.4.26
 
-The 2.4.26 rebuild is in draft. See the [latest published release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest)
-for public downloads.
-Choose the exact board and back up your application and settings first.
+[Download OTAFIX 2.4.26](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.26)
+for your exact board. Back up your application and settings first.
 Keep the matching application handy. A [2.4.22 bootloader UF2 update](docs/release-2.4.22.md)
 can use application flash when there is no separate 40 KiB slot.
 See [application limits and recovery](docs/release-2.4.21.md) and
@@ -63,10 +86,6 @@ Standard repeaters, room servers and sensors with a compatible MeshCore
 compression and removal during internal staging. External storage keeps
 S140 in place. Export contacts and channels before switching roles because
 [the recovery area overlaps internal ExtraFS](docs/gp37-field.md#standard-bootloaders-in-2425).
-
-**X1 and T1000-E owners** can follow the
-[MeshCore and Meshtastic switching guide](docs/tracker-firmware-switching.md)
-for USB installation, button sequences and saved A/B firmware.
 
 ## Reversible wired DFU lock
 
@@ -959,14 +978,10 @@ a slot change. Bluetooth controls require the OTAFIX Secure DFU service.
 
 ### App switching and LoRa OTA
 
-The same standard bootloader supports both functions on the
-[external-storage boards](docs/tracker-firmware-switching.md). The
-rebuilt 2.4.26 loader advertises `MC2BANK1`. Set up a fresh pair with a
-matching Full Companion. Each switch compresses the outgoing app and all
-its internal settings one page at a time and verifies both snapshots.
-The running app can use its supported LoRa update path without changing
-bootloaders. See [setup, space limits and recovery](docs/whole-bank-switching.md)
-before installing. Earlier draft slot formats require fresh provisioning.
+Finish any pending LoRa trial or rollback before [switching apps](#ab-firmware-switching).
+If a switch loses power, reconnect the same storage and restart the radio.
+The loader rechecks both snapshots before resuming the restore.
+See [recovery and tests](docs/whole-bank-switching.md#recovery-and-tests).
 
 ### Automatic recovery
 
