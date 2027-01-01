@@ -265,6 +265,21 @@ class PackedStartup(unittest.TestCase):
         self.assertEqual(cpu.mem_read(dest, len(plain)), plain)
 
     def test_write_pulses_leave_a_dark_gap_under_load(self):
+        if "epd_label" in self.symbols and "led_duty_cycles" not in self.symbols:
+            cpu = self.machine(self.image)
+            self.assertEqual(self.reset(cpu), ["main"])
+            pulses = []
+
+            def led(emu, access, address, size, value, context):
+                if value == 1 << 7:
+                    pulses.append(address == 0x5000080c)
+
+            cpu.hook_add(UC_HOOK_MEM_WRITE, led, begin=0x50000808, end=0x5000080c)
+            for tick in range(121):
+                self.call_firmware(cpu, "board_dfu_progress", tick + 1, 200)
+                self.call_firmware(cpu, "SysTick_Handler")
+            self.assertEqual(pulses, [True] * 60 + [False] * 60 + [True])
+            return
         if not {"board_dfu_progress", "write_pulse_ticks", "led_duty_cycles"} <= self.symbols.keys():
             self.skipTest("requires a linked write indicator and status LED")
         cpu = self.machine(self.image)
@@ -298,12 +313,20 @@ class PackedStartup(unittest.TestCase):
 
     def idle_modes(self, cpu):
         # A USB probe can switch to BLE without changing the DFU state.
+        # The MeshCore USB lock follows its settings to the inactive volume.
+        cpu.mem_map(0xe3000, 0x1000, UC_PROT_READ)
         cpu.mem_map(0xed000, 0x1000, UC_PROT_READ)
         for ble, locked in ((0, False), (1, False), (0, False), (1, True)):
             if locked:
                 cpu.mem_write(0xed000 + 52, b"MCULOCK1")
             cpu.mem_write(self.symbols["_ota_dfu"], bytes([ble]))
             yield ble, locked
+        if b"MC2MTS01" in self.image:
+            cpu.mem_write(0xed000 + 52, bytes(8))
+            cpu.mem_write(0xe3000 + 180, b"MCULOCK1")
+            for ble in (0, 1):
+                cpu.mem_write(self.symbols["_ota_dfu"], bytes([ble]))
+                yield ble, bool(ble)
 
     def test_oled_mode_hints(self):
         required = {"oled_twim_transfer", "present", "_ota_dfu", "board_display_poll", "font8"}
@@ -333,8 +356,8 @@ class PackedStartup(unittest.TestCase):
             self.assertEqual(writes[1], b"\x40" + self.glyphs(cpu, hint, 120))
 
     def test_display_spi_timeout_leaves_recovery_running(self):
-        if "epd_label" in self.symbols and "led_duty_cycles" not in self.symbols:
-            # The compact T-Echo Lite drives GPIO directly and has no SPIM waits.
+        if "epd_label" in self.symbols and "display_failed" not in self.symbols:
+            # Both variants pulse LEDs directly. Only the GPIO display omits the SPIM timeout latch.
             self.check_compact_epaper()
             return
         if "tft_cmd" not in self.symbols or "board_display_init" not in self.symbols:
