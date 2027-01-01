@@ -1,10 +1,6 @@
 #ifndef HELTEC_RC52_BOARD_H
 #define HELTEC_RC52_BOARD_H
 
-#if !defined(OTAFIX_RC52_QUALIFICATION_ONLY) || OTAFIX_RC52_QUALIFICATION_ONLY != 1
-  #error "Heltec RC52 requires an explicit qualification build"
-#endif
-
 // Heltec's RadioCore library documents this active-low user button.
 #define LEDS_NUMBER    0
 #define BUTTON_DFU     PINNUM(1, 10)

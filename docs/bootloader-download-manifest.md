@@ -32,7 +32,7 @@ returned `meshcoreHardware` array lists the distinct application targets.
 
 The lookup reports `normal` for current normal source profiles. Use a
 published release manifest to find files for a particular version. An
-unavailable profile returns its exact ID, its `source-pending`, `source-blocked`
+unavailable profile returns its exact ID, its `source-pending`, `swd-only`, `source-blocked`
 or `retired` qualification status, and the reason. Looking up the historical
 `Heltec_tower_v2` identity therefore reports the local migration requirement.
 The five dedicated historical RAK IDs return `historical-recovery-only`.

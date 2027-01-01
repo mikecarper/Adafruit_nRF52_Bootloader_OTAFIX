@@ -22,9 +22,10 @@ This adds bootloader/package support. A matching released internal-staging X1
 application and its LoRa bootloader-update handoff are not enabled by this
 promotion.
 
-The current source inventory has 42 qualification builds, 30 production builds,
-23 normal profiles covering 41 hardware names, 28 recovery profiles, and twelve
-pending source ports covering 16 hardware names.
+OTAFIX 2.4.26 has 42 qualification builds, 39 production matrix builds,
+32 normal profiles covering 54 hardware names, and 37 recovery profiles.
+The WM1110 has a separate SWD installer. ThinkNode M4 and M8 remain pending.
+See the [2.4.26 additions and hardware checks](qualification-2.4.26.md#additional-boards).
 
 This audit verifies source compatibility and download identity. It does not
 claim that every carrier was physically tested. Sharing an nRF52840 or a
@@ -190,10 +191,10 @@ and after teardown. Cross-board bootloader packages must be rejected.
 
 ## Wio-WM1110 Dev Kit
 
-The development profile uses a combined SWD image for the SDK carrier.
+The separate SWD installer uses a combined image for the SDK carrier.
 Its CH340C provides a UART console. Wired recovery uses SWD. BLE DFU
 requires an intact S140 7.3.0 stack. Initial installation, reset and S140
-return still need hardware tests. This profile has no production download.
+return still need hardware tests. Use the SWD archive only. There is no USB DFU download.
 See [internal S140 storage](gp37-field.md) for the development identifiers.
 
 ## Normal download mapping for 2.4.17

@@ -1,8 +1,43 @@
 # OTAFIX 2.4.26 qualification
 
+## Additional boards
+
+The standard catalog now includes nine more profiles. Each has a unique
+loader name. Some share USB IDs. Use the exact board name in the manifest.
+The added profiles have software tests. Physical testing remains outstanding.
+
+| Standard profiles | LoRa update storage | Hardware checks still needed |
+| --- | --- | --- |
+| MeshPocket V2 | Internal | V2 USB routing, buttons and BLE entry |
+| Mesh Solar | Internal | Power, reset and watchdog during long updates |
+| RadioCore RC52 | Internal | Vendor USB ID and optional T108 detection |
+| GAT562 Mesh Watch13 | QSPI | Buttons, motor off, flash power |
+| MeshTiny | QSPI | Buttons and flash. The 1 MiB MT001 cannot hold two banks. |
+| T-Echo Card, T-Impulse Plus | QSPI | Flash power, controls and NFC on Card |
+| Muzi Base, Nano G2 Ultra | QSPI | Carrier variants, button entry and flash |
+
+All nine need hardware update and power interruption testing. A/B setup also
+requires a compatible application and 1,664 KiB of reserved external storage
+plus overhead. The six new QSPI profiles stage updates externally and do not
+borrow S140 pages. The three internal profiles support S140 compression
+and removal with matching receivers.
+
+Use the separate SWD archive for the Seeed Wio-WM1110 Dev Kit. It contains
+first-install images with S140 7.3.0, the same WM1110 bootloader and one
+MeshCore application per HEX. Use only one image on a backed-up, erased
+board. The CH340C is a UART bridge. Keep an SWD probe for recovery.
+ThinkNode M4 and M8 remain excluded pending board identification.
+
+To reproduce the WM1110 bootloader from the exact clean release tag, run
+`cmake -S . -B build-wm1110 -DBOARD=wio_wm1110 -DOTAFIX_SWD_INSTALLER=ON`
+and `cmake --build build-wm1110`. Pass `build-wm1110/bootloader.hex`, the
+Nordic S140 7.3.0 HEX with MBR and a matching WM1110 application DFU ZIP to
+MeshCore's `tools/mota/package_wm1110_swd.py`. Only the resulting combined
+HEX is intended for first installation. A USB UF2 cannot provision this board.
+
 ## Combined A/B and LoRa OTA rebuild
 
-The rebuilt loader uses `MC2BANK1` on all 13 profiles with external
+The original rebuild used `MC2BANK1` on all 13 profiles with external
 storage. See the [test log and limitations](whole-bank-switching.md#bench-results-for-the-2426-development-loader)
 for the local test versions, package IDs and checksums.
 

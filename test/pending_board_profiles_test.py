@@ -18,11 +18,12 @@ import build_recovery_release as recovery_release
 
 class PendingBoardTests(unittest.TestCase):
     def test_pending_ports_have_no_released_download(self):
-        expected = {"gat562_mesh_watch13", "lilygo_techo_card", "lilygo_t_impulse_plus",
-                    "muzi_base", "meshtiny", "nano_g2_ultra", "thinknode_m8",
-                    "heltec_mesh_pocket_v2", "heltec_mesh_solar",
-                    "heltec_rc52", "thinknode_m4", "wio_wm1110"}
-        self.assertEqual(expected, PENDING_BOARDS)
+        promoted = {"gat562_mesh_watch13", "lilygo_techo_card", "lilygo_t_impulse_plus",
+                    "muzi_base", "meshtiny", "nano_g2_ultra", "heltec_mesh_pocket_v2",
+                    "heltec_mesh_solar", "heltec_rc52"}
+        self.assertTrue(promoted.issubset(QUALIFIED_BOARDS))
+        self.assertEqual({"thinknode_m4", "thinknode_m8"}, PENDING_BOARDS)
+        expected = PENDING_BOARDS | {"wio_wm1110"}
         self.assertFalse(expected.intersection(QUALIFIED_BOARDS))
         mapping = json.loads((ROOT / "docs/bootloader_profiles.json").read_text())
         unavailable = {p["id"] for p in mapping["unavailableProfiles"]}
@@ -30,7 +31,7 @@ class PendingBoardTests(unittest.TestCase):
         self.assertTrue(expected.issubset(ci_boards()))
         self.assertFalse(expected.intersection(ci_boards(production=True)))
         self.assertTrue(set(QUALIFIED_BOARDS).issubset(ci_boards(production=True)))
-        for board in expected:
+        for board in expected | promoted:
             directory = ROOT / "src/boards" / board
             cmake = (directory / "board.cmake").read_text()
             make = (directory / "board.mk").read_text()
@@ -67,7 +68,6 @@ _Static_assert(BUTTON_DFU == 27 && BUTTON_DFU_OTA == 11, "Keep stock K3/K4 entry
 #include <stdint.h>
 #include <assert.h>
 #define PINNUM(port, pin) ((port) * 32 + (pin))
-#define OTAFIX_POCKET_V2_QUALIFICATION_ONLY 1
 #include "board.h"
 _Static_assert(LEDS_NUMBER == 0 && NEOPIXELS_NUMBER == 0, "P0.13 is SDA");
 _Static_assert(BUTTON_DFU == 42 && BUTTON_DFU_OTA == 42, "P1.10 DFU");
@@ -170,66 +170,19 @@ int main(void) {
                 with self.assertRaisesRegex(ValueError, "meshtracker_x1: expected one regular R_meshtracker_x1"):
                     recovery_release.build(artifacts, root / "output", "v0.11.0-OTAFIX2.4.13")
 
-    def test_internal_candidates_require_qualification_build_and_version(self):
-        for board in ("heltec_mesh_pocket_v2", "heltec_mesh_solar", "heltec_rc52", "thinknode_m4"):
-            for options, reason in (([], "explicit qualification build"),
-                                    (["MOTA_BOOTLOADER_TEST_BUILD=1"], "explicit test version")):
-                with self.subTest(board=board, options=options):
-                    make = subprocess.run(["make", "-n", f"BOARD={board}", *options, "all"],
-                                          cwd=ROOT, text=True, capture_output=True)
-                    self.assertNotEqual(make.returncode, 0)
-                    self.assertIn(reason, make.stdout + make.stderr)
-                    with tempfile.TemporaryDirectory() as temp:
-                        cmake = subprocess.run(["cmake", "-S", str(ROOT), "-B", temp,
-                                                f"-DBOARD={board}", *["-D" + o for o in options]],
-                                               text=True, capture_output=True)
-                        self.assertNotEqual(cmake.returncode, 0)
-                        self.assertIn(reason, cmake.stdout + cmake.stderr)
-            header = subprocess.run(["cc", "-x", "c", "-", "-fsyntax-only", "-I",
-                                     str(ROOT / "src/boards" / board)],
-                                    input='#include "board.h"\n', text=True, capture_output=True)
-            self.assertNotEqual(header.returncode, 0)
-            self.assertIn("explicit qualification build", header.stderr)
-
-    def test_internal_previews_require_an_exact_preview_tag(self):
+    def test_internal_release_builds_and_swd_opt_in(self):
         for board in ("heltec_mesh_solar", "heltec_mesh_pocket_v2", "heltec_rc52"):
-            with self.subTest(board=board):
-                self.check_internal_preview_tag(board)
-
-    def check_internal_preview_tag(self, board):
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            fake_git = directory / "git"
-            fake_git.write_text('#!/bin/sh\nprintf "%s\\n" "$PREVIEW_TEST_TAG"\n', encoding="ascii")
-            fake_git.chmod(0o755)
-            environment = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"])
-            cmakelists = directory / "CMakeLists.txt"
-            cmakelists.write_text(
-                "cmake_minimum_required(VERSION 3.17)\nproject(preview NONE)\n"
-                f'set(Python_EXECUTABLE "{sys.executable}")\n'
-                f'include("{ROOT / "src/boards" / board / "board.cmake"}")\n',
-                encoding="ascii")
-            makefile = (f"PYTHON := {sys.executable}\n"
-                        "MOTA_BOOTLOADER_TEST_BUILD := 1\n"
-                        "OTAFIX_EXPERIMENTAL_PORT_PREVIEW := 1\n"
-                        f"include {ROOT / 'src/boards' / board / 'board.mk'}\n"
-                        "all:\n\t@true\n")
-            for index, (tag, accepted) in enumerate((
-                ("v0.11.0-OTAFIX2.4.13-preview.1", True),
-                ("v0.11.0-OTAFIX2.4.13", False),
-                ("v0.11.0-OTAFIX2.4.13-preview.1-dirty", False),
-                ("v0.11.0-OTAFIX2.4.13-preview.1-1-gdeadbeef", False),
-            )):
-                environment["PREVIEW_TEST_TAG"] = tag
-                with self.subTest(tag=tag):
-                    make = subprocess.run(["make", "-f", "-", "-n", "all"], input=makefile,
-                                          cwd=ROOT, text=True, capture_output=True, env=environment)
-                    cmake = subprocess.run(["cmake", "-S", str(directory), "-B", str(directory / f"build{index}"),
-                                            "-DMOTA_BOOTLOADER_TEST_BUILD=ON",
-                                            "-DOTAFIX_EXPERIMENTAL_PORT_PREVIEW=ON"],
-                                           text=True, capture_output=True, env=environment)
-                    self.assertEqual(make.returncode == 0, accepted, make.stdout + make.stderr)
-                    self.assertEqual(cmake.returncode == 0, accepted, cmake.stdout + cmake.stderr)
+            directory = ROOT / "src/boards" / board
+            for filename in ("board.mk", "board.cmake", "board.h"):
+                text = (directory / filename).read_text()
+                self.assertNotIn("QUALIFICATION_ONLY", text)
+                self.assertNotIn("EXPERIMENTAL_PORT_PREVIEW", text)
+            self.assertIn(board, ci_boards(production=True))
+        for flags, valid in (([], False), (["OTAFIX_SWD_INSTALLER=1"], True)):
+            cmd = ["make", "--silent", "-f", "src/boards/wio_wm1110/board.mk",
+                   *flags, "--eval=verify:;@true", "verify"]
+            result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, valid, result.stderr)
 
     def test_solar_safe_subset_and_watchdog_contract(self):
         directory = ROOT / "src/boards/heltec_mesh_solar"
@@ -247,7 +200,7 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory() as temp:
             output = str(Path(temp) / "pins")
-            subprocess.run(["cc", "-Wall", "-Werror", "-DOTAFIX_SOLAR_QUALIFICATION_ONLY=1",
+            subprocess.run(["cc", "-Wall", "-Werror",
                             "-x", "c", "-", "-I", str(directory), "-o", output],
                            input=source, text=True, check=True, capture_output=True)
             self.assertEqual([0, 42, 42, 9, 60000, 1, 0x239A0071],
@@ -295,7 +248,7 @@ int main(void) {
 '''
         with tempfile.TemporaryDirectory() as temp:
             output = str(Path(temp) / "waveform")
-            subprocess.run(["cc", "-Wall", "-Werror", "-DOTAFIX_SOLAR_QUALIFICATION_ONLY=1",
+            subprocess.run(["cc", "-Wall", "-Werror",
                             "-x", "c", "-", "-I", str(directory), "-o", output],
                            input=runtime, text=True, check=True, capture_output=True)
             subprocess.run([output], check=True)

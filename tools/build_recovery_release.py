@@ -13,7 +13,7 @@ import zipfile
 from intelhex import IntelHex
 
 from build_bootloader_mota_release import (
-    COMPILE_ONLY_BOARDS, RETIRED_NORMAL_PROFILES, add_to_zip, parse_package, pending_boards,
+    COMPILE_ONLY_BOARDS, SWD_ONLY_BOARDS, RETIRED_NORMAL_PROFILES, add_to_zip, parse_package, pending_boards,
     sha256, source_directories, version_from_tag,
 )
 from patch_bootloader_manifest import find_manifest, verify_manifest
@@ -25,8 +25,8 @@ RELEASE_BLOCKED_BOARDS = {
     board: "Compile-only: factory USB identity is not verified."
     for board in sorted(COMPILE_ONLY_BOARDS)
 }
-# A vendor-documented USB ID supports the separate RC52 preview only.
-RELEASE_BLOCKED_BOARDS["heltec_rc52"] = "RC52 requires on-device DFU verification before recovery packaging."
+RELEASE_BLOCKED_BOARDS.update({board: "SWD-only provisioning. No USB recovery."
+                               for board in SWD_ONLY_BOARDS})
 
 
 def inspect_profile(artifacts, board, tag, packed):

@@ -40,8 +40,8 @@ jobs:
           import sys
           sys.path.insert(0, "tools")
           from build_bootloader_mota_release import QUALIFIED_BOARDS
-          if len(QUALIFIED_BOARDS) != 23:
-              raise SystemExit(f"expected 23 qualified profiles, found {len(QUALIFIED_BOARDS)}")
+          if len(QUALIFIED_BOARDS) != 32:
+              raise SystemExit(f"expected 32 standard profiles, found {len(QUALIFIED_BOARDS)}")
           print(json.dumps(QUALIFIED_BOARDS))
           PY
           )
@@ -154,7 +154,7 @@ jobs:
           output = Path("_signed-release")
           expected = {f"{board}_bootloader-{tag}-secure-template.bin" for board in QUALIFIED_BOARDS}
           actual = {path.name for path in output.iterdir() if path.is_file()}
-          if len(expected) != 23 or actual != expected:
+          if len(expected) != 32 or actual != expected:
               raise SystemExit(f"unexpected template set: missing={expected - actual}, extra={actual - expected}")
           for name in expected:
               if (output / name).stat().st_size != 0xA000:

@@ -1,7 +1,10 @@
 gat562
 gat562_mesh_watch13
 heltec_mesh_pocket
+heltec_mesh_pocket_v2
+heltec_mesh_solar
 heltec_mesh_tower_v2_sdcard
+heltec_rc52
 heltec_t096
 heltec_t1
 heltec_t114

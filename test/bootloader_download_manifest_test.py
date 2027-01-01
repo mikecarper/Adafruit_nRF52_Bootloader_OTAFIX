@@ -35,7 +35,7 @@ class DownloadManifestTests(unittest.TestCase):
 
     def test_all_normal_profiles_and_exact_storage(self):
         manifest = build_manifest(self.release, self.mapping)
-        self.assertEqual(23, len(manifest["profiles"]))
+        self.assertEqual(32, len(manifest["profiles"]))
         profiles = {p["id"]: p for p in manifest["profiles"]}
         self.assertNotIn("heltec_mesh_tower_v2", profiles)
         self.assertNotIn("xiao_nrf52840_ble_sense", profiles)
@@ -71,7 +71,7 @@ class DownloadManifestTests(unittest.TestCase):
                 suffix = asset["name"][asset["name"].index("_s140_"):]
                 release["assets"].append(json.loads(json.dumps(asset).replace(suffix, "-bl.zip")))
         profiles = build_manifest(release, self.mapping)["profiles"]
-        self.assertEqual(len(profiles), 23)
+        self.assertEqual(len(profiles), 32)
         for p in profiles:
             self.assertEqual(p["files"]["bootloaderZip"]["name"],
                              f"{p['id']}_bootloader-{release['tag_name']}-bl.zip")
@@ -130,11 +130,11 @@ class DownloadManifestTests(unittest.TestCase):
                 self.assertEqual(profile["meshcoreHardware"], [key])
                 self.assertTrue(profile["files"]["uf2"]["name"].startswith(f"update-{board}_bootloader-"))
                 self.assertTrue(profile["files"]["zip"]["name"].endswith(f"_s140_{sd}.zip"))
-        self.assertNotIn("files", products["heltec meshpocket v2"])
+        self.assertIn("files", products["heltec meshpocket v2"])
         for name in ("Heltec MeshPocket V2", "heltec_meshpocket_v2"):
             result = lookup_product(self.mapping, name)
             self.assertEqual(result["id"], "heltec_mesh_pocket_v2")
-            self.assertEqual(result["status"], "source-pending")
+            self.assertEqual(result["status"], "normal")
             self.assertNotIn("files", result)
 
     def test_case_insensitive_duplicate_retail_names_are_rejected(self):
@@ -224,7 +224,7 @@ class DownloadManifestTests(unittest.TestCase):
         self.assertTrue(wio["files"]["zip"]["name"].endswith("_s140_7.3.0.zip"))
         self.assertEqual("heltec_mesh_tower_v2_sdcard", aliases["Heltec_tower_v2_sdcard"])
         gaps = {h: p for p in manifest["unavailableProfiles"] for h in p["meshcoreHardware"]}
-        self.assertEqual(17, len(gaps))
+        self.assertEqual(4, len(gaps))
         self.assertEqual("meshtracker_x1", aliases["MeshTracker_X1"])
         self.assertEqual("internal", next(p for p in manifest["profiles"]
                                          if p["id"] == "meshtracker_x1")["storage"])
@@ -232,9 +232,10 @@ class DownloadManifestTests(unittest.TestCase):
         self.assertEqual("X1INT_DFU", x1["deviceName"])
         self.assertTrue(x1["files"]["zip"]["name"].endswith("_s140_7.3.0.zip"))
         self.assertTrue(x1["files"]["hex"]["name"].endswith("_s140_7.3.0.hex"))
-        for h in ("wio_wm1110", "GAT562_Mesh_Watch13", "ThinkNode_M8", "LilyGo_T-Echo_Card",
-                  "Heltec_tower_v2", "heltec_meshpocket_v2", "heltec_rc52",
-                  "heltec_rc52_without_display", "ThinkNode_M4"):
+        for h in ("GAT562_Mesh_Watch13", "LilyGo_T-Echo_Card", "heltec_meshpocket_v2",
+                  "heltec_rc52", "heltec_rc52_without_display"):
+            self.assertIn(h, aliases)
+        for h in ("wio_wm1110", "ThinkNode_M8", "Heltec_tower_v2", "ThinkNode_M4"):
             self.assertNotIn(h, aliases)
             self.assertTrue(gaps[h]["reason"])
             self.assertNotIn("files", gaps[h])

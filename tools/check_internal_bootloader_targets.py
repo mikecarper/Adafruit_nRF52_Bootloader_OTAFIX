@@ -109,11 +109,11 @@ def main() -> int:
         board_h = board_header(board_dir / "board.h")
         board_id = (define_hex(board_h, "USB_DESC_VID") << 16) | define_hex(board_h, "USB_DESC_UF2_PID")
         # Match src/otafix_board_id.h. Only the explicit, non-USB WM1110
-        # development profile has a private board identity.
+        # SWD profile has a private board identity.
         if re.search(r"^\s*#define\s+OTAFIX_SWD_ONLY\b", board_h, re.MULTILINE):
             if (board_dir.name != "wio_wm1110" or name != "WM1110_OTA" or board_id or
                     define_hex(board_h, "USB_DESC_CDC_ONLY_PID") or
-                    cmake_value(cmake, "OTAFIX_BOARD_QUALIFICATION_PENDING") != "ON" or
+                    cmake_value(cmake, "OTAFIX_SWD_ONLY") != "ON" or
                     "add_compile_definitions(OTAFIX_WM1110_SWD=1)" not in cmake or
                     "-DOTAFIX_WM1110_SWD=1" not in make or
                     define_hex(board_h, "OTAFIX_SWD_BOARD_ID") != 0x574D1110):

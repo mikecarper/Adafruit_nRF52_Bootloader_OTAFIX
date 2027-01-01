@@ -128,8 +128,8 @@ class RecoveryReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version/layout"):
             release.inspect_profile(self.input, "gat562", TAG, VERSION-1)
 
-    def test_preview_only_and_compile_only_ports_excluded_even_from_all_board_bundle(self):
-        excluded = ("heltec_rc52", "thinknode_m4", "thinknode_m8")
+    def test_swd_only_and_compile_only_ports_excluded_even_from_all_board_bundle(self):
+        excluded = ("wio_wm1110", "thinknode_m4", "thinknode_m8")
         for board in excluded:
             pending = self.root / "src/boards" / board
             pending.mkdir()

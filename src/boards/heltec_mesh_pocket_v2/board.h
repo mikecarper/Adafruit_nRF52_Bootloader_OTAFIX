@@ -25,10 +25,6 @@
 #ifndef _HELTEC_MESH_POCKET_V2_H
 #define _HELTEC_MESH_POCKET_V2_H
 
-#if !defined(OTAFIX_POCKET_V2_QUALIFICATION_ONLY) || OTAFIX_POCKET_V2_QUALIFICATION_ONLY != 1
-  #error "MeshPocket V2 requires an explicit qualification build"
-#endif
-
 // Heltec HT-mesh-pocket-v2 has no user LED. The original board's LED pin
 // P0.13 is I2C SDA here. Leave the panel and power-bank controls untouched.
 #define LEDS_NUMBER      0

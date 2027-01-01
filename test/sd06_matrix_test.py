@@ -29,12 +29,17 @@ SD, STAGE_CEILING, QSPI, BOOT_UPDATE, HEADER_W25 = 1, 2, 4, 8, 16
 NEW_INTERNAL = {"heltec_mesh_solar", "heltec_mesh_pocket_v2", "heltec_rc52", "thinknode_m4", "wio_wm1110"}
 
 
+# The six new QSPI receivers use external storage exclusively. No S140 loan IDs.
+EXTERNAL_ONLY = {"gat562_mesh_watch13", "lilygo_t_impulse_plus", "lilygo_techo_card",
+                 "meshtiny", "muzi_base", "nano_g2_ultra"}
+
+
 def records():
     table = (ROOT / "tools/sd06_boards.mk").read_text()
     entries = re.findall(r"^SD06_(\w+) := (0x[0-9A-F]+)$", table, re.M)
-    assert len(entries) == len(set(t for _, t in entries)) == len(QUALIFIED_BOARDS) + len(NEW_INTERNAL)
+    assert len(entries) == len(set(t for _, t in entries)) == len((set(QUALIFIED_BOARDS) | NEW_INTERNAL) - EXTERNAL_ONLY)
     targets = {board: int(t, 16) for board, t in entries}
-    assert set(targets) == set(QUALIFIED_BOARDS) | NEW_INTERNAL
+    assert set(targets) == (set(QUALIFIED_BOARDS) | NEW_INTERNAL) - EXTERNAL_ONLY
     return targets
 
 
@@ -117,7 +122,7 @@ def main():
         from build_sd06_receivers import verify
     targets = records()
     if args.production:
-        targets = {board: targets[board] for board in QUALIFIED_BOARDS}
+        targets = {board: targets[board] for board in QUALIFIED_BOARDS if board not in EXTERNAL_ONLY}
     for board, target in targets.items():
         receiver = verify(board, args.receivers / board) if args.receivers else None
         previous = [prior_image(path, board) for path in args.previous if board not in NEW_INTERNAL]

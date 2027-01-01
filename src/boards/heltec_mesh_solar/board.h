@@ -3,12 +3,8 @@
 #ifndef _HELTEC_MESH_SOLAR_H
 #define _HELTEC_MESH_SOLAR_H
 
-// Internal-staging qualification port: do not infer LED/flash wiring from
+// Internal staging: do not infer LED/flash wiring from
 // Heltec's contradictory BSP. See docs/meshsolar-qualification.md.
-#if !defined(OTAFIX_SOLAR_QUALIFICATION_ONLY) || OTAFIX_SOLAR_QUALIFICATION_ONLY != 1
-  #error "Mesh Solar requires an explicit qualification build"
-#endif
-
 // No status LEDs or NeoPixel outputs. In particular P1.03 is battery shutdown,
 // not an LED; P0.12/P1.15 indicator type differs among published sources.
 #define LEDS_NUMBER 0

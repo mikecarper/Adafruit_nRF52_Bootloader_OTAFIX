@@ -55,7 +55,7 @@ class InternalBootloaderTargetsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.inventory("other", cmake, make, header)
         with self.assertRaises(ValueError):
-            self.inventory(source.name, cmake.replace("PENDING ON", "PENDING OFF"), make, header)
+            self.inventory(source.name, cmake.replace("OTAFIX_SWD_ONLY ON", "OTAFIX_SWD_ONLY OFF"), make, header)
 
     def test_exact_combined_rak_keeps_legacy_target_identity(self):
         result, output = self.inventory()

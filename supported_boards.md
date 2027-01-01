@@ -1,11 +1,11 @@
 # Supported Boards
 
-The [OTAFIX 2.4.17 release](https://github.com/mikecarper/Adafruit_nRF52_Bootloader_OTAFIX/releases/tag/v0.11.0-OTAFIX2.4.17)
-provides 23 normal profiles, including MeshTracker X1 and the shared Wio
-Tracker L1 profile. Use the [download manifest](docs/bootloader-download-manifest.md)
-for exact files and checksums. The recovery archive contains 28 profiles.
-Ten source ports, including Heltec RC52 and ThinkNode M4, await hardware
-qualification. See the [release notes](docs/release-2.4.17.md) for test coverage.
+The [OTAFIX 2.4.26 inventory](docs/qualification-2.4.26.md#additional-boards)
+covers 32 standard profiles and 37 recovery profiles. The Seeed Wio-WM1110
+Dev Kit has its own SWD installer. ThinkNode M4 and M8 remain pending.
+Use the [download manifest](docs/bootloader-download-manifest.md) for
+exact board names and hashes. The nine additions and WM1110 still need
+physical tests.
 
 ## Adafruit Boards
 

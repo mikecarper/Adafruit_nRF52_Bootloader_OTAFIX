@@ -16,7 +16,7 @@ class SignedTemplatesWorkflowTest(unittest.TestCase):
         self.assertIn('tag = os.environ["OTAFIX_SOURCE_TAG"]', workflow)
         self.assertIn('test "$GITHUB_REF_TYPE" = tag', workflow)
         self.assertIn('test "$(git describe --dirty --always --tags)" = "$OTAFIX_SOURCE_TAG"', workflow)
-        self.assertIn("if len(QUALIFIED_BOARDS) != 23:", workflow)
+        self.assertIn("if len(QUALIFIED_BOARDS) != 32:", workflow)
         self.assertIn("tools/export_dfu_key_template.py", workflow)
         self.assertIn("test/packed_startup_test.py", workflow)
         self.assertIn("name: signed-template-release", workflow)

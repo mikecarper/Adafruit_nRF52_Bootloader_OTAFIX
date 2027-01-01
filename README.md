@@ -21,7 +21,7 @@ report MeshCore 1.19.0. The larger jump from 1.18.0.1 to 1.18.0.2 saved
 **34.9%** on the reduced-sensor repeater.
 [Compare 39 updates](docs/upkr-deltas.md#rak4631-compression-results).
 
-All 23 standard boards support signed and unsigned Upkr deltas with a
+The 32 standard profiles support signed and unsigned Upkr deltas with a
 compatible MeshCore receiver. [Check your board](#update-capabilities-by-board)
 or [set up Upkr](docs/upkr-deltas.md).
 
@@ -95,9 +95,9 @@ Models that share hardware resolve to one profile. Use the application
 firmware for the exact device you own.
 
 The [MeshCore hardware coverage audit](docs/meshcore-hardware-coverage.md)
-includes verified XIAO/Ikoka/SolarXiao and Wio L1 carrier aliases. New Watch13,
-T-Echo Card, T-Impulse Plus and Muzi Base source ports build with Make and
-CMake but remain excluded from normal releases pending hardware tests.
+includes verified XIAO/Ikoka/SolarXiao and Wio L1 carrier aliases. The [nine additions](docs/qualification-2.4.26.md#additional-boards)
+are standard downloads with physical tests outstanding. The Wio-WM1110
+Dev Kit uses a separate SWD installer. ThinkNode M4 and M8 remain pending.
 
 See the [complete update feature audit](docs/update-feature-audit.md) for the
 historical 2.4.12 profile matrix. All curated profiles have application delta support.

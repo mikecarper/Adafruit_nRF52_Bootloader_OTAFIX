@@ -20,8 +20,9 @@ class CoverageTests(unittest.TestCase):
         return next(item for item in self.mapping["unavailableProfiles"] if item["id"] == board)
 
     def test_all_hardware_is_honestly_classified(self):
-        self.assertEqual({"releasedProfiles": 23, "releasedHardware": 41,
-                          "pendingProfiles": 12, "pendingHardware": 16,
+        self.assertEqual({"releasedProfiles": 32, "releasedHardware": 54,
+                          "pendingProfiles": 2, "pendingHardware": 2,
+                          "swdProfiles": 1, "swdHardware": 1,
                           "blockedProfiles": 0, "blockedHardware": 0,
                           "retiredProfiles": 1, "retiredHardware": 1},
                          validate_coverage(self.mapping))
@@ -30,7 +31,7 @@ class CoverageTests(unittest.TestCase):
         self.assertNotIn("meshtracker_x1", {item["id"] for item in self.mapping["unavailableProfiles"]})
 
     def test_pending_port_cannot_be_omitted(self):
-        self.mapping["unavailableProfiles"].remove(self.candidate("heltec_mesh_solar"))
+        self.mapping["unavailableProfiles"].remove(self.candidate("thinknode_m4"))
         with self.assertRaisesRegex(ValueError, "every pending source"):
             validate_coverage(self.mapping)
 
@@ -39,12 +40,12 @@ class CoverageTests(unittest.TestCase):
             with self.subTest(field=field):
                 mapping = copy.deepcopy(self.mapping)
                 next(item for item in mapping["unavailableProfiles"] if item["id"] ==
-                     "heltec_mesh_solar")["qualification"][field] = value
+                     "thinknode_m4")["qualification"][field] = value
                 with self.assertRaises(ValueError):
                     validate_coverage(mapping)
 
     def test_unavailable_cannot_claim_files_or_physical_qualification(self):
-        pending = self.candidate("heltec_mesh_solar")
+        pending = self.candidate("thinknode_m4")
         pending["files"] = {"uf2": {"url": "https://example.invalid/not-qualified.uf2"}}
         with self.assertRaisesRegex(ValueError, "cannot claim qualified downloads"):
             validate_coverage(self.mapping)
@@ -58,10 +59,13 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "verified identity is invalid"):
             validate_coverage(self.mapping)
 
-    def test_vendor_documented_id_requires_guarded_preview(self):
-        self.assertEqual("vendor-documented", self.candidate("heltec_rc52")["qualification"]["factoryIdentity"])
-        self.candidate("meshtiny")["qualification"]["factoryIdentity"] = "vendor-documented"
-        with self.assertRaisesRegex(ValueError, "exact preview tag guards"):
+    def test_released_ports_preserve_hardware_limits(self):
+        promoted = [p for p in self.mapping["profiles"] if p.get("hardwareQualified") is False]
+        self.assertEqual(len(promoted), 9)
+        rc52 = next(p for p in promoted if p["id"] == "heltec_rc52")
+        self.assertEqual(rc52["factoryIdentity"], "vendor-documented")
+        rc52["factoryIdentity"] = "verified"
+        with self.assertRaisesRegex(ValueError, "preserve identity"):
             validate_coverage(self.mapping)
 
     def test_blocked_profile_cannot_pretend_to_have_source(self):
@@ -75,7 +79,7 @@ class CoverageTests(unittest.TestCase):
             validate_coverage(self.mapping)
 
     def test_metadata_requires_evidence_and_remaining_blockers(self):
-        self.candidate("heltec_mesh_solar")["qualification"]["blockers"] = []
+        self.candidate("thinknode_m4")["qualification"]["blockers"] = []
         with self.assertRaisesRegex(ValueError, "explicit blockers and primary evidence"):
             validate_coverage(self.mapping)
 

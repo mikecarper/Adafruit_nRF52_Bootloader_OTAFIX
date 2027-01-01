@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 from build_bootloader_mota_release import (
-    LEGACY_RAK_PROFILES, MERGED_XIAO_PROFILE, PENDING_BOARDS, QUALIFIED_BOARDS, RETIRED_NORMAL_PROFILES,
+    LEGACY_RAK_PROFILES, MERGED_XIAO_PROFILE, PENDING_BOARDS, SWD_ONLY_BOARDS, QUALIFIED_BOARDS, RETIRED_NORMAL_PROFILES,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -76,11 +76,22 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
     if len(ids) != len(set(ids)) or set(ids).intersection(QUALIFIED_BOARDS):
         raise ValueError("invalid unavailable bootloader profile")
 
+    for item in available:
+        if "hardwareQualified" not in item:
+            continue
+        board = item["id"]
+        expected = "vendor-documented" if board == "heltec_rc52" else "verified"
+        if (item["hardwareQualified"] is not False or item.get("factoryIdentity") != expected
+                or not item.get("hardwareChecks") or not item.get("evidence")
+                or not all(url.startswith("https://") for url in item["evidence"])):
+            raise ValueError(f"{board}: preserve identity, evidence and pending hardware checks")
+    swd = set()
     pending = set()
     retired = set()
     counts = {"releasedProfiles": len(available), "releasedHardware":
               sum(len(item["meshcoreHardware"]) for item in available),
               "pendingProfiles": 0, "pendingHardware": 0,
+              "swdProfiles": 0, "swdHardware": 0,
               "blockedProfiles": 0, "blockedHardware": 0,
               "retiredProfiles": 0, "retiredHardware": 0}
     for item in unavailable:
@@ -105,7 +116,7 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
             if q.get("sourceBoard") is not None or q.get("storage") != "unknown" or directory.exists():
                 raise ValueError(f"{board}: blocked metadata disagrees with source inventory")
             category = "blocked"
-        elif status in {"source-pending", "retired"}:
+        elif status in {"source-pending", "swd-only", "retired"}:
             if q.get("sourceBoard") != board:
                 raise ValueError(f"{board}: qualification may not substitute another source board")
             for filename in ("board.h", "board.mk", "board.cmake", "pinconfig.c"):
@@ -121,7 +132,14 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
             if (f"set(MOTA_{backend}_BOOTLOADER_UPDATE ON)" not in cmake or
                     f"-DMOTA_{backend}_BOOTLOADER_UPDATE=1" not in make):
                 raise ValueError(f"{board}: qualification storage disagrees with Make/CMake")
-            if status == "source-pending":
+            if status == "swd-only":
+                if (board not in SWD_ONLY_BOARDS or "set(OTAFIX_SWD_ONLY ON)" not in cmake
+                        or "OTAFIX_SWD_INSTALLER" not in cmake or "OTAFIX_SWD_INSTALLER" not in make
+                        or q["factoryIdentity"] != "unverified" or storage != "internal"):
+                    raise ValueError(f"{board}: invalid SWD-only profile")
+                swd.add(board)
+                category = "swd"
+            elif status == "source-pending":
                 if "set(OTAFIX_BOARD_QUALIFICATION_PENDING ON)" not in cmake:
                     raise ValueError(f"{board}: missing pending release exclusion")
                 pending.add(board)
@@ -157,6 +175,8 @@ def validate_coverage(mapping: dict) -> dict[str, int]:
             raise ValueError(f"{board}: unknown qualification status")
         counts[category + "Profiles"] += 1
         counts[category + "Hardware"] += len(item["meshcoreHardware"])
+    if swd != SWD_ONLY_BOARDS:
+        raise ValueError("qualification mapping must cover every SWD-only profile exactly once")
     if pending != PENDING_BOARDS:
         raise ValueError("qualification mapping must cover every pending source port exactly once")
     xiao = next(item for item in available if item["id"] == "xiao_nrf52840_ble")

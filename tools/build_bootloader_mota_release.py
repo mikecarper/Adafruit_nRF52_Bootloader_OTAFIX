@@ -29,6 +29,7 @@ LEGACY_RAK_PROFILES = frozenset((
 MERGED_XIAO_PROFILE = "xiao_nrf52840_ble_sense"
 RETIRED_NORMAL_PROFILES = frozenset(("heltec_mesh_tower_v2", MERGED_XIAO_PROFILE))
 
+SWD_ONLY_BOARDS = frozenset(("wio_wm1110",))
 # These test targets have intentionally invalid factory USB identities.
 COMPILE_ONLY_BOARDS = frozenset(("thinknode_m4", "thinknode_m8"))
 
@@ -52,6 +53,10 @@ def release_boards(root: Path = Path(__file__).resolve().parents[1] / "src" / "b
     for directory in source_directories(root):
         cmake = (directory / "board.cmake").read_text(encoding="ascii")
         make = (directory / "board.mk").read_text(encoding="ascii")
+        if ("set(OTAFIX_SWD_ONLY ON)" in cmake) != (directory.name in SWD_ONLY_BOARDS):
+            raise ValueError(f"{directory.name}: unexpected SWD-only selection")
+        if directory.name in SWD_ONLY_BOARDS:
+            continue
         if (directory.name in COMPILE_ONLY_BOARDS and
                 "set(OTAFIX_BOARD_QUALIFICATION_PENDING ON)" not in cmake):
             raise ValueError(f"{directory.name}: compile-only board requires a pending marker")
@@ -117,7 +122,7 @@ def ci_boards(*, production: bool = False) -> tuple[str, ...]:
     """Compile pending ports only in qualification CI, not production builds."""
     root = Path(__file__).resolve().parents[1] / "src" / "boards"
     return tuple(path.name for path in source_directories(root) if
-                 (not production or path.name not in PENDING_BOARDS))
+                 (not production or path.name not in PENDING_BOARDS | SWD_ONLY_BOARDS))
 
 
 TAG_PATTERN = re.compile(
