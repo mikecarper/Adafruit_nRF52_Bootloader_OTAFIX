@@ -285,7 +285,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: mikecarper/motatool
-          ref: 52cb756d42dd62627e86f5ec37328915f3ca6f9d
+          ref: 6dcbfaddbb1b50ba7d63f9e941f8f1645dd34618
           path: _motatool
 
       - name: Set up Python

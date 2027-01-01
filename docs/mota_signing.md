@@ -211,7 +211,7 @@ OTAFIX release workflow. Build the tool and create a private Ed25519 keypair.
 ```bash
 git clone https://github.com/mikecarper/motatool.git
 cd motatool
-git checkout 52cb756d42dd62627e86f5ec37328915f3ca6f9d
+git checkout 6dcbfaddbb1b50ba7d63f9e941f8f1645dd34618
 cargo build --release --locked
 umask 077
 ./target/release/motatool keygen --out custom-otafix.key

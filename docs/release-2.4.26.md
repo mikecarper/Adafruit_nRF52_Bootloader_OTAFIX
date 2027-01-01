@@ -32,9 +32,15 @@ the SoftDevice in place.
 
 ## Upgrade the bootloader
 
-- Select the exact board and storage profile. The 23 standard profiles
-  are the same as in 2.4.25. The lab profiles for Mesh Solar, MeshPocket
-  V2, RC52, Wio-WM1110 and ThinkNode M4 are outside this release.
+- Select the exact board and storage profile. The 32 standard profiles
+  include the previous 23 plus GAT562 Mesh Watch 13, MeshPocket V2,
+  Mesh Solar, RC52, T-Impulse Plus, T-Echo Card, MeshTiny, Muzi Base and
+  Nano G2 Ultra. The additions have build and emulation coverage.
+  Physical testing on those boards is still pending.
+- The separate Wio-WM1110 Dev Kit archive requires SWD for initial
+  installation. Choose one combined HEX for the desired application.
+  The four choices share a single bootloader. ThinkNode M4 and M8
+  remain pending.
 - For Nordic DFU with the correct S140 installed, choose the board's
   **-bl.zip**. For supported LoRa bootloader updates use the signed
   **OTAFIX-2.4.26-bootloader-mota.zip** bundle and its updater.
@@ -46,12 +52,14 @@ the SoftDevice in place.
 
 ## Saved firmware
 
-On all 13 storage-equipped profiles the same loader handles A/B and
-LoRa OTA. A matching Full Companion provisions B and imports an app-only
+The 19 profiles with A/B support combine switching and LoRa OTA in
+one loader. Switching also requires enough usable storage and matching
+firmware. A matching Full Companion provisions B and imports an app-only
 UF2 into A. Each switch saves the outgoing application and all its internal
 settings up to the bootloader, compressing one page at a time. This includes
 the entire 128 KiB settings region. The two snapshots reserve 1,664 KiB
-plus storage overhead. The snapshots contain private data in plain form.
+plus storage overhead. A 1 MiB flash chip, such as the one on MeshTiny,
+cannot hold the pair. The snapshots contain unencrypted private data.
 
 A separate recovery record protects the slot map when a LoRa update
 rewrites the Nordic settings page. Repeated updates and rollbacks can
